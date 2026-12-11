@@ -1,0 +1,6 @@
+# Patches must stay byte-exact for git am.
+*.patch -text
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.cjs text eol=lf
+*.md text eol=lf

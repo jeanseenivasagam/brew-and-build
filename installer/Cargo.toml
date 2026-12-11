@@ -1,0 +1,10 @@
+[package]
+name = "brew-and-build-setup"
+version = "0.1.0"
+edition = "2021"
+description = "One-click Windows installer for Brew & Build, an unofficial T3 Code mod"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

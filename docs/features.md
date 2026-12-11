@@ -1,0 +1,84 @@
+# Features
+
+What Brew & Build adds on top of [T3 Code](https://github.com/pingdotgg/t3code). Pictures use sample data.
+
+## Token telemetry bar
+
+The bar sits under the composer. Turn it on or off in **Settings → Threads → Token telemetry**. It is on desktop and web, not mobile.
+
+![The telemetry bar](images/telemetry-bar.png)
+
+### Cache countdown and Nudge
+
+Providers cache your conversation for a while, and a cached request costs much less. The countdown shows how long you have: green while warm, amber in the last minute, red **Expired** after that. **Live** means a turn is running.
+
+![The bar while warm, in the last minute, and expired](images/cache-states.png)
+
+- With Claude, the window is read from each reply: about 1 hour on Pro and Max, 5 minutes on API keys. Click the countdown to force **5m** or **60m**.
+- **Nudge** sends `.` to restart the window. It costs one cached request. It is off once the cache has expired, and below 10% context.
+- **Auto** nudges once when an idle thread reaches the last minute. After two automatic nudges without a message from you it stops. It starts off in every thread.
+
+### Context meter and handoff
+
+The meter shows context used, approximate tokens, and turns. It turns amber at 60% and red at 75%. Every turn sends the whole context again, so long threads get expensive.
+
+**Hand off** asks the agent for a short summary of the goal, what is done, and what is next. Then **Continue in fresh thread** opens a new thread in the same project with only that summary, ready for you to review and send.
+
+![A handoff ready to continue](images/handoff-ready.png)
+
+### Effort, Thread menu, and quick reference
+
+- **Low / Med / High** changes effort without opening the model picker. After the first turn it asks first, because on Claude a change can reset the cache.
+- **Thread → Clear session** starts a fresh session in the same thread. Click again to confirm.
+- **ⓘ** explains when to use `/clear`, Hand off, `/compact`, and rewind.
+
+## Auto-Guard
+
+Auto-Guard pauses work that no person started, such as scheduled tasks, messages from other agents, and `/goal` loops, when either:
+
+- the conversation passes **65%** of the context window, or
+- there are **12** automated turns in a row without a message from you.
+
+![Auto-Guard paused at the context limit](images/auto-guard.png)
+
+Your own messages are never paused. When it pauses, choose **Hand off**, or **Resume** in the composer to carry on. It is on by default; change the limits under **Settings → Threads → Token telemetry**.
+
+## Subscription quota
+
+The bar shows how much of the selected account's limit is used and when it resets. Click it for every limit window. A limit at 98% or more turns to foam.
+
+<img src="images/quota-popover.png" alt="Subscription quota with a weekly limit at 98%" width="450">
+
+Claude needs a signed-in Claude Code. Antigravity needs a signed-in `agy` command line and shows that account. Plans without a personal limit say so.
+
+## Cost by project
+
+On the **Usage** page, the project breakdown shows tokens and estimated cost for each project, then each thread and model inside it.
+
+<img src="images/usage-projects.png" alt="Cost by project and thread" width="640">
+
+It counts work run in T3 Code threads only, so it can total less than your provider reports. Costs are estimates, not a bill.
+
+## More accounts and models
+
+**Settings → Providers → Add Claude account** signs in a second account in its own folder, so your first sign-in stays as it is. Added accounts show a blue Claude mark. You pick the account in the model picker; nothing switches by itself. **Add Antigravity account** works the same way.
+
+<img src="images/add-claude-account.png" alt="Adding a second Claude account" width="450">
+
+- **Antigravity Orchestrator** in the model picker lets you choose the underlying model and its thinking level.
+- **Refresh models** in Providers reloads the model list, and you can add custom model IDs.
+- A local DeepSeek agent that you already run shows its own icon, and you can add more accounts for it.
+
+<img src="images/antigravity-orchestrator.png" alt="Choosing the model and thinking level for Antigravity Orchestrator" width="300">
+
+## Draft & Malt theme
+
+A warm light and dark theme. The sun or moon button in a thread's header switches between them. **Settings → Appearance** has the themes and the paper grain strength (Off, Subtle, Medium).
+
+![Draft & Malt in light mode](images/app-light.png)
+
+![Theme settings](images/themes.png)
+
+## Updates in the app
+
+The mod updates itself and follows T3 Code releases. See [Updates](updates.md).

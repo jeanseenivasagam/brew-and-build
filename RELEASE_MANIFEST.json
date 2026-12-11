@@ -1,0 +1,32 @@
+{
+  "product": "Brew & Build (Mod)",
+  "repository": "https://github.com/jeanseenivasagam/brew-and-build",
+  "compatibility": {
+    "platform": "Windows 10 and 11",
+    "t3codeVersion": "0.1.15",
+    "t3codeCommit": "4a68c84103da3859d8b363a009216590b1b795ed",
+    "channel": "stable",
+    "otherVersions": "Not supported, including Nightly. If the patch does not apply to a newer release, the update is held and your current version keeps working."
+  },
+  "releases": [
+    {
+      "version": "v0.1.15-mod.4",
+      "date": "2026-12-11",
+      "features": [
+        "Automatic updates from GitHub Releases, checked by SHA-256.",
+        "Setup says what to install when something is missing, with a Check again button.",
+        "New t3-mod updates command.",
+        "The setup program is now BrewAndBuild-Setup.exe."
+      ],
+      "stabilityFixes": [
+        "A failed build is no longer shown as a release on hold.",
+        "A release that changes only scripts is no longer skipped.",
+        "A queued build is no longer reported as stalled.",
+        "Unexpected errors give a reason and a failing exit code.",
+        "Silent install works and logs its failures.",
+        "Setup no longer fails after installing when the temporary folder has a short (8.3) name.",
+        "Only the T3 Code 0.1.15 patch ships."
+      ]
+    }
+  ]
+}
