@@ -16,6 +16,7 @@ One picture for every major feature. All of them use made-up projects and number
 | ✅ | Auto-Guard | `auto-guard.png` | App component |
 | ✅ | Subscription quota | `quota-popover.png` | App component |
 | ✅ | Cost by project | `usage-projects.png` | App component |
+| ✅ | Token-saving cheat sheet | `cheat-sheet.png` | App component |
 | ✅ | Antigravity Orchestrator | `antigravity-orchestrator.png` | App component |
 | ✅ | Update building | `update-building.png` | App component |
 | ✅ | Update on hold | `update-on-hold.png` | App component |
@@ -27,6 +28,13 @@ One picture for every major feature. All of them use made-up projects and number
 | ✅ | Setup, something missing | `setup-missing.png` | Windows script |
 | ✅ | Setup, installing | `setup-progress.png` | Windows script |
 | ✅ | Setup, failed | `setup-error.png` | Windows script |
+| ✅ | README banner | `promo/hero.png` | Showcase art |
+| ✅ | Video poster | `promo/video-poster.jpg` | Showcase art |
+| ✅ | Feature: telemetry | `promo/feature-telemetry.png` | Showcase art |
+| ✅ | Feature: Auto-Guard | `promo/feature-auto-guard.png` | Showcase art |
+| ✅ | Feature: costs and quota | `promo/feature-costs-quota.png` | Showcase art |
+| ✅ | Feature: day and night | `promo/feature-day-night.png` | Showcase art |
+| ✅ | Feature: cheat sheet | `promo/feature-cheat-sheet.png` | Showcase art |
 
 ## Gallery
 
@@ -66,6 +74,10 @@ One picture for every major feature. All of them use made-up projects and number
 <img src="images/usage-projects.png" alt="Cost by project" width="640">
 
 *Which project and thread used the most.*
+
+<img src="images/cheat-sheet.png" alt="Token-saving cheat sheet" width="420">
+
+*Which command to reach for, from the info button on the bar.*
 
 <img src="images/antigravity-orchestrator.png" alt="Antigravity Orchestrator" width="300">
 
@@ -112,3 +124,23 @@ Never capture your own app: it shows your projects, account names, and computer 
 - **Windows scripts.** `lib/setup-ui.ps1` and `lib/update-splash.ps1` have a `-Snapshot` option that draws a window to a PNG without installing anything.
 
 Look at every new picture before committing it.
+
+### Showcase art
+
+The pictures the [README](../README.md) opens with. They frame the screenshots above on a plain background, with no extra data and no logos but the mug.
+
+<img src="promo/hero.png" alt="README banner" width="640">
+
+*The banner, with the app in night and day.*
+
+<img src="promo/video-poster.jpg" alt="Video poster" width="640">
+
+*The poster that links to the 37-second tour.*
+
+<img src="promo/feature-telemetry.png" alt="Telemetry card" width="420"> <img src="promo/feature-auto-guard.png" alt="Auto-Guard card" width="420">
+
+<img src="promo/feature-costs-quota.png" alt="Costs and quota card" width="420"> <img src="promo/feature-day-night.png" alt="Day and night card" width="420">
+
+<img src="promo/feature-cheat-sheet.png" alt="Cheat sheet card" width="420">
+
+*One card for each headline feature.*
