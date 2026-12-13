@@ -1,7 +1,7 @@
-From 974dcf96585d62e601cb817491de8c6695f55954 Mon Sep 17 00:00:00 2001
+From 17e3897167d180789a6d387888f3789ca01f506f Mon Sep 17 00:00:00 2001
 From: Jean Rae Seenivasagam
  <360960584+jeanseenivasagam@users.noreply.github.com>
-Date: Sun, 13 Dec 2026 18:14:19 +0800
+Date: Sun, 13 Dec 2026 21:59:52 +0800
 Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
 
 ---
@@ -16,13 +16,13 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  apps/server/src/auth/RpcAuthorization.ts      |   1 +
  .../src/observability/RpcInstrumentation.ts   |   1 +
  .../Adapters/AntigravityAdapterV2.ts          |   5 +
- .../orchestration-v2/AutoGuardService.test.ts | 201 +++++++
+ .../orchestration-v2/AutoGuardService.test.ts | 201 ++++++
  .../src/orchestration-v2/AutoGuardService.ts  | 126 ++++
  .../src/orchestration-v2/Orchestrator.ts      |   5 +-
  .../orchestration-v2/story/ThreadCommands.ts  |   2 +
  .../regressions/steering-and-stop.story.ts    |  19 +
  .../src/provider/AntigravityProvider.test.ts  | 141 ++++-
- .../src/provider/AntigravityProvider.ts       | 138 ++++-
+ .../src/provider/AntigravityProvider.ts       | 138 +++-
  .../src/provider/ClaudeTurnTokenUsage.ts      |  13 +
  .../src/provider/Drivers/AntigravityDriver.ts |   2 +
  .../src/provider/ProviderRegistry.test.ts     |  34 +-
@@ -43,14 +43,21 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  apps/web/src/branding.ts                      |   6 +
  apps/web/src/claudeProfiles.test.ts           |  41 ++
  apps/web/src/claudeProfiles.ts                |  72 +++
+ apps/web/src/commandPaletteBus.ts             |   6 +-
  apps/web/src/components/BrewingMug.tsx        |  47 ++
- apps/web/src/components/ChatView.tsx          | 103 ++++
+ apps/web/src/components/ChatView.tsx          | 113 ++++
+ .../src/components/CommandPalette.logic.ts    |   5 +-
+ apps/web/src/components/CommandPalette.tsx    |  18 +-
  .../components/ComposerContextPermissions.tsx |   2 +-
  apps/web/src/components/Icons.tsx             |   8 +-
  .../ModUpdatingOverlay.browser.test.tsx       |  29 +
  .../web/src/components/ModUpdatingOverlay.tsx |  38 ++
  .../src/components/ThreadChipHoverCard.tsx    |   1 +
- apps/web/src/components/chat/ChatComposer.tsx |  62 +-
+ .../components/brew/CommandPaletteBrewHub.tsx |  55 ++
+ .../web/src/components/brew/brewFeatures.json |  90 +++
+ .../src/components/brew/brewFeatures.test.ts  |  21 +
+ apps/web/src/components/brew/brewRequests.ts  |  50 ++
+ apps/web/src/components/chat/ChatComposer.tsx |  73 ++-
  apps/web/src/components/chat/ChatHeader.tsx   |   4 +-
  .../components/chat/ComposerCommandMenu.tsx   |   1 +
  .../chat/ComposerFooterControls.tsx           |   5 +-
@@ -68,46 +75,51 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../chat/SubagentTooltipContent.tsx           |   1 +
  .../chat/ThemeModeToggle.browser.test.tsx     |  86 +++
  .../src/components/chat/ThemeModeToggle.tsx   | 110 ++++
- .../chat/ThreadQuotaChip.browser.test.tsx     | 102 ++++
+ .../chat/ThreadQuotaChip.browser.test.tsx     | 102 +++
  .../src/components/chat/ThreadQuotaChip.tsx   | 197 ++++++
  .../chat/ThreadRelationshipIcon.tsx           |   1 +
- .../chat/ThreadTelemetryBar.browser.test.tsx  | 186 ++++++
- ...ThreadTelemetryBar.layout.browser.test.tsx | 134 +++++
- .../components/chat/ThreadTelemetryBar.tsx    | 568 ++++++++++++++++++
- .../chat/ThreadTelemetryCheatSheet.tsx        | 135 +++++
+ .../chat/ThreadTelemetryAnnouncer.tsx         |  27 +
+ .../chat/ThreadTelemetryBar.browser.test.tsx  | 211 +++++++
+ ...ThreadTelemetryBar.layout.browser.test.tsx | 134 ++++
+ .../components/chat/ThreadTelemetryBar.tsx    | 590 ++++++++++++++++++
+ .../chat/ThreadTelemetryCheatSheet.tsx        | 141 +++++
  .../components/chat/ThreadTelemetryEffort.tsx | 112 ++++
+ .../chat/ThreadTelemetrySendKeys.tsx          |  69 ++
  apps/web/src/components/chat/TraitsPicker.tsx |  38 +-
  .../src/components/chat/V2LifecycleRow.tsx    |   1 +
+ .../components/chat/threadJumpGuard.test.ts   |  30 +
+ .../src/components/chat/threadJumpGuard.ts    |  81 +++
+ .../src/components/chat/useComposerSend.ts    |   7 +
  .../components/chat/useThreadLifecycle.tsx    |   7 +-
  .../components/desktopUpdate.logic.test.ts    | 176 +++++-
  .../web/src/components/desktopUpdate.logic.ts | 197 +++++-
  .../src/components/desktopUpdate.toast.tsx    |  59 +-
  .../src/components/onboarding/WelcomePage.tsx |   4 +-
- .../components/settings/AddAccountDialog.tsx  | 138 +++++
+ .../components/settings/AddAccountDialog.tsx  | 144 +++++
  .../settings/AddClaudeAccountDialog.tsx       | 143 +++++
  .../settings/AppearanceSettingsPanel.tsx      |   2 +
  .../src/components/settings/PaperGrainRow.tsx |  40 ++
- .../settings/ProviderInstanceCard.tsx         |  29 +-
+ .../settings/ProviderInstanceCard.tsx         |  26 +-
  .../ProviderModelsSection.browser.test.tsx    | 179 +++++-
  .../settings/ProviderModelsSection.tsx        |  52 +-
  .../settings/ProviderSettingsPanel.tsx        |  49 ++
  .../components/settings/SettingsPanels.tsx    | 178 +++++-
  .../src/components/settings/ThemeSettings.tsx |   2 +
  .../src/components/settings/settingsSearch.ts |  24 +
- .../src/components/sidebar/SidebarChrome.tsx  |  16 +-
+ .../src/components/sidebar/SidebarChrome.tsx  |  64 +-
  .../components/sidebar/SidebarThreadRow.tsx   |   3 +
  .../SidebarUpdatePill.browser.test.tsx        | 175 +++++-
- .../components/sidebar/SidebarUpdatePill.tsx  | 208 ++++++-
+ .../components/sidebar/SidebarUpdatePill.tsx  | 208 +++++-
  .../web/src/components/ui/standalone-page.tsx |  10 +-
- apps/web/src/components/usage/UsagePage.tsx   |  31 +-
+ apps/web/src/components/usage/UsagePage.tsx   |  42 +-
  .../usage/UsageProjectBreakdown.tsx           | 196 ++++++
  .../src/components/usage/WorkUsageModels.tsx  |  89 +++
  apps/web/src/draftMaltTheme.test.ts           |  40 ++
- apps/web/src/index.css                        | 203 ++++++-
+ apps/web/src/index.css                        | 203 +++++-
  apps/web/src/main.tsx                         |   3 +
  .../src/onboarding/providerReadiness.logic.ts |   9 +-
  apps/web/src/paperGrain.browser.test.ts       |  15 +
- apps/web/src/paperGrain.ts                    |  40 ++
+ apps/web/src/paperGrain.ts                    |  41 ++
  apps/web/src/routes/__root.tsx                |   2 +
  apps/web/src/themeBoot.test.ts                |  10 +-
  apps/web/src/themePalette.ts                  |  11 +-
@@ -137,7 +149,7 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  packages/shared/src/autoGuard.test.ts         | 129 ++++
  packages/shared/src/autoGuard.ts              | 175 ++++++
  packages/shared/src/themePalettes.ts          | 119 ++++
- 132 files changed, 8766 insertions(+), 151 deletions(-)
+ 144 files changed, 9342 insertions(+), 171 deletions(-)
  create mode 100644 apps/desktop/src/updates/ModUpdates.test.ts
  create mode 100644 apps/desktop/src/updates/ModUpdates.ts
  create mode 100644 apps/server/src/orchestration-v2/AutoGuardService.test.ts
@@ -152,16 +164,24 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  create mode 100644 apps/web/src/components/BrewingMug.tsx
  create mode 100644 apps/web/src/components/ModUpdatingOverlay.browser.test.tsx
  create mode 100644 apps/web/src/components/ModUpdatingOverlay.tsx
+ create mode 100644 apps/web/src/components/brew/CommandPaletteBrewHub.tsx
+ create mode 100644 apps/web/src/components/brew/brewFeatures.json
+ create mode 100644 apps/web/src/components/brew/brewFeatures.test.ts
+ create mode 100644 apps/web/src/components/brew/brewRequests.ts
  create mode 100644 apps/web/src/components/chat/ProviderInstanceIcon.test.tsx
  create mode 100644 apps/web/src/components/chat/ThemeModeToggle.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThemeModeToggle.tsx
  create mode 100644 apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadQuotaChip.tsx
+ create mode 100644 apps/web/src/components/chat/ThreadTelemetryAnnouncer.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryBar.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryBar.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryEffort.tsx
+ create mode 100644 apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx
+ create mode 100644 apps/web/src/components/chat/threadJumpGuard.test.ts
+ create mode 100644 apps/web/src/components/chat/threadJumpGuard.ts
  create mode 100644 apps/web/src/components/settings/AddAccountDialog.tsx
  create mode 100644 apps/web/src/components/settings/AddClaudeAccountDialog.tsx
  create mode 100644 apps/web/src/components/settings/PaperGrainRow.tsx
@@ -3958,6 +3978,30 @@ index 0000000000000000000000000000000000000000..c9a54b21c7b00aedace90fdab0237e46
 +      : [];
 +  });
 +}
+diff --git a/apps/web/src/commandPaletteBus.ts b/apps/web/src/commandPaletteBus.ts
+index 7032c1a7ad644403f7d3a8ef8373f40cfe1d7196..43a190080fb21ccc25f0e057fd179c1624aa725e 100644
+--- a/apps/web/src/commandPaletteBus.ts
++++ b/apps/web/src/commandPaletteBus.ts
+@@ -13,7 +13,7 @@ export interface CommandPaletteLinkedThreads {
+ }
+ 
+ export interface CommandPaletteOpenDetail {
+-  readonly open?: "add-project" | "new-thread-in";
++  readonly open?: "add-project" | "new-thread-in" | "brew-hub";
+   /** With add-project: the draft the new project is picked for. */
+   readonly draftId?: DraftId | null;
+   readonly query?: string;
+@@ -24,7 +24,9 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void
+   // With no palette on screen (e.g. /pair) the request is dropped; kept in the
+   // store, it would pop a stale palette once the app shell mounts.
+   if (!isCommandPaletteMounted()) return;
+-  if (detail.open === "new-thread-in") {
++  if (detail.open === "brew-hub") {
++    dispatchCommandPalette({ _tag: "OpenBrewHub" });
++  } else if (detail.open === "new-thread-in") {
+     dispatchCommandPalette({ _tag: "OpenNewThreadIn" });
+   } else if (detail.open === "add-project") {
+     dispatchCommandPalette({
 diff --git a/apps/web/src/components/BrewingMug.tsx b/apps/web/src/components/BrewingMug.tsx
 new file mode 100644
 index 0000000000000000000000000000000000000000..a2164238bc6e2b5235cbde3ca73f0549e5564af1
@@ -4012,10 +4056,10 @@ index 0000000000000000000000000000000000000000..a2164238bc6e2b5235cbde3ca73f0549
 +  );
 +}
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..5234c89f1fbf7fd924934b2c954da3109141ffe3 100644
+index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..f4e7202d13166bfedf06cc7c039b6cf95335e30a 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -272,7 +272,21 @@ import {
+@@ -272,7 +272,22 @@ import {
    useClientSettings,
    useClientSettingsHydrated,
    useEnvironmentSettings,
@@ -4034,10 +4078,25 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..5234c89f1fbf7fd924934b2c954da310
 +  handoffSeedPrompt,
 +} from "@t3tools/shared/autoGuard";
 +import type { ThreadTelemetryBarModel } from "./chat/ThreadTelemetryBar";
++import { useThreadJumpGuard } from "./chat/threadJumpGuard";
  import { useNowMinute } from "../hooks/useNowMinute";
  import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
  import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-@@ -3435,6 +3449,94 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1812,6 +1827,13 @@ export default function ChatView(props: ChatViewProps) {
+     serverProjection,
+     serverThreadShell,
+   );
++  const readThreadJumpHold = useThreadJumpGuard({
++    threadKey: activeThreadKey,
++    turnRunning: phase === "running" || phase === "connecting",
++    working: isWorking,
++    queueHeld: hasHeldQueuedRuns,
++    backgroundTasks: pendingBackgroundTasks,
++  });
+   const activeWorkStartedAt =
+     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
+     runlessWorkStartedAt;
+@@ -3435,6 +3457,94 @@ export default function ChatView(props: ChatViewProps) {
      void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
    };
  
@@ -4132,7 +4191,23 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..5234c89f1fbf7fd924934b2c954da310
    const {
      getModelDisabledReason,
      handleRuntimeModeChangeStable,
-@@ -4386,6 +4488,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3482,6 +3592,7 @@ export default function ChatView(props: ChatViewProps) {
+     setThreadError,
+   });
+   const { onSend, captureDetachedSend } = useComposerSend({
++    readThreadJumpHold,
+     environmentId,
+     workspaceMissing: missingWorkspace !== null,
+     routeThreadKey,
+@@ -4349,6 +4460,7 @@ export default function ChatView(props: ChatViewProps) {
+                                 }
+                                 phase={phase}
+                                 canSteer={canSteer}
++                                readThreadJumpHold={readThreadJumpHold}
+                                 canInterrupt={canInterruptRunningThread}
+                                 isSendBusy={
+                                   (isSendBusy && !sendQueuesBehindSetup) ||
+@@ -4386,6 +4498,7 @@ export default function ChatView(props: ChatViewProps) {
                                      : composerBannerItems
                                  }
                                  resumeCompactionTokens={resumeCompactionTokens}
@@ -4140,6 +4215,100 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..5234c89f1fbf7fd924934b2c954da310
                                  keepFullHistory={keepFullHistory}
                                  onToggleKeepFullHistory={toggleKeepFullHistoryStable}
                                  sideChatAvailable={sideChat.available}
+diff --git a/apps/web/src/components/CommandPalette.logic.ts b/apps/web/src/components/CommandPalette.logic.ts
+index 9e0558ee4b447ef60196ef7b7694a93bc4e0fa98..50e023f8c2436d1246439e8be76f3bc3f1ee790b 100644
+--- a/apps/web/src/components/CommandPalette.logic.ts
++++ b/apps/web/src/components/CommandPalette.logic.ts
+@@ -90,7 +90,7 @@ export interface WorkspaceFolderPickerTarget {
+ }
+ 
+ export type CommandPaletteOpenIntent =
+-  | { readonly kind: "new-thread-in" | "change-theme" }
++  | { readonly kind: "new-thread-in" | "change-theme" | "brew-hub" }
+   | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
+   | {
+       readonly kind: "add-project";
+@@ -126,6 +126,7 @@ export type CommandPaletteUiAction =
+   | { readonly _tag: "OpenNewThreadIn" }
+   | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
+   | { readonly _tag: "OpenChangeTheme" }
++  | { readonly _tag: "OpenBrewHub" }
+   | {
+       readonly _tag: "OpenChildSearch";
+       readonly mode: "files" | "content";
+@@ -193,6 +194,8 @@ export function reduceCommandPaletteUiState(
+       return openWithIntent({ kind: "new-thread-in" });
+     case "OpenChangeTheme":
+       return openWithIntent({ kind: "change-theme" });
++    case "OpenBrewHub":
++      return openWithIntent({ kind: "brew-hub" });
+   }
+ }
+ 
+diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
+index 0168e41fbd62947d7be6be9affd046f2529da76a..aa36581c0ab79fb0262c0e9e1b6c3e2cb986a978 100644
+--- a/apps/web/src/components/CommandPalette.tsx
++++ b/apps/web/src/components/CommandPalette.tsx
+@@ -62,6 +62,7 @@ import {
+ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+ import {
++  BeerIcon,
+   AppWindowIcon,
+   ArrowLeftIcon,
+   BotIcon,
+@@ -271,6 +272,7 @@ import {
+   CommandPaletteThreadQueryContext,
+   useCommandPaletteThreadItems,
+ } from "./CommandPaletteThreadItems";
++import { BREW_HUB_GROUP, useBrewHubGroup } from "./brew/CommandPaletteBrewHub";
+ import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
+ import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
+ import {
+@@ -336,6 +338,12 @@ function openIntentView(
+         addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
+         groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
+       };
++    case "brew-hub":
++      return {
++        addonIcon: <BeerIcon className={ADDON_ICON_CLASS} />,
++        // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
++        groups: [{ value: BREW_HUB_GROUP, label: "Brew & Build", items: [] }],
++      };
+     case "search":
+     case "change-workspace-folder":
+     case undefined:
+@@ -560,6 +568,7 @@ function OpenCommandPaletteDialog(props: {
+   const desktopLocalBootstraps = useDesktopLocalBootstraps();
+   const primaryEnvironmentId = usePrimaryEnvironmentId();
+   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
++  const brewHubGroup = useBrewHubGroup();
+   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
+     useHandleNewThread();
+   const paletteRouteTarget = useThreadRouteTarget();
+@@ -2127,7 +2136,10 @@ function OpenCommandPaletteDialog(props: {
+     });
+   }
+ 
+-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
++  const rootGroups = [
++    ...buildRootGroups({ actionItems, recentThreadItems }, messages),
++    brewHubGroup,
++  ];
+   const sourceSelectionViewValue =
+     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
+   const activeGroups =
+@@ -2157,7 +2169,9 @@ function OpenCommandPaletteDialog(props: {
+                 ? changeThemeItem.groups
+                 : currentView?.groups[0]?.value === "appearance"
+                   ? changeAppearanceItem.groups
+-                  : (currentView?.groups ?? rootGroups);
++                  : currentView?.groups[0]?.value === BREW_HUB_GROUP
++                    ? [brewHubGroup]
++                    : (currentView?.groups ?? rootGroups);
+ 
+   const isLinkedThreadSearch =
+     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
 diff --git a/apps/web/src/components/ComposerContextPermissions.tsx b/apps/web/src/components/ComposerContextPermissions.tsx
 index b15da4218ff5f731a54fc24b8572c883d389ad4d..d77de4c1189392bd167229504a512c097ff92cff 100644
 --- a/apps/web/src/components/ComposerContextPermissions.tsx
@@ -4267,11 +4436,251 @@ index 55b7e92fb5b7d94afa0fb62cc74a5d7f004dd14e..9c76955482c651878869d7af96241372
              displayName={resolveProviderInstanceDisplayName(provider)}
              acpRegistryIconUrl={provider.iconUrl}
              iconClassName="size-3 shrink-0 opacity-60"
+diff --git a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..44ad7089918ec03640d5cd0f74b7fbaf3ac3ce83
+--- /dev/null
++++ b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
+@@ -0,0 +1,55 @@
++import { useLocation, useNavigate } from "@tanstack/react-router";
++import { ChartColumnIcon, InfoIcon, SettingsIcon } from "lucide-react";
++
++import { ITEM_ICON_CLASS, type CommandPaletteGroup } from "../CommandPalette.logic";
++import features from "./brewFeatures.json";
++import { openCheatSheet, requestUsageView, type UsageView } from "./brewRequests";
++
++export const BREW_HUB_GROUP = "brew-hub";
++
++type BrewFeatureOpen =
++  | { readonly type: "settings"; readonly to: string; readonly anchor: string }
++  | { readonly type: "usage"; readonly view: UsageView }
++  | { readonly type: "cheat-sheet" };
++
++/** Every Brew & Build feature as a palette row. The release check builds the docs from the same list. */
++export function useBrewHubGroup(): CommandPaletteGroup {
++  const navigate = useNavigate();
++  const pathname = useLocation({ select: (location) => location.pathname });
++  return {
++    value: BREW_HUB_GROUP,
++    // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
++    label: "Brew & Build",
++    items: features.map((feature) => {
++      const open = feature.open as BrewFeatureOpen;
++      const Icon =
++        open.type === "settings"
++          ? SettingsIcon
++          : open.type === "usage"
++            ? ChartColumnIcon
++            : InfoIcon;
++      return {
++        kind: "action",
++        value: `brew:${feature.id}`,
++        searchTerms: ["Brew & Build", feature.title, feature.summary],
++        title: feature.title,
++        description: feature.summary,
++        icon: <Icon className={ITEM_ICON_CLASS} />,
++        run: async () => {
++          if (open.type === "cheat-sheet") return openCheatSheet();
++          if (open.type === "usage") {
++            requestUsageView(open.view);
++            await navigate({ to: "/usage" });
++            return;
++          }
++          await navigate({
++            to: open.to,
++            hash: open.anchor,
++            replace: pathname === open.to,
++            hashScrollIntoView: false,
++          });
++        },
++      };
++    }),
++  };
++}
+diff --git a/apps/web/src/components/brew/brewFeatures.json b/apps/web/src/components/brew/brewFeatures.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6554f09a1
+--- /dev/null
++++ b/apps/web/src/components/brew/brewFeatures.json
+@@ -0,0 +1,90 @@
++[
++  {
++    "id": "telemetry-bar",
++    "title": "Telemetry bar",
++    "summary": "The readouts under the composer.",
++    "where": "Under the composer",
++    "docs": "token-telemetry-bar",
++    "open": { "type": "settings", "to": "/settings/threads", "anchor": "telemetry-bar" }
++  },
++  {
++    "id": "cache-countdown",
++    "title": "Cache countdown and Nudge",
++    "summary": "How long the prompt cache stays warm.",
++    "where": "Telemetry bar",
++    "docs": "cache-countdown-and-nudge",
++    "open": { "type": "settings", "to": "/settings/threads", "anchor": "telemetry-bar" }
++  },
++  {
++    "id": "handoff",
++    "title": "Context meter and handoff",
++    "summary": "Carry a summary into a fresh thread.",
++    "where": "Telemetry bar",
++    "docs": "context-meter-and-handoff",
++    "open": { "type": "settings", "to": "/settings/threads", "anchor": "telemetry-bar" }
++  },
++  {
++    "id": "cheat-sheet",
++    "title": "Cheat sheet",
++    "summary": "When to hand off, and what the keys do.",
++    "where": "Info button on the telemetry bar",
++    "docs": "effort-thread-menu-and-quick-reference",
++    "open": { "type": "cheat-sheet" }
++  },
++  {
++    "id": "send-keys",
++    "title": "Send shortcuts",
++    "summary": "Queue, steer, or send and move on.",
++    "where": "Settings → Keybindings",
++    "docs": "sending-while-the-ai-works",
++    "open": { "type": "settings", "to": "/settings/keybindings", "anchor": "keybindings" }
++  },
++  {
++    "id": "auto-guard",
++    "title": "Auto-Guard",
++    "summary": "Pauses automated work past your limits.",
++    "where": "Settings → Threads",
++    "docs": "auto-guard",
++    "open": { "type": "settings", "to": "/settings/threads", "anchor": "auto-guard" }
++  },
++  {
++    "id": "quota",
++    "title": "Subscription quota",
++    "summary": "How much of your plan limit is left.",
++    "where": "Telemetry bar and Usage",
++    "docs": "subscription-quota",
++    "open": { "type": "usage", "view": "limits" }
++  },
++  {
++    "id": "project-costs",
++    "title": "Cost by project",
++    "summary": "Tokens and cost per project and thread.",
++    "where": "Usage → Cost → Project",
++    "docs": "cost-by-project",
++    "open": { "type": "usage", "view": "project-costs" }
++  },
++  {
++    "id": "accounts",
++    "title": "More accounts and models",
++    "summary": "Add a second account without signing out.",
++    "where": "Settings → Providers",
++    "docs": "more-accounts-and-models",
++    "open": { "type": "settings", "to": "/settings/providers", "anchor": "providers" }
++  },
++  {
++    "id": "theme",
++    "title": "Draft & Malt theme",
++    "summary": "Warm light and dark, one-click switch.",
++    "where": "Settings → Appearance",
++    "docs": "draft--malt-theme",
++    "open": { "type": "settings", "to": "/settings/appearance", "anchor": "appearance" }
++  },
++  {
++    "id": "updates",
++    "title": "Updates in the app",
++    "summary": "You choose when to restart.",
++    "where": "Settings → About",
++    "docs": "updates-in-the-app",
++    "open": { "type": "settings", "to": "/settings/about", "anchor": "app-version" }
++  }
++]
+diff --git a/apps/web/src/components/brew/brewFeatures.test.ts b/apps/web/src/components/brew/brewFeatures.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..b5ac46fca0dda0fa0ad6bbfc3cee3b9cb3cf05b1
+--- /dev/null
++++ b/apps/web/src/components/brew/brewFeatures.test.ts
+@@ -0,0 +1,21 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  filterAvailableSettingsSearchItems,
++  type SettingsSearchAvailability,
++} from "../settings/settingsSearch";
++import features from "./brewFeatures.json";
++
++describe("Brew & Build feature list", () => {
++  // Catches a T3 Code update that renames or moves a settings row the Hub jumps to.
++  it("sends every settings entry to a row that exists", () => {
++    const everything = new Proxy({} as SettingsSearchAvailability, { get: () => true });
++    const rows = filterAvailableSettingsSearchItems(everything).map(
++      (item) => `${item.to}#${item.targetId ?? item.id}`,
++    );
++    const opened = features.flatMap(({ open }) =>
++      open.type === "settings" ? [`${open.to}#${open.anchor}`] : [],
++    );
++    expect(opened.filter((target) => !rows.includes(target))).toEqual([]);
++  });
++});
+diff --git a/apps/web/src/components/brew/brewRequests.ts b/apps/web/src/components/brew/brewRequests.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a179dc804d768a39439104d8c99609da19393483
+--- /dev/null
++++ b/apps/web/src/components/brew/brewRequests.ts
+@@ -0,0 +1,50 @@
++import { msg } from "gt-react";
++import { useLayoutEffect } from "react";
++import { create } from "zustand";
++
++import { useStableCallback } from "../../hooks/useStableCallback";
++import { m } from "../../i18n/messages";
++import { toastManager } from "../ui/toast";
++import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
++
++export type UsageView = "limits" | "project-costs";
++
++const useUsageRequest = create(() => ({ pending: null as { view: UsageView } | null }));
++
++/** Makes the Usage page show this view, whether or not it is already open. */
++export function requestUsageView(view: UsageView): void {
++  saveUsagePagePreferences({
++    ...readUsagePagePreferences(),
++    metric: view === "limits" ? "limits" : "cost",
++  });
++  useUsageRequest.setState({ pending: { view } });
++}
++
++/** Hands the Usage page a waiting request, once. */
++export function useUsageViewRequest(apply: (view: UsageView) => void): void {
++  const pending = useUsageRequest((state) => state.pending);
++  const applyStable = useStableCallback(apply);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a request arrives from the command palette, outside the page
++  useLayoutEffect(() => {
++    if (!pending) return;
++    useUsageRequest.setState({ pending: null });
++    applyStable(pending.view);
++  }, [pending, applyStable]);
++}
++
++export function openCheatSheet(): void {
++  // Wait for the palette to close: the app behind it is inert until then, and the focus it hands
++  // back would dismiss a popover opened earlier.
++  setTimeout(() => {
++    // A thread left behind a Settings or Usage modal stays mounted, inert.
++    const trigger = [
++      ...document.querySelectorAll<HTMLButtonElement>("[data-brew-cheat-sheet]"),
++    ].find((button) => !button.closest("[inert]") && button.getClientRects().length > 0);
++    if (trigger) return trigger.click();
++    toastManager.add({
++      type: "info",
++      title: m(msg("Open a thread to see the cheat sheet.")),
++      description: m(msg("It is the info button on the telemetry bar, under the composer.")),
++    });
++  }, 250);
++}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 40a4e2526ca7a5c960740de87aef43942b55dff5..32677044e4f2d751bbd8d2ba20e72b170bddf3c7 100644
+index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f603139bedf 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -265,9 +265,16 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+@@ -265,9 +265,17 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
  import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
  import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
  import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -4285,11 +4694,21 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..32677044e4f2d751bbd8d2ba20e72b17
  import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 +import { ThreadQuotaChip } from "./ThreadQuotaChip";
 +import { ThreadTelemetryBar, type ThreadTelemetryBarModel } from "./ThreadTelemetryBar";
++import type { ThreadJumpHold } from "./threadJumpGuard";
 +import { ThreadTelemetryEffort } from "./ThreadTelemetryEffort";
  import {
    buildAttachmentVideoPreview,
    buildExpandedImagePreview,
-@@ -490,6 +497,8 @@ export interface ChatComposerProps {
+@@ -481,6 +489,8 @@ export interface ChatComposerProps {
+   phase: SessionPhase;
+   canInterrupt: boolean;
+   isSendBusy: boolean;
++  /** Set when "Send and go to next thread" should send and stay instead. */
++  readThreadJumpHold?: (() => ThreadJumpHold | null) | undefined;
+   canResume: boolean;
+   isRevertingCheckpoint?: boolean;
+   sendDisabledReason: string | null;
+@@ -490,6 +500,8 @@ export interface ChatComposerProps {
    /** The Scroll to end button is showing just above the composer, where the level pill floats. */
    scrollToEndShown?: boolean;
    resumeCompactionTokens: number | null;
@@ -4298,7 +4717,15 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..32677044e4f2d751bbd8d2ba20e72b17
    keepFullHistory: boolean;
    onToggleKeepFullHistory: () => void;
    onUsageLimitsCommand?: (() => void) | undefined;
-@@ -1513,6 +1522,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -708,6 +720,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+     phase,
+     canInterrupt,
+     isSendBusy,
++    readThreadJumpHold,
+     canResume,
+     isRevertingCheckpoint = false,
+     sendDisabledReason: externalSendDisabledReason,
+@@ -1513,6 +1526,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      scheduleComposerFocus();
    };
    const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
@@ -4324,7 +4751,32 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..32677044e4f2d751bbd8d2ba20e72b17
    const promptUltrathink = readPromptUltrathink(prompt);
  
    const [inlineRestingControlsHost, setInlineRestingControlsHost] = useState<HTMLDivElement | null>(
-@@ -4894,27 +4922,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2714,11 +2746,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+       const capturedSendContext =
+         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
+       const capturedSubmissionTarget = submissionTarget;
++      // A turn that had only just ended at the keypress has long ended once the words arrive.
++      const dictatedIntent =
++        submissionIntent === "next" && readThreadJumpHold?.() ? "foreground" : submissionIntent;
+       submitAfterDictation((transcribedText) => {
+         const stillLive =
+           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
+         if (stillLive) {
+-          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
++          submitComposerRef.current(dispatchMode, dictatedIntent, { afterDictation: true });
+           return;
+         }
+         if (
+@@ -2739,7 +2774,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+           submissionTarget: capturedSubmissionTarget,
+           event: undefined,
+           onSend: (sendEvent) => {
+-            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
++            capturedDetachedSend(sendEvent, resolvedDispatchMode, dictatedIntent, undefined, {
+               prompt: transcribedText,
+               sendContext: {
+                 ...capturedSendContext,
+@@ -4894,27 +4929,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                <div
                  data-chat-composer-footer="true"
                  className={cn(
@@ -4356,7 +4808,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..32677044e4f2d751bbd8d2ba20e72b17
                    >
                      {composerControls}
                    </div>
-@@ -4982,7 +5010,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4982,7 +5017,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      aria-hidden={restingControlsVisible ? undefined : true}
                      inert={restingControlsVisible ? undefined : true}
                      className={cn(
@@ -4365,7 +4817,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..32677044e4f2d751bbd8d2ba20e72b17
                        !restingControlsVisible && "invisible",
                      )}
                    >
-@@ -4994,6 +5022,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4994,6 +5029,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            </div>
          </div>
        </div>
@@ -5578,12 +6030,45 @@ index 7e285c66cce4d4b11d21b7dacb0ab2d9b2b1e012..ddae8d28476a701b19ccb62f0b548341
            displayName={entry?.displayName ?? provider?.displayName ?? driver}
            accentColor={entry?.accentColor}
            acpRegistryAgentId={entry?.acpRegistryAgentId}
+diff --git a/apps/web/src/components/chat/ThreadTelemetryAnnouncer.tsx b/apps/web/src/components/chat/ThreadTelemetryAnnouncer.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..ad594285815edf32d555bcc87d93898aa143d369
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadTelemetryAnnouncer.tsx
+@@ -0,0 +1,27 @@
++import { useGT } from "gt-react";
++
++/**
++ * Speaks status changes. The region stays mounted, because screen readers skip text that arrives
++ * together with its live region, as the visible banners do.
++ */
++export function ThreadTelemetryAnnouncer(props: {
++  readonly handoff: "idle" | "generating" | "ready";
++  readonly autoGuardPaused: "context" | "turns" | null;
++  readonly autoNudgePaused: boolean;
++}) {
++  const gt = useGT();
++  const notes = [
++    props.handoff === "generating" ? gt`Writing the handoff summary.` : null,
++    props.handoff === "ready" ? gt`The handoff summary is ready.` : null,
++    props.autoGuardPaused === "context"
++      ? gt`Auto-Guard paused this thread at the context limit.`
++      : null,
++    props.autoGuardPaused === "turns" ? gt`Auto-Guard paused this thread at the turn limit.` : null,
++    props.autoNudgePaused ? gt`Auto-nudge stopped after two idle pings.` : null,
++  ];
++  return (
++    <div role="status" className="sr-only">
++      {notes.filter(Boolean).join(" ")}
++    </div>
++  );
++}
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.browser.test.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..43a68deb2e47655adc2994751d0090a1f59070fc
+index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d762b9f74
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryBar.browser.test.tsx
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,211 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The bar reads live environment state that a browser render cannot provide.
 +import { describe, expect, it, vi } from "vite-plus/test";
 +import { page } from "vite-plus/test/browser";
@@ -5760,7 +6245,9 @@ index 0000000000000000000000000000000000000000..43a68deb2e47655adc2994751d0090a1
 +    clock.now = REQUESTED_AT;
 +    const props = model({ autoGuardEnabled: false });
 +    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
-+    await expect.element(screen.getByRole("img", { name: "Auto-Guard is off" })).toBeVisible();
++    await screen.getByRole("button", { name: "Turn on Auto-Guard" }).click();
++    expect(props.onAutoGuardChange).toHaveBeenCalledWith(true);
++    vi.mocked(props.onAutoGuardChange).mockClear();
 +    await screen.getByRole("button", { name: "Token-saving cheat sheet" }).click();
 +    // The test frame puts the bar at the top, so the tall popover can sit partly off-screen.
 +    page
@@ -5768,6 +6255,29 @@ index 0000000000000000000000000000000000000000..43a68deb2e47655adc2994751d0090a1
 +      .element()
 +      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
 +    expect(props.onAutoGuardChange).toHaveBeenCalledWith(true);
++  });
++
++  it("lists the send keys in the cheat sheet", async () => {
++    clock.now = REQUESTED_AT;
++    await using screen = await render(<ThreadTelemetryBar {...model()} effort={null} />);
++    await screen.getByRole("button", { name: "Token-saving cheat sheet" }).click();
++    await expect
++      .element(page.getByRole("heading", { name: "Sending messages" }))
++      .toBeInTheDocument();
++    await expect.element(page.getByText(/sends and opens the next thread/)).toBeInTheDocument();
++  });
++
++  it("speaks a pause and lets the meter take focus", async () => {
++    clock.now = REQUESTED_AT;
++    const props = model({ autoGuardPaused: "turns" });
++    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await expect
++      .element(screen.getByRole("status"))
++      .toHaveTextContent("Auto-Guard paused this thread at the turn limit.");
++    const meter = screen.getByRole("meter").element() as HTMLElement;
++    meter.focus();
++    expect(document.activeElement).toBe(meter);
++    expect(meter.getAttribute("aria-valuetext")).toContain("30 percent");
 +  });
 +});
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
@@ -5912,10 +6422,10 @@ index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e
 +});
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa5a371d4c
+index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697de0949fd
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
-@@ -0,0 +1,568 @@
+@@ -0,0 +1,590 @@
 +import type { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
 +import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 +import {
@@ -5933,7 +6443,7 @@ index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa
 +  type TelemetryHandoff,
 +} from "@t3tools/client-runtime/state/thread-telemetry";
 +import type { AutoGuardReasonKind } from "@t3tools/shared/autoGuard";
-+import { part, plural, T, useGT } from "gt-react";
++import { msg, part, plural, T, useGT } from "gt-react";
 +import {
 +  ArrowRightLeftIcon,
 +  ChevronDownIcon,
@@ -5951,6 +6461,8 @@ index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa
 +import { cn } from "~/lib/utils";
 +import { formatContextWindowTokens } from "../../lib/contextWindow";
 +import { useFormattingLocale } from "../../i18n/I18nProvider";
++import { m } from "../../i18n/messages";
++import { ThreadTelemetryAnnouncer } from "./ThreadTelemetryAnnouncer";
 +import { ThreadTelemetryCheatSheet } from "./ThreadTelemetryCheatSheet";
 +import { Button } from "../ui/button";
 +import {
@@ -5962,6 +6474,7 @@ index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa
 +  MenuRadioItem,
 +  MenuTrigger,
 +} from "../ui/menu";
++import { toastManager } from "../ui/toast";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +
 +export type ThreadTelemetryBarModel = {
@@ -6176,7 +6689,14 @@ index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa
 +        aria-valuemin={0}
 +        aria-valuemax={100}
 +        aria-valuenow={percent ?? undefined}
-+        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap px-1 tabular-nums @min-[460px]:gap-2"
++        aria-valuetext={
++          percent === null
++            ? gt`Not reported yet`
++            : gt`${{ percent }} percent, ${{ tokens: formatContextWindowTokens(context?.usedTokens ?? 0, locale) }} tokens, ${{ turns: props.turns }} turns`
++        }
++        // Focusable so that the tooltip opens without a pointer.
++        tabIndex={0}
++        className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-sm px-1 tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @min-[460px]:gap-2"
 +      >
 +        <span className="relative hidden h-1.5 w-14 shrink-0 overflow-hidden rounded-full bg-muted-foreground/20 @min-[520px]:block @min-[70rem]:w-24">
 +          <span
@@ -6415,9 +6935,8 @@ index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa
 +  });
 +  const hasStatusBanner = props.handoff.state !== "idle" || props.autoGuardPaused !== null;
 +  return (
-+    <div
++    <section
 +      data-thread-telemetry-bar="true"
-+      role="toolbar"
 +      aria-label={gt`Token and cache telemetry`}
 +      className="@container mx-auto mt-2 w-full min-w-0 max-w-(--chat-content-max-width) px-3 py-1 text-xs text-muted-foreground"
 +    >
@@ -6467,10 +6986,18 @@ index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa
 +            {props.effort}
 +            <ThreadMenu {...props} />
 +            {props.autoGuardEnabled ? null : (
-+              <Hint label={gt`Auto-Guard is off. Turn it on from the help panel or Settings.`}>
-+                <span role="img" aria-label={gt`Auto-Guard is off`} className="flex px-0.5">
-+                  <ShieldOffIcon aria-hidden className="size-3.5 text-muted-foreground/70" />
-+                </span>
++              <Hint label={gt`Auto-Guard is off. Click to turn it on.`}>
++                <Button
++                  size="icon-xs"
++                  variant="ghost-muted"
++                  aria-label={gt`Turn on Auto-Guard`}
++                  onClick={() => {
++                    props.onAutoGuardChange(true);
++                    toastManager.add({ type: "success", title: m(msg("Auto-Guard is on.")) });
++                  }}
++                >
++                  <ShieldOffIcon aria-hidden />
++                </Button>
 +              </Hint>
 +            )}
 +            <ThreadTelemetryCheatSheet
@@ -6481,22 +7008,29 @@ index 0000000000000000000000000000000000000000..6afed286d736eb073cb930d6e57ed7aa
 +          </span>
 +        </div>
 +      </div>
-+    </div>
++      <ThreadTelemetryAnnouncer
++        handoff={props.handoff.state}
++        autoGuardPaused={props.autoGuardPaused}
++        autoNudgePaused={autoNudge.paused}
++      />
++    </section>
 +  );
 +});
 diff --git a/apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx b/apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..b3c7275d9573f25e7dfb745b0f81eb8f32977dfb
+index 0000000000000000000000000000000000000000..d4df1bcd5cc6dc8b8b3bf33920c73168335ede22
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,141 @@
 +import { T, useGT } from "gt-react";
 +import { InfoIcon, ShieldIcon } from "lucide-react";
++import { useRef } from "react";
 +
 +import { Button } from "../ui/button";
 +import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
 +import { Switch } from "../ui/switch";
 +import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
++import { ThreadTelemetrySendKeys } from "./ThreadTelemetrySendKeys";
 +
 +/**
 + * Commands the provider offers natively get a slash; the rest point at the bar control that does
@@ -6508,6 +7042,7 @@ index 0000000000000000000000000000000000000000..b3c7275d9573f25e7dfb745b0f81eb8f
 +  readonly onAutoGuardChange: (enabled: boolean) => void;
 +}) {
 +  const gt = useGT();
++  const popupRef = useRef<HTMLDivElement>(null);
 +  const command = (name: string, fallback: string) =>
 +    props.providerCommands.has(name) ? `/${name}` : fallback;
 +  const rows = [
@@ -6537,11 +7072,13 @@ index 0000000000000000000000000000000000000000..b3c7275d9573f25e7dfb745b0f81eb8f
 +      <PopoverTrigger
 +        aria-label={gt`Token-saving cheat sheet`}
 +        title={gt`Quick reference`}
++        data-brew-cheat-sheet
 +        render={<Button size="icon-xs" variant="ghost" />}
 +      >
 +        <InfoIcon aria-hidden />
 +      </PopoverTrigger>
-+      <PopoverPopup side="top" align="end" width="lg">
++      {/* Focus the sheet itself, so that a tall one does not open scrolled to the switch at its end. */}
++      <PopoverPopup ref={popupRef} initialFocus={popupRef} side="top" align="end" width="lg">
 +        <PopoverTitle>
 +          <T>Token-saving cheat sheet</T>
 +        </PopoverTitle>
@@ -6602,6 +7139,7 @@ index 0000000000000000000000000000000000000000..b3c7275d9573f25e7dfb745b0f81eb8f
 +            </T>
 +          </li>
 +        </ul>
++        <ThreadTelemetrySendKeys />
 +        <label className="mt-3 flex cursor-pointer items-start gap-2 border-t pt-3 text-xs">
 +          <ShieldIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
 +          <span className="flex flex-1 flex-col gap-0.5">
@@ -6743,6 +7281,81 @@ index 0000000000000000000000000000000000000000..5f5b4789c37111d45024d556a72e09f6
 +    </Popover>
 +  );
 +}
+diff --git a/apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx b/apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..522c04b2b82444319749895d763866b04319ffaf
+--- /dev/null
++++ b/apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx
+@@ -0,0 +1,69 @@
++import { useAtomValue } from "@effect/atom-react";
++import { T, useGT } from "gt-react";
++
++import { composerRequiresModifier } from "../../composer-logic";
++import { useClientSettings } from "../../hooks/useSettings";
++import { formatShortcutLabel, shortcutLabelForCommand } from "../../keybindings";
++import { primaryServerKeybindingsAtom } from "../../state/server";
++import { Table, TableBody, TableCell, TableRow } from "../ui/table";
++
++/** The send keys as they are bound now; an unassigned shortcut has no row. */
++export function ThreadTelemetrySendKeys() {
++  const gt = useGT();
++  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
++  const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
++  const followUp = useClientSettings((settings) => settings.followUpBehavior);
++  const context = {
++    composerFocus: true,
++    draftThreadRoute: false,
++    composerRequiresModifier: composerRequiresModifier(sendShortcut, ""),
++  };
++  const sendKey =
++    sendShortcut === "mod-enter"
++      ? formatShortcutLabel({
++          key: "enter",
++          modKey: true,
++          metaKey: false,
++          ctrlKey: false,
++          shiftKey: false,
++          altKey: false,
++        })
++      : "Enter";
++  const otherKey = shortcutLabelForCommand(keybindings, "composer.sendAlternate", {
++    context: { ...context, turnRunning: true },
++  });
++  const nextKey = shortcutLabelForCommand(keybindings, "composer.sendAndNextThread", {
++    context: { ...context, turnRunning: false },
++  });
++  const queues = gt`While the AI works: waits its turn in the queue.`;
++  const steers = gt`While the AI works: steers the current turn.`;
++  const rows = [
++    { key: sendKey, when: followUp === "queue" ? queues : steers },
++    otherKey === sendKey ? null : { key: otherKey, when: followUp === "queue" ? steers : queues },
++    {
++      key: nextKey,
++      when: gt`When it is idle: sends and opens the next thread. Stays here during background work, a held queue, or just after a turn.`,
++    },
++  ].flatMap((row) => (row?.key ? [{ key: row.key, when: row.when }] : []));
++  return (
++    <section className="mt-3 border-t pt-3 text-xs">
++      <h3 className="font-medium text-foreground">
++        <T>Sending messages</T>
++      </h3>
++      <Table>
++        <TableBody>
++          {rows.map((row) => (
++            <TableRow key={row.when}>
++              <TableCell>
++                <span className="whitespace-nowrap font-mono">{row.key}</span>
++              </TableCell>
++              <TableCell>
++                <span className="whitespace-normal text-muted-foreground">{row.when}</span>
++              </TableCell>
++            </TableRow>
++          ))}
++        </TableBody>
++      </Table>
++    </section>
++  );
++}
 diff --git a/apps/web/src/components/chat/TraitsPicker.tsx b/apps/web/src/components/chat/TraitsPicker.tsx
 index 89c166cc86a5fa2d67c9de877a3cb40fa53a031f..38253e1487b525f6590b1d3c5edb612e4ece76a1 100644
 --- a/apps/web/src/components/chat/TraitsPicker.tsx
@@ -6811,6 +7424,175 @@ index c41db1e7e7b68e30b1dded514cd4ac826ff789da..1c51e65754ff37dc69c8de1767a9d631
              displayName={entry?.displayName ?? props.instanceId}
              accentColor={entry?.accentColor}
              acpRegistryAgentId={entry?.acpRegistryAgentId}
+diff --git a/apps/web/src/components/chat/threadJumpGuard.test.ts b/apps/web/src/components/chat/threadJumpGuard.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cc2c64025ab0ce772f317e462023244adb2bcbaa
+--- /dev/null
++++ b/apps/web/src/components/chat/threadJumpGuard.test.ts
+@@ -0,0 +1,30 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { JUMP_GUARD_AFTER_TURN_MS, threadJumpHold } from "./threadJumpGuard";
++
++const idle = {
++  working: false,
++  queueHeld: false,
++  backgroundTasks: [],
++  msSinceTurnEnded: null,
++} as const;
++
++describe("threadJumpHold", () => {
++  it("lets an idle thread move on", () => {
++    expect(threadJumpHold(idle)).toBeNull();
++    expect(threadJumpHold({ ...idle, msSinceTurnEnded: JUMP_GUARD_AFTER_TURN_MS })).toBeNull();
++  });
++
++  it("stays while the thread has something to come back to", () => {
++    expect(threadJumpHold({ ...idle, working: true })).toBe("working");
++    expect(threadJumpHold({ ...idle, queueHeld: true })).toBe("held-queue");
++    expect(threadJumpHold({ ...idle, backgroundTasks: [{ taskId: "tests" }] })).toBe("background");
++    expect(threadJumpHold({ ...idle, msSinceTurnEnded: 400 })).toBe("just-finished");
++  });
++
++  it("does not count a watched pull request as background work", () => {
++    expect(
++      threadJumpHold({ ...idle, backgroundTasks: [{ taskId: "pull-request-watch:1" }] }),
++    ).toBeNull();
++  });
++});
+diff --git a/apps/web/src/components/chat/threadJumpGuard.ts b/apps/web/src/components/chat/threadJumpGuard.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2fe80513f1ac5d05900fcdc190bebb9a37ed690
+--- /dev/null
++++ b/apps/web/src/components/chat/threadJumpGuard.ts
+@@ -0,0 +1,81 @@
++import {
++  isPullRequestWatchTask,
++  type PendingBackgroundWorkTask,
++} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
++import { msg } from "gt-react";
++import { useLayoutEffect, useRef } from "react";
++
++import { useStableCallback } from "../../hooks/useStableCallback";
++import { m } from "../../i18n/messages";
++import { toastManager } from "../ui/toast";
++
++/** A jump key pressed this soon after a turn ends was most likely aimed at the running turn. */
++export const JUMP_GUARD_AFTER_TURN_MS = 2000;
++
++export type ThreadJumpHold = "working" | "held-queue" | "background" | "just-finished";
++
++/** Why "Send and go to next thread" should send and stay, or null to let it move on. */
++export function threadJumpHold(input: {
++  readonly working: boolean;
++  readonly queueHeld: boolean;
++  readonly backgroundTasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "taskId">>;
++  readonly msSinceTurnEnded: number | null;
++}): ThreadJumpHold | null {
++  if (input.working) return "working";
++  if (input.queueHeld) return "held-queue";
++  // A watched pull request can wait for days and leaves nothing to come back to.
++  if (input.backgroundTasks.some((task) => !isPullRequestWatchTask(task))) return "background";
++  const { msSinceTurnEnded } = input;
++  return msSinceTurnEnded !== null && msSinceTurnEnded < JUMP_GUARD_AFTER_TURN_MS
++    ? "just-finished"
++    : null;
++}
++
++/** Returns a reader for the hold that applies to the thread on screen at the moment of sending. */
++export function useThreadJumpGuard(input: {
++  readonly threadKey: string | null;
++  readonly turnRunning: boolean;
++  readonly working: boolean;
++  readonly queueHeld: boolean;
++  readonly backgroundTasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "taskId">>;
++}): () => ThreadJumpHold | null {
++  const { threadKey, turnRunning } = input;
++  const turn = useRef({ threadKey, turnRunning, endedAt: null as number | null });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times when the screen showed the turn ending
++  useLayoutEffect(() => {
++    const previous = turn.current;
++    // Opening another thread is not a turn ending.
++    const sameThread = previous.threadKey === threadKey;
++    const justEnded = sameThread && previous.turnRunning && !turnRunning;
++    turn.current = {
++      threadKey,
++      turnRunning,
++      endedAt: justEnded ? performance.now() : sameThread && !turnRunning ? previous.endedAt : null,
++    };
++  }, [threadKey, turnRunning]);
++  return useStableCallback(() => {
++    const { endedAt } = turn.current;
++    return threadJumpHold({
++      working: input.working,
++      queueHeld: input.queueHeld,
++      backgroundTasks: input.backgroundTasks,
++      msSinceTurnEnded: endedAt === null ? null : performance.now() - endedAt,
++    });
++  });
++}
++
++const HOLD_REASONS = {
++  working: msg("This thread is still working."),
++  "held-queue": msg("This thread has queued messages on hold."),
++  background: msg("This thread still has background work running."),
++  "just-finished": msg("The turn had only just ended."),
++} as const;
++
++/** Says why the send did not move on, so a jump shortcut that stays put is no surprise. */
++export function announceThreadJumpHeld(hold: ThreadJumpHold): void {
++  toastManager.add({
++    type: "info",
++    title: m(msg("Sent. Stayed in this thread.")),
++    description: m(HOLD_REASONS[hold]),
++  });
++}
+diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
+index 6fde79abf0ac3851452c705746d35768d4aa1446..dbea3eab98996c7f584110928f9d22d78a8ebc8a 100644
+--- a/apps/web/src/components/chat/useComposerSend.ts
++++ b/apps/web/src/components/chat/useComposerSend.ts
+@@ -75,6 +75,7 @@ import {
+ } from "@t3tools/shared/composerContextClipboard";
+ import { newMessageId, newThreadId } from "~/lib/utils";
+ import { planAdvanceToNextThread } from "../../advanceToNextThread";
++import { announceThreadJumpHeld, type ThreadJumpHold } from "./threadJumpGuard";
+ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+ import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
+ import { buildThreadRouteParams } from "../../threadRoutes";
+@@ -267,6 +268,8 @@ interface ComposerSendInput {
+   readonly threadDetailLoading: boolean;
+   readonly activeEnvironmentUnavailable: boolean;
+   readonly isSendBusy: boolean;
++  /** Set when "Send and go to next thread" should send and stay instead. */
++  readonly readThreadJumpHold: () => ThreadJumpHold | null;
+   readonly sendQueuesBehindSetup: boolean;
+   readonly isDraftHeroState: boolean;
+   readonly panelAnimationsActive: boolean;
+@@ -367,6 +370,7 @@ export function useComposerSend(input: ComposerSendInput) {
+     threadDetailLoading,
+     activeEnvironmentUnavailable,
+     isSendBusy,
++    readThreadJumpHold,
+     sendQueuesBehindSetup,
+     isDraftHeroState,
+     panelAnimationsActive,
+@@ -464,6 +468,8 @@ export function useComposerSend(input: ComposerSendInput) {
+     },
+   ) => {
+     e?.preventDefault();
++    // Read before this send changes what the thread is doing.
++    const jumpHold = submissionIntent === "next" ? readThreadJumpHold() : null;
+     // What the user pressed send on; uploads below can take a while, and a redirect must not
+     // decline approvals for a draft that changed meanwhile.
+     let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+@@ -1759,6 +1765,7 @@ export function useComposerSend(input: ComposerSendInput) {
+           }
+         } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+           if (submissionIntent === "background") handleNewThreadInActiveProject();
++          else if (advanceToNextThread && jumpHold) announceThreadJumpHeld(jumpHold);
+           else advanceToNextThread?.();
+         }
+         void recordPromptSent(environmentId);
 diff --git a/apps/web/src/components/chat/useThreadLifecycle.tsx b/apps/web/src/components/chat/useThreadLifecycle.tsx
 index 05e337b343c63f399e6c50a1e1ba470d66f94a0d..146270bfeb623e2594b1e00ebb9b6e20f78f20e0 100644
 --- a/apps/web/src/components/chat/useThreadLifecycle.tsx
@@ -7413,10 +8195,10 @@ index 14b0c304b8b016d4e4692370fc4ea9b3d2aad5ea..07b9dad0bd474d296c39416b03a85085
    onClose,
 diff --git a/apps/web/src/components/settings/AddAccountDialog.tsx b/apps/web/src/components/settings/AddAccountDialog.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..e4e8799cb2c7bc71088bf708dedfa043b2ebbaef
+index 0000000000000000000000000000000000000000..cc4e3652aac0cb94150d330e9782a47bbce1f800
 --- /dev/null
 +++ b/apps/web/src/components/settings/AddAccountDialog.tsx
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,144 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import {
 +  AuthProvidersManageScope,
@@ -7480,6 +8262,10 @@ index 0000000000000000000000000000000000000000..e4e8799cb2c7bc71088bf708dedfa043
 +    else if (kind === "deepseek") props.onClose();
 +    else setCreated(profile.instanceId);
 +  };
++  const addOnEnter = (event: React.KeyboardEvent) => {
++    // An Enter that only confirms an input method's composition is not a submit.
++    if (event.key === "Enter" && !event.nativeEvent.isComposing) void add();
++  };
 +
 +  return (
 +    <Dialog open onOpenChange={(open) => (open ? undefined : props.onClose())}>
@@ -7510,6 +8296,7 @@ index 0000000000000000000000000000000000000000..e4e8799cb2c7bc71088bf708dedfa043
 +                value={label}
 +                maxLength={40}
 +                onChange={(event) => setLabel(event.target.value)}
++                onKeyDown={addOnEnter}
 +              />
 +              {kind === "deepseek" ? (
 +                <Input
@@ -7519,6 +8306,7 @@ index 0000000000000000000000000000000000000000..e4e8799cb2c7bc71088bf708dedfa043
 +                  placeholder={gt`DeepSeek API key`}
 +                  value={apiKey}
 +                  onChange={(event) => setApiKey(event.target.value)}
++                  onKeyDown={addOnEnter}
 +                />
 +              ) : null}
 +            </div>
@@ -7771,7 +8559,7 @@ index 0000000000000000000000000000000000000000..4afbbd1f97cc7a1df384ba3e104a3d39
 +  );
 +}
 diff --git a/apps/web/src/components/settings/ProviderInstanceCard.tsx b/apps/web/src/components/settings/ProviderInstanceCard.tsx
-index 7046e71b3bc3b744237703b9324183feda6fcd69..2a3f7faa2a7586b3f5b202c6a6858791462f681e 100644
+index 7046e71b3bc3b744237703b9324183feda6fcd69..99a66fbadd053aa8997efc3e1146175bf8b5a9d3 100644
 --- a/apps/web/src/components/settings/ProviderInstanceCard.tsx
 +++ b/apps/web/src/components/settings/ProviderInstanceCard.tsx
 @@ -42,6 +42,8 @@ import { cn } from "../../lib/utils";
@@ -7802,7 +8590,7 @@ index 7046e71b3bc3b744237703b9324183feda6fcd69..2a3f7faa2a7586b3f5b202c6a6858791
      (next) => {
        const nextConfig = nextConfigBlobWithValue(
          instance.config,
-@@ -980,6 +979,20 @@ export function ProviderInstanceCard({
+@@ -980,6 +979,17 @@ export function ProviderInstanceCard({
        return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
      },
    );
@@ -7811,19 +8599,16 @@ index 7046e71b3bc3b744237703b9324183feda6fcd69..2a3f7faa2a7586b3f5b202c6a6858791
 +  const handleRefreshModels = useStableCallback(async () => {
 +    if (!environmentId || isRefreshingModels) return;
 +    setIsRefreshingModels(true);
-+    try {
-+      await refreshServerProviders({
-+        environmentId,
-+        input: { instanceId, refreshModels: true, fresh: true },
-+      });
-+    } finally {
-+      setIsRefreshingModels(false);
-+    }
++    await refreshServerProviders({
++      environmentId,
++      input: { instanceId, refreshModels: true, fresh: true },
++    });
++    setIsRefreshingModels(false);
 +  });
    const modelsForDisplay = deriveProviderModelsForDisplay({
      liveModels: liveProvider?.models,
      customModels,
-@@ -1066,6 +1079,7 @@ export function ProviderInstanceCard({
+@@ -1066,6 +1076,7 @@ export function ProviderInstanceCard({
    const titleIconNode = (
      <ProviderInstanceIcon
        driverKind={driverKind ?? instance.driver}
@@ -7831,7 +8616,7 @@ index 7046e71b3bc3b744237703b9324183feda6fcd69..2a3f7faa2a7586b3f5b202c6a6858791
        displayName={displayName}
        accentColor={accentColor}
        acpRegistryAgentId={
-@@ -1598,6 +1612,13 @@ export function ProviderInstanceCard({
+@@ -1598,6 +1609,13 @@ export function ProviderInstanceCard({
                onFavoriteModelsChange={onFavoriteModelsChange}
                onToggleFavorite={onToggleFavorite}
                onModelOrderChange={onModelOrderChange}
@@ -8534,10 +9319,18 @@ index f0605f10dbdab288d760502ffee50ec20c82ed1d..84ac35a3aac1a044d606578217d366fe
      id: "snooze-limited-threads",
      title: msg("Snooze until limits reset"),
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 41d7914bb71c2eb5b732a67e90bd247220f624b7..15917129343951241724657cca251ff1520817d9 100644
+index 41d7914bb71c2eb5b732a67e90bd247220f624b7..4c0d79ab03b0d440dbda92f3f7a32c61498b93e5 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -16,7 +16,6 @@ import {
+@@ -5,6 +5,7 @@ import { memo } from "react";
+ import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+ 
+ import { useAtomValue } from "@effect/atom-react";
++import { openCommandPalette } from "../../commandPaletteBus";
+ import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+ import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
+ import { shortcutLabelForCommand } from "../../keybindings";
+@@ -16,7 +17,6 @@ import {
  import { primaryServerKeybindingsAtom } from "../../state/server";
  import { cn } from "../../lib/utils";
  import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
@@ -8545,18 +9338,64 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..15917129343951241724657cca251ff1
  import {
    resolveEnvironmentIdentificationPillLabel,
    resolveSidebarStageBackdropVariant,
-@@ -174,7 +173,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
-   const gt = useGT();
-   return (
-     <Link
--      aria-label={gt`T3 Code home`}
-+      aria-label={gt`Brew & Build home`}
-       className={cn(
-         "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
-         onBackdrop ? "text-white" : "text-foreground",
-@@ -188,16 +187,11 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+@@ -119,7 +119,8 @@ export function SidebarBrandWidthProbe({
+       ref={observeWidth}
+     >
+       <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
+-        <SidebarBrandMark onBackdrop={false} />
++        <div className="size-6 shrink-0" />
++        <SidebarBrandName onBackdrop={false} />
+         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
+       </div>
+     </div>
+@@ -172,33 +173,48 @@ function HistoryNavigationButton({
  
- function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
+   const gt = useGT();
++  const featuresLabel = gt`Brew & Build features`;
+   return (
+-    <Link
+-      aria-label={gt`T3 Code home`}
+-      className={cn(
+-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
+-        onBackdrop ? "text-white" : "text-foreground",
+-      )}
+-      to="/"
+-    >
+-      <SidebarBrandMark onBackdrop={onBackdrop} />
+-    </Link>
++    <div className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 min-w-0 shrink-0 items-center gap-1 md:flex">
++      <SharedTooltipTrigger
++        render={
++          <Button
++            aria-label={featuresLabel}
++            className={cn(
++              "[-webkit-app-region:no-drag]",
++              onBackdrop && "relative top-auto translate-y-0",
++            )}
++            onClick={() => openCommandPalette({ open: "brew-hub" })}
++            size="icon-xs"
++            variant={onBackdrop ? "media-navigation" : "ghost"}
++          />
++        }
++        label={featuresLabel}
++        side="bottom"
++      >
++        <img alt="" className="size-5 shrink-0" src="/beer-mug.svg" />
++      </SharedTooltipTrigger>
++      <Link
++        aria-label={gt`Brew & Build home`}
++        className="flex h-7 min-w-0 items-center overflow-hidden rounded-md outline-hidden ring-ring [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset"
++        to="/"
++      >
++        <SidebarBrandName onBackdrop={onBackdrop} />
++      </Link>
++    </div>
+   );
+ }
+ 
+-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
++function SidebarBrandName({ onBackdrop }: { onBackdrop: boolean }) {
    return (
 -    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
 -      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
@@ -8566,15 +9405,20 @@ index 41d7914bb71c2eb5b732a67e90bd247220f624b7..15917129343951241724657cca251ff1
 -          onBackdrop ? "text-white/70" : "text-muted-foreground",
 -        )}
 -      >
-+    <span className="inline-flex min-w-0 items-center gap-1.5 text-sm font-medium tracking-tight">
-+      <img alt="" className="size-5 shrink-0" src="/beer-mug.svg" />
-+      <span className={cn("truncate", onBackdrop ? "text-white" : "text-foreground")}>
-         {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
+-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
 -        {"Code"}
-+        {"Brew & Build"}
-       </span>
+-      </span>
++    <span
++      className={cn(
++        "truncate text-sm font-medium tracking-tight",
++        onBackdrop ? "text-white" : "text-foreground",
++      )}
++    >
++      {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
++      {"Brew & Build"}
      </span>
    );
+ }
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..f0a905b18d2544bd29525a782cef46f84f63035d 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
@@ -9093,7 +9937,7 @@ index 987c4c09a91156d50d6cf1396f20cfc88adf4ad3..aca36b22b34aafd91af48b5ec4d46a91
          {context ? <span className="text-sm">{context}</span> : null}
        </div>
 diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
-index 385f24a2067f686746e10b7ebff2b7f984f8f9df..2daddbaf417b6dfd3f8bfa51d9089c007c8e5b96 100644
+index 385f24a2067f686746e10b7ebff2b7f984f8f9df..8ca8431ee0b8ea1b7f62f30c393fb653014831cc 100644
 --- a/apps/web/src/components/usage/UsagePage.tsx
 +++ b/apps/web/src/components/usage/UsagePage.tsx
 @@ -47,6 +47,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -9104,16 +9948,62 @@ index 385f24a2067f686746e10b7ebff2b7f984f8f9df..2daddbaf417b6dfd3f8bfa51d9089c00
  import { useAtomCommand } from "../../state/use-atom-command";
  import {
    enumerateDays,
-@@ -651,7 +652,7 @@ function UsageOverview({
+@@ -115,6 +116,7 @@ import {
+   saveUsagePagePreferences,
+   type UsagePagePreferences,
+ } from "./usagePagePreferences";
++import { useUsageViewRequest } from "../brew/brewRequests";
+ 
+ function isUsageMetric(value: string | null | undefined): value is UsageMetric {
+   return METRIC_OPTIONS.some((option) => option.value === value);
+@@ -185,6 +187,11 @@ function UsageModelDialogHost({
+ 
+ export function UsagePage() {
+   const [preferences, setPreferences] = useState(readUsagePagePreferences);
++  const [breakdown, setBreakdown] = useState<"model" | "time" | "project">("model");
++  useUsageViewRequest((view) => {
++    setPreferences(readUsagePagePreferences());
++    if (view === "project-costs") setBreakdown("project");
++  });
+   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+   const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
+   const gt = useGT();
+@@ -581,6 +588,8 @@ export function UsagePage() {
+                 hours={hours}
+                 showingKept={showingKept}
+                 metric={metric === "tokens" ? "tokens" : "cost"}
++                breakdown={breakdown}
++                onBreakdownChange={setBreakdown}
+                 selectedEnvironments={selectedEnvironments}
+                 hiddenProviders={hiddenProviders}
+                 refreshingUsage={refreshingUsage}
+@@ -629,6 +638,8 @@ function UsageOverview({
+   hours,
+   showingKept,
+   metric,
++  breakdown,
++  onBreakdownChange: setBreakdown,
+   selectedEnvironments,
+   hiddenProviders,
+   refreshingUsage,
+@@ -642,6 +653,8 @@ function UsageOverview({
+   readonly hours: readonly string[];
+   readonly showingKept: boolean;
+   readonly metric: "tokens" | "cost";
++  readonly breakdown: "model" | "time" | "project";
++  readonly onBreakdownChange: (breakdown: "model" | "time" | "project") => void;
+   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+   readonly refreshingUsage: boolean;
+@@ -651,7 +664,6 @@ function UsageOverview({
    const gt = useGT();
    const locale = useLocale();
    const m = useMessages();
 -  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
-+  const [breakdown, setBreakdown] = useState<"model" | "time" | "project">("model");
    const shownHourly = shownWindow.resolution === "hour";
    const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
    // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
-@@ -854,7 +855,7 @@ function UsageOverview({
+@@ -854,7 +866,7 @@ function UsageOverview({
          <h2 className="text-sm font-medium text-foreground">
            <T>Totals</T>
          </h2>
@@ -9122,7 +10012,7 @@ index 385f24a2067f686746e10b7ebff2b7f984f8f9df..2daddbaf417b6dfd3f8bfa51d9089c00
            <Metric
              loading={loadingPartial}
              label={gt`Processed tokens`}
-@@ -865,6 +866,11 @@ function UsageOverview({
+@@ -865,6 +877,11 @@ function UsageOverview({
              label={gt`Cached input`}
              value={formatTokens(merged.cachedInputTokens, locale)}
            />
@@ -9134,7 +10024,7 @@ index 385f24a2067f686746e10b7ebff2b7f984f8f9df..2daddbaf417b6dfd3f8bfa51d9089c00
            <Metric
              loading={loadingPartial}
              label={gt`Uncached input`}
-@@ -924,13 +930,14 @@ function UsageOverview({
+@@ -924,13 +941,14 @@ function UsageOverview({
              value={[breakdown]}
              onValueChange={(next) => {
                const value = next[0];
@@ -9150,7 +10040,7 @@ index 385f24a2067f686746e10b7ebff2b7f984f8f9df..2daddbaf417b6dfd3f8bfa51d9089c00
                ] as const
              ).map((option) => (
                <Toggle key={option.value} value={option.value}>
-@@ -940,7 +947,23 @@ function UsageOverview({
+@@ -940,7 +958,23 @@ function UsageOverview({
            </ToggleGroup>
          </div>
  
@@ -9852,10 +10742,10 @@ index 0000000000000000000000000000000000000000..b8eb234e6d156b79f8f43ebfda21a319
 +});
 diff --git a/apps/web/src/paperGrain.ts b/apps/web/src/paperGrain.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..6952e65c55511aef0bf5f91c0f0897b13bd5019c
+index 0000000000000000000000000000000000000000..a0cd054372ad09cf6f22621c4a67137701a5d22a
 --- /dev/null
 +++ b/apps/web/src/paperGrain.ts
-@@ -0,0 +1,40 @@
+@@ -0,0 +1,41 @@
 +import { useSyncExternalStore } from "react";
 +
 +const PAPER_GRAIN_LEVELS = ["off", "subtle", "medium"] as const;
@@ -9877,7 +10767,8 @@ index 0000000000000000000000000000000000000000..6952e65c55511aef0bf5f91c0f0897b1
 +}
 +
 +export function applyPaperGrain(level: PaperGrain = readPaperGrain()): void {
-+  document.documentElement.dataset.paperGrain = level;
++  // The boot path calls this, and its test runs on a stub page without a root element.
++  document.documentElement?.setAttribute("data-paper-grain", level);
 +}
 +
 +export function setPaperGrain(level: PaperGrain): void {

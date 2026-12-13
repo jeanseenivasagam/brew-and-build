@@ -78,6 +78,26 @@ The info button on the bar says when to use `/clear`, Hand off, `/compact`, and 
 
 Also included: [a second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
 
+### Everything in one place
+
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K`.
+
+<!-- features:start -->
+| Feature | What it does |
+| --- | --- |
+| [Telemetry bar](docs/features.md#token-telemetry-bar) | The readouts under the composer. |
+| [Cache countdown and Nudge](docs/features.md#cache-countdown-and-nudge) | How long the prompt cache stays warm. |
+| [Context meter and handoff](docs/features.md#context-meter-and-handoff) | Carry a summary into a fresh thread. |
+| [Cheat sheet](docs/features.md#effort-thread-menu-and-quick-reference) | When to hand off, and what the keys do. |
+| [Send shortcuts](docs/features.md#sending-while-the-ai-works) | Queue, steer, or send and move on. |
+| [Auto-Guard](docs/features.md#auto-guard) | Pauses automated work past your limits. |
+| [Subscription quota](docs/features.md#subscription-quota) | How much of your plan limit is left. |
+| [Cost by project](docs/features.md#cost-by-project) | Tokens and cost per project and thread. |
+| [More accounts and models](docs/features.md#more-accounts-and-models) | Add a second account without signing out. |
+| [Draft & Malt theme](docs/features.md#draft--malt-theme) | Warm light and dark, one-click switch. |
+| [Updates in the app](docs/features.md#updates-in-the-app) | You choose when to restart. |
+<!-- features:end -->
+
 ## Quick install
 
 **You need:** Windows 10 or 11, the official T3 Code desktop app, version [0.1.16](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16) (0.1.15 still works), [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git -e`), and [Vite+](https://viteplus.dev) (`irm https://vite.plus/ps1 | iex`). Allow a few GB of disk space. Claude Code and the Antigravity CLI are optional; only their quota readouts need them.

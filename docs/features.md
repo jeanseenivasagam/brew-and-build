@@ -2,6 +2,26 @@
 
 What Brew & Build adds on top of [T3 Code](https://github.com/pingdotgg/t3code). Pictures use sample data.
 
+## All features in one place
+
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type a feature's name. Each entry takes you to the feature or its setting.
+
+<!-- features:start -->
+| Feature | What it does | Where |
+| --- | --- | --- |
+| [Telemetry bar](#token-telemetry-bar) | The readouts under the composer. | Under the composer |
+| [Cache countdown and Nudge](#cache-countdown-and-nudge) | How long the prompt cache stays warm. | Telemetry bar |
+| [Context meter and handoff](#context-meter-and-handoff) | Carry a summary into a fresh thread. | Telemetry bar |
+| [Cheat sheet](#effort-thread-menu-and-quick-reference) | When to hand off, and what the keys do. | Info button on the telemetry bar |
+| [Send shortcuts](#sending-while-the-ai-works) | Queue, steer, or send and move on. | Settings → Keybindings |
+| [Auto-Guard](#auto-guard) | Pauses automated work past your limits. | Settings → Threads |
+| [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
+| [Cost by project](#cost-by-project) | Tokens and cost per project and thread. | Usage → Cost → Project |
+| [More accounts and models](#more-accounts-and-models) | Add a second account without signing out. | Settings → Providers |
+| [Draft & Malt theme](#draft--malt-theme) | Warm light and dark, one-click switch. | Settings → Appearance |
+| [Updates in the app](#updates-in-the-app) | You choose when to restart. | Settings → About |
+<!-- features:end -->
+
 ## Token telemetry bar
 
 The bar sits under the composer. Turn it on or off in **Settings → Threads → Token telemetry**. It is on desktop and web, not mobile.
@@ -32,6 +52,15 @@ The meter shows context used, approximate tokens, and turns. It turns amber at 6
 - **Thread → Clear session** starts a fresh session in the same thread. Click again to confirm.
 - **ⓘ** explains when to use `/clear`, Hand off, `/compact`, and rewind.
 
+### Sending while the AI works
+
+| Key | While a turn is running | While the thread is idle |
+| --- | --- | --- |
+| `Enter` | Steers the turn, or queues the message, as set under **Settings** | Sends |
+| `Ctrl+Enter` | The other of steer and queue | Sends and opens the next thread |
+
+A thread can look busy while no turn is running, for example while it waits on background tests. So that you are not moved by surprise, `Ctrl+Enter` sends and **stays** while background work is running, while a queue is on hold, and for two seconds after a turn ends. A note says when that happened (a dictated message stays without one). You can change or unassign these keys under **Settings → Keybindings**; the cheat sheet shows the keys you have.
+
 ## Auto-Guard
 
 Auto-Guard pauses work that no person started, such as scheduled tasks, messages from other agents, and `/goal` loops, when either:
@@ -40,6 +69,8 @@ Auto-Guard pauses work that no person started, such as scheduled tasks, messages
 - there are **12** automated turns in a row without a message from you.
 
 ![Auto-Guard paused at the context limit](images/auto-guard.png)
+
+While Auto-Guard is off, a crossed-out shield shows on the bar; click it to turn Auto-Guard back on.
 
 Your own messages are never paused. When it pauses, choose **Hand off**, or **Resume** in the composer to carry on. It is on by default; change the limits under **Settings → Threads → Token telemetry**.
 

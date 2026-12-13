@@ -10,6 +10,21 @@
   },
   "releases": [
     {
+      "version": "v0.1.16-mod.2",
+      "date": "2026-12-13",
+      "features": [
+        "Every Brew & Build feature in one list, from the sidebar mug or Ctrl+K.",
+        "The cheat sheet lists the send keys."
+      ],
+      "stabilityFixes": [
+        "Ctrl+Enter no longer jumps to another thread while this one still has work or has just finished.",
+        "The Auto-Guard off shield turns Auto-Guard on.",
+        "Better screen reader and keyboard support on the telemetry bar.",
+        "Enter submits in the Add account dialogs.",
+        "The provider card in Settings is optimized by React Compiler again."
+      ]
+    },
+    {
       "version": "v0.1.16-mod.1",
       "date": "2026-12-13",
       "features": [

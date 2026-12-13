@@ -4,6 +4,21 @@ All notable changes to **Brew & Build**, an unofficial mod for T3 Code, are docu
 
 Versions read `v<T3 Code version>-mod.<number>`. Releases before `v0.1.15-mod.4` were private builds.
 
+## v0.1.16-mod.2 (2026-12-13)
+
+These changes apply to T3 Code 0.1.16.
+
+### Features
+- **Everything in one place.** Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K`, to see every feature with a line about it and jump straight to it. The name still goes home.
+- The cheat sheet lists the send keys you have bound.
+
+### Stability Fixes
+- `Ctrl+Enter` no longer moves you to another thread while this one has background work or a held queue, or has only just finished a turn. It sends, stays, and says why (a dictated message stays without the note).
+- The "Auto-Guard is off" shield turns Auto-Guard on when clicked.
+- Screen readers hear Auto-Guard pauses and handoff progress, and the context meter can be reached with the keyboard.
+- `Enter` submits in the Add Antigravity and Add DeepSeek account dialogs.
+- The provider card in Settings is optimized by React Compiler again, so it redraws less.
+
 ## v0.1.16-mod.1 (2026-12-13)
 
 Support for T3 Code 0.1.16, which clears the "0.1.16 on hold" notice, and fixes to the Usage page.

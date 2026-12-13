@@ -394,6 +394,49 @@ exit 0
     Assert-True ($log -like '*vite.plus/ps1*') 'Vite+ guidance in update.log'
     Assert-True ($log -like '*exit code 1*') 'the exit code in update.log'
   }
+  Test-Case 'the feature list check writes the tables and fails on drift' {
+    $copy = Join-Path $sandbox 'docs-check'
+    New-Item -ItemType Directory -Force -Path (Join-Path $copy 'patches\0.1.16'), (Join-Path $copy 'docs') | Out-Null
+    $list = '+[{ "title": "Bar", "summary": "A bar.", "where": "Here", "docs": "the-bar" }]'
+    Set-Content -LiteralPath (Join-Path $copy 'patches\0.1.16\brew-and-build.patch') -Value @(
+      'diff --git a/f b/f', '--- /dev/null', '+++ b/apps/web/src/components/brew/brewFeatures.json', '@@ -0,0 +1 @@', $list)
+    $readme = Join-Path $copy 'README.md'
+    $guide = Join-Path $copy 'docs\features.md'
+    $markers = "<!-- features:start -->`n<!-- features:end -->"
+    Set-Content -LiteralPath $readme -Value $markers
+    Set-Content -LiteralPath $guide -Value "## All features in one place`n$markers`n## The bar"
+    $check = Join-Path $repo 'installer\feature-list.ps1'
+
+    $stale = Get-Failure { & $check -Root $copy }
+    Assert-True ($stale.Message -like '*out of date*') "empty tables to fail, got: $($stale.Message)"
+    & $check -Root $copy -Write
+    & $check -Root $copy
+    Assert-True ((Get-Content -LiteralPath $readme -Raw) -like '*(docs/features.md#the-bar) | A bar. |*') 'the README row'
+
+    Add-Content -LiteralPath $guide -Value '## Something new'
+    $missing = Get-Failure { & $check -Root $copy }
+    Assert-True ($missing.Message -like '*Something new*') "an unlisted section to fail, got: $($missing.Message)"
+  }
+
+  # Needs the pinned scanner, which only whoever releases the mod has to have.
+  $scanner = Join-Path $realEnv.LOCALAPPDATA 'Programs\safe-anything\1.2.1\safe-anything.exe'
+  if (Test-Path -LiteralPath $scanner) {
+    Test-Case 'the safety check passes a clean package and stops one with a token in a patch' {
+      $package = Join-Path $sandbox 'package'
+      New-Item -ItemType Directory -Force -Path (Join-Path $package 'patches\0.1.16') | Out-Null
+      $patch = Join-Path $package 'patches\0.1.16\brew-and-build.patch'
+      $check = Join-Path $repo 'installer\safety-check.ps1'
+      $header = @('diff --git a/a.ts b/a.ts', '--- a/a.ts', '+++ b/a.ts', '@@ -0,0 +1 @@')
+      Set-Content -LiteralPath $patch -Value ($header + '+export const answer = 42;')
+      & $check -Package $package -Scanner $scanner
+      # Built here so that no token-shaped text is in this file.
+      Set-Content -LiteralPath $patch -Value ($header + ('+const t = "ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";'))
+      $failure = Get-Failure { & $check -Package $package -Scanner $scanner }
+      Assert-True ($failure.Message -like '*high severity*') "the check to stop, got: $($failure.Message)"
+      $absent = Get-Failure { & $check -Package (Join-Path $sandbox 'no-such-package') -Scanner $scanner }
+      Assert-True ($absent.Message -like '*does not exist*') "a missing package to stop it, got: $($absent.Message)"
+    }
+  }
 } finally {
   foreach ($name in $realEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $realEnv[$name], 'Process') }
   Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue

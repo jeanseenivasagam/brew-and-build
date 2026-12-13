@@ -34,6 +34,9 @@ if ($Publish) {
   if (Invoke-Git status --porcelain) { throw 'Commit your changes before publishing.' }
 }
 
+# Throws when README.md or docs\features.md no longer match the list in the newest patch.
+& (Join-Path $PSScriptRoot 'feature-list.ps1')
+
 Write-Host "Testing $version" -ForegroundColor Cyan
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'tests\mod.tests.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'The script tests failed.' }
@@ -61,6 +64,9 @@ foreach ($file in $files) {
 $private = @($env:USERPROFILE, $env:COMPUTERNAME, 'noreply@anthropic.com') | Where-Object { $_ }
 $leaks = @(Get-ChildItem -LiteralPath $stage -Recurse -File | Select-String -SimpleMatch -Pattern $private)
 if ($leaks.Count -gt 0) { throw "Private details or attribution lines are in: $(($leaks.Path | Sort-Object -Unique) -join ', ')" }
+
+# Secrets and risky code, before there is anything to upload.
+& (Join-Path $PSScriptRoot 'safety-check.ps1') -Package $stage
 
 $asset = "BrewAndBuild-$version.zip"
 $zip = Join-Path $out $asset
