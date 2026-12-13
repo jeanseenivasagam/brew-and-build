@@ -7,7 +7,7 @@ Brew & Build is an unofficial mod for [T3 Code](https://github.com/pingdotgg/t3c
 | Needed | How to get it |
 | --- | --- |
 | Windows 10 or 11 | |
-| T3 Code 0.1.15 | [Release page](https://github.com/pingdotgg/t3code/releases/tag/v0.1.15) |
+| T3 Code 0.1.16 (0.1.15 still works) | [Release page](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16) |
 | Git for Windows | `winget install --id Git.Git -e` or [download](https://git-scm.com/download/win) |
 | Vite+ (includes Node.js) | In PowerShell: `irm https://vite.plus/ps1 \| iex` |
 | Free disk space | A few GB: about 1 GB for the patched copy, plus source and build tools |

@@ -53,11 +53,11 @@ Claude needs a signed-in Claude Code. Antigravity needs a signed-in `agy` comman
 
 ## Cost by project
 
-On the **Usage** page, the project breakdown shows tokens and estimated cost for each project, then each thread and model inside it.
+Open **Usage**, choose **Cost** or **Tokens**, then set **Breakdown** to **Project**. It shows tokens and estimated cost for each project, then each thread and model inside it, and follows the time range and provider filters.
 
 <img src="images/usage-projects.png" alt="Cost by project and thread" width="640">
 
-It counts work run in T3 Code threads only, so it can total less than your provider reports. Costs are estimates, not a bill.
+It counts work run in T3 Code threads only, so it can total less than your provider reports. A **+** after a cost means the real figure is higher: subagent work, some providers, and older turns have no token counts, and a model with no known price is not counted. Costs are estimates, not a bill.
 
 ## More accounts and models
 

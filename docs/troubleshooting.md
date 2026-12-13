@@ -25,7 +25,7 @@ Paste that line into File Explorer's address bar. Read it before sharing it: it 
 
 **T3 Code was not found.** Install the official app first. If it is in an unusual folder, pass it with `--app` or `-App` ([details](installation.md#t3-code-in-an-unusual-folder)).
 
-**"This release is made for 0.1.15: update T3 Code first."** Update the official app, then run setup again.
+**"This release is made for 0.1.16, 0.1.15: update T3 Code first."** Update the official app, then run setup again.
 
 **Setup could not finish.** Your T3 Code is unchanged. The window shows the last lines of the log; the full log is at the path above. Common causes are no internet connection, too little disk space, or antivirus holding a file. Run setup again after fixing the cause.
 

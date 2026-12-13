@@ -13,11 +13,11 @@ Installed copies update from the latest GitHub Release of the repository named i
 1. **Update the patch** if the app changed. In the app worktree, commit everything, then export one squashed commit on top of the upstream base. Leave out the generated translation catalogs, which the build recreates:
 
    ```bash
-   BASE=$(cat <repo>/patches/0.1.15/base.txt)
-   SQUASH=$(git commit-tree "HEAD^{tree}" -p "$BASE" -m "Brew & Build: unofficial mod for T3 Code 0.1.15")
+   BASE=$(cat <repo>/patches/0.1.16/base.txt)
+   SQUASH=$(git commit-tree "HEAD^{tree}" -p "$BASE" -m "Brew & Build: unofficial mod for T3 Code 0.1.16")
    git format-patch --full-index --binary "$BASE..$SQUASH" --stdout -- . \
      ':(exclude)apps/web/src/i18n/translations' ':(exclude)apps/mobile/src/i18n/translations' \
-     > <repo>/patches/0.1.15/brew-and-build.patch
+     > <repo>/patches/0.1.16/brew-and-build.patch
    ```
 
    Commit with the identity you want published: the patch carries the author.

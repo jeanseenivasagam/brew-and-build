@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/jeanseenivasagam/brew-and-build/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/jeanseenivasagam/brew-and-build?style=flat-square&color=f59e0b&labelColor=1a1713&label=release"></a>
   <img alt="Windows 10 and 11" src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-f59e0b?style=flat-square&labelColor=1a1713">
-  <img alt="Works with T3 Code 0.1.15" src="https://img.shields.io/badge/T3%20Code-0.1.15-f59e0b?style=flat-square&labelColor=1a1713">
+  <img alt="Works with T3 Code 0.1.16" src="https://img.shields.io/badge/T3%20Code-0.1.16-f59e0b?style=flat-square&labelColor=1a1713">
   <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-f59e0b?style=flat-square&labelColor=1a1713"></a>
 </p>
 
@@ -80,7 +80,7 @@ Also included: [a second Claude or Antigravity account](docs/features.md#more-ac
 
 ## Quick install
 
-**You need:** Windows 10 or 11, the official [T3 Code 0.1.15](https://github.com/pingdotgg/t3code/releases/tag/v0.1.15) desktop app, [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git -e`), and [Vite+](https://viteplus.dev) (`irm https://vite.plus/ps1 | iex`). Allow a few GB of disk space. Claude Code and the Antigravity CLI are optional; only their quota readouts need them.
+**You need:** Windows 10 or 11, the official T3 Code desktop app, version [0.1.16](https://github.com/pingdotgg/t3code/releases/tag/v0.1.16) (0.1.15 still works), [Git for Windows](https://git-scm.com/download/win) (`winget install --id Git.Git -e`), and [Vite+](https://viteplus.dev) (`irm https://vite.plus/ps1 | iex`). Allow a few GB of disk space. Claude Code and the Antigravity CLI are optional; only their quota readouts need them.
 
 1. Download **`BrewAndBuild-Setup.exe`** from the [latest release](https://github.com/jeanseenivasagam/brew-and-build/releases/latest).
 2. Quit T3 Code, then run it. The program is not code-signed, so Windows may show **Windows protected your PC**: choose **More info → Run anyway**.

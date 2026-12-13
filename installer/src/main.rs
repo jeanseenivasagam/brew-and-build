@@ -60,6 +60,8 @@ const PAYLOAD: &[EmbeddedFile] = payload![
     "lib/launch-hidden.vbs",
     "patches/0.1.15/brew-and-build.patch",
     "patches/0.1.15/base.txt",
+    "patches/0.1.16/brew-and-build.patch",
+    "patches/0.1.16/base.txt",
 ];
 
 struct Options {
@@ -437,6 +439,8 @@ mod tests {
             "lib/launch-hidden.vbs",
             "patches/0.1.15/brew-and-build.patch",
             "patches/0.1.15/base.txt",
+            "patches/0.1.16/brew-and-build.patch",
+            "patches/0.1.16/base.txt",
         ] {
             assert!(names.contains(&required), "missing {required}");
         }
@@ -447,7 +451,7 @@ mod tests {
     fn parses_latest_changelog_version() {
         let version = parse_latest_changelog_version(CHANGELOG_TEXT);
         assert!(
-            version.starts_with("v0.1.15-mod"),
+            version.starts_with("v0.1.16-mod"),
             "unexpected version: {version}"
         );
     }
@@ -463,7 +467,7 @@ mod tests {
         assert!(dir.join("lib").join("launch-hidden.vbs").is_file());
         assert!(dir
             .join("patches")
-            .join("0.1.15")
+            .join("0.1.16")
             .join("brew-and-build.patch")
             .is_file());
         let _ = fs::remove_dir_all(&dir);

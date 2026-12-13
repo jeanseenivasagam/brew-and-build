@@ -4,6 +4,20 @@ All notable changes to **Brew & Build**, an unofficial mod for T3 Code, are docu
 
 Versions read `v<T3 Code version>-mod.<number>`. Releases before `v0.1.15-mod.4` were private builds.
 
+## v0.1.16-mod.1 (2026-12-13)
+
+Support for T3 Code 0.1.16, which clears the "0.1.16 on hold" notice, and fixes to the Usage page.
+
+### Features
+- Works with T3 Code 0.1.16. T3 Code 0.1.15 keeps working; its patch is unchanged, so the Usage fixes below arrive with the T3 Code update.
+- The Usage page shows cache writes next to cached input, so the token totals add up.
+- Cost by project follows the provider filter and your model aliases.
+
+### Stability Fixes
+- Cost by project no longer applies long-context prices to the added-up tokens of many turns, which priced Claude Haiku 5.5 five times too high.
+- One-hour Claude cache writes are priced at the one-hour rate. This applies to turns run from now on; older turns did not record it.
+- A turn that is still running, or that used no tokens, no longer marks a project cost as incomplete.
+
 ## v0.1.15-mod.4 (2026-12-11)
 
 First public release.
