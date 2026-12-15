@@ -110,4 +110,4 @@ if (-not $Publish) {
 $commit = (Invoke-Git rev-parse HEAD).Trim()
 & gh release create $version $setup $zip $update $sums --repo $slug --target $commit --title "Brew & Build $version" --notes-file $notes --latest
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed. Push this commit first, and check that you are signed in with gh auth login.' }
-Write-Host "Published $version. Installed copies pick it up within a few minutes of being open." -ForegroundColor Green
+Write-Host "Published $version. Installed copies are offered it at their next update check." -ForegroundColor Green

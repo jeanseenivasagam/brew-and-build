@@ -2,12 +2,13 @@
 
 ## New releases of the mod
 
-While the mod is open, it checks this repository's latest GitHub Release every few minutes. When there is a newer one, it:
+While the mod is open, it checks this repository's latest GitHub Release every few hours. When there is a newer one, it:
 
 1. Downloads the release zip.
 2. Checks it against the SHA-256 published with the release. A download that does not match is thrown away, and nothing changes.
-3. Builds the new version in the background. The update button shows the progress.
-4. Shows **Ready to update**. Choose **Update & Restart** when it suits you.
+3. Asks before building. Choose **Build now**, or the update button, when your computer has a few minutes to spare.
+4. Builds the new version in the background. The update button shows the progress.
+5. Shows **Ready to update**. Choose **Update & Restart** when it suits you.
 
 <img src="images/update-building.png" alt="Update button showing build progress" width="260">
 
@@ -40,7 +41,7 @@ Older private builds do not check GitHub. Run the current `BrewAndBuild-Setup.ex
 
 ## New releases of T3 Code
 
-The mod handles these too. When T3 Code publishes a release, the app downloads it, builds the mod for it, then offers **Update & Restart**. That one restart installs T3 Code and the rebuilt mod together, so it takes longer.
+The mod handles these too. When T3 Code publishes a release, the app downloads it and asks before building the mod for it. Once that is built it offers **Update & Restart**. That one restart installs T3 Code and the rebuilt mod together, so it takes longer.
 
 The official app can also update itself while you are not using the mod. The next time you open the mod, it says so. Run:
 

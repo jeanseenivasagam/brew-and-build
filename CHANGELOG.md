@@ -4,6 +4,24 @@ All notable changes to **Brew & Build**, an unofficial mod for T3 Code, are docu
 
 Versions read `v<T3 Code version>-mod.<number>`. Releases before `v0.1.15-mod.4` were private builds.
 
+## v0.1.16-mod.3 (2026-12-15)
+
+These changes apply to T3 Code 0.1.16. T3 Code 0.1.15 keeps working; its patch is unchanged, so the features below arrive with the T3 Code update.
+
+### Features
+- **Cleaner telemetry bar:** the Low / Med / High buttons and Auto-Nudge are gone. Hand off sits in the Thread menu and takes over its button once context passes 60%, and the Auto-Guard switch moved there from the cheat sheet.
+- **Fresher usage limits:** Claude and Antigravity limits are read again after a turn ends, when you open them, and when you switch accounts, at most about once a minute and less often after a failed read. **Updated … ago** shows their age, and the bar follows the Usage page's choice of % left or % used.
+- **Updates ask first.** The mod checks every few hours instead of every few minutes, and asks before building.
+- A note under the bar says when a different model or account means your next message re-sends the chat without the cache.
+- Antigravity Orchestrator is marked **High usage** in the model picker.
+- Every row in the Brew & Build list (`Ctrl+K` or the sidebar mug) has its own icon.
+- The CLAUDE.md template tells agents not to start helper agents for small tasks.
+
+### Stability Fixes
+- **Nudge** sends a short "reply OK" ping instead of `.`, which could make the agent pick up earlier work.
+- The cache countdown and Nudge show on Claude threads only.
+- An untouched Antigravity limit no longer shows a countdown.
+
 ## v0.1.16-mod.2 (2026-12-13)
 
 These changes apply to T3 Code 0.1.16.

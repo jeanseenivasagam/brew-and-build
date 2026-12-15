@@ -26,6 +26,8 @@ param(
   [switch] $Force,
   # prepare / finish: the T3 Code version an update is installing.
   [string] $Version,
+  # prepare: only report whether there is something to build.
+  [switch] $CheckOnly,
   # finish: the mod app's process, which quits before the update is applied.
   [int] $WaitPid = 0
 )
@@ -938,7 +940,8 @@ function Test-PreparedApp($Prepared, $Info) {
 
 # Builds the mod for an update before it installs: for -Version (a T3 Code release the app
 # downloaded), or for a newer mod release or patch. Prints one T3MOD_RESULT line: status none
-# (nothing to do) or ready. Exit 3 means the patch does not apply: a hold, not a failure.
+# (nothing to do), ready, or with -CheckOnly available. Exit 3 means the patch does not apply: a
+# hold, not a failure.
 function Invoke-Prepare {
   # A bad release is reported on a mod-only check; it must not stop preparing a new T3 Code.
   Get-LatestRelease -FailOnBadRelease:(-not $Version) | Out-Null
@@ -990,6 +993,10 @@ function Invoke-Prepare {
   if ($prepared -and $prepared.version -eq $target -and $prepared.patchSha256 -eq $patchSha -and
     "$(if ($prepared.PSObject.Properties['release']) { $prepared.release })" -eq "$release" -and $reusable) {
     Write-Result @{ status = 'ready'; version = $target; summary = $summary }
+    return
+  }
+  if ($CheckOnly) {
+    Write-Result @{ status = 'available'; version = $target; summary = $summary }
     return
   }
 

@@ -72,7 +72,7 @@ A warm light and dark theme with a one-click switch in the header. [Theme →](d
 </p>
 
 ### Cheat sheet
-The info button on the bar says when to use `/clear`, Hand off, `/compact`, and rewind. [Quick reference →](docs/features.md#effort-thread-menu-and-quick-reference)
+The info button on the bar says when to use `/clear`, Hand off, `/compact`, and rewind. [Quick reference →](docs/features.md#thread-menu-and-quick-reference)
 
 <br>
 
@@ -86,9 +86,9 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | Feature | What it does |
 | --- | --- |
 | [Telemetry bar](docs/features.md#token-telemetry-bar) | The readouts under the composer. |
-| [Cache countdown and Nudge](docs/features.md#cache-countdown-and-nudge) | How long the prompt cache stays warm. |
+| [Cache countdown and Nudge](docs/features.md#cache-countdown-and-nudge) | How long Claude's prompt cache stays warm. |
 | [Context meter and handoff](docs/features.md#context-meter-and-handoff) | Carry a summary into a fresh thread. |
-| [Cheat sheet](docs/features.md#effort-thread-menu-and-quick-reference) | When to hand off, and what the keys do. |
+| [Cheat sheet](docs/features.md#thread-menu-and-quick-reference) | When to hand off, and what the keys do. |
 | [Send shortcuts](docs/features.md#sending-while-the-ai-works) | Queue, steer, or send and move on. |
 | [Auto-Guard](docs/features.md#auto-guard) | Pauses automated work past your limits. |
 | [Subscription quota](docs/features.md#subscription-quota) | How much of your plan limit is left. |
@@ -116,7 +116,7 @@ Prefer a terminal, a zip, or an unattended install? See the [installation guide]
 
 ## Automatic updates
 
-While the mod is open it checks this repository's latest GitHub release. A new version is downloaded, checked against the SHA-256 published with the release, and built in the background. **Nothing restarts until you choose Update & Restart.** If the swap fails, your previous version opens again. [How updates work →](docs/updates.md)
+While the mod is open it checks this repository's latest GitHub release every few hours. A new version is downloaded and checked against the SHA-256 published with the release, then the mod asks before building it. **Nothing restarts until you choose Update & Restart.** If the swap fails, your previous version opens again. [How updates work →](docs/updates.md)
 
 ## Documentation
 

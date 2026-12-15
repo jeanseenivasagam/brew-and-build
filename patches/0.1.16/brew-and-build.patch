@@ -1,35 +1,40 @@
-From 17e3897167d180789a6d387888f3789ca01f506f Mon Sep 17 00:00:00 2001
+From 8703d1dce453a098cb0034533132e876ec4c7d77 Mon Sep 17 00:00:00 2001
 From: Jean Rae Seenivasagam
  <360960584+jeanseenivasagam@users.noreply.github.com>
-Date: Sun, 13 Dec 2026 21:59:52 +0800
+Date: Tue, 15 Dec 2026 11:37:35 +0800
 Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
 
 ---
  apps/desktop/src/app/DesktopEnvironment.ts    |   1 +
- .../src/updates/DesktopUpdates.test.ts        | 251 +++++++-
- apps/desktop/src/updates/DesktopUpdates.ts    | 330 +++++++++-
+ .../src/updates/DesktopUpdates.test.ts        | 290 ++++++++-
+ apps/desktop/src/updates/DesktopUpdates.ts    | 379 +++++++++++-
  apps/desktop/src/updates/ModUpdates.test.ts   | 223 +++++++
- apps/desktop/src/updates/ModUpdates.ts        | 390 ++++++++++++
+ apps/desktop/src/updates/ModUpdates.ts        | 399 +++++++++++++
  .../desktop/src/updates/updatesTestHarness.ts |   9 +-
  apps/desktop/src/window/DesktopWindow.ts      |   2 +
  .../wireTransferBenchmark.integration.test.ts |   4 +
  apps/server/src/auth/RpcAuthorization.ts      |   1 +
  .../src/observability/RpcInstrumentation.ts   |   1 +
  .../Adapters/AntigravityAdapterV2.ts          |   5 +
- .../orchestration-v2/AutoGuardService.test.ts | 201 ++++++
+ .../orchestration-v2/AutoGuardService.test.ts | 201 +++++++
  .../src/orchestration-v2/AutoGuardService.ts  | 126 ++++
  .../src/orchestration-v2/Orchestrator.ts      |   5 +-
+ .../src/orchestration-v2/UsageSyncService.ts  |  62 ++
  .../orchestration-v2/story/ThreadCommands.ts  |   2 +
  .../regressions/steering-and-stop.story.ts    |  19 +
  .../src/provider/AntigravityProvider.test.ts  | 141 ++++-
- .../src/provider/AntigravityProvider.ts       | 138 +++-
+ .../src/provider/AntigravityProvider.ts       | 212 ++++++-
  .../src/provider/ClaudeTurnTokenUsage.ts      |  13 +
  .../src/provider/Drivers/AntigravityDriver.ts |   2 +
- .../src/provider/ProviderRegistry.test.ts     |  34 +-
+ .../src/provider/ProviderRegistry.test.ts     |  39 +-
+ apps/server/src/provider/ProviderRegistry.ts  |  43 +-
  .../acp/AntigravityAcpSupport.test.ts         |  94 +++
  .../src/provider/acp/AntigravityAcpSupport.ts |  79 ++-
+ .../src/provider/antigravityUsageLimits.ts    |   5 +-
  apps/server/src/provider/model-manifest.json  |   7 +
- apps/server/src/server.ts                     |  11 +-
+ .../server/src/provider/usageReadGate.test.ts |  32 +
+ apps/server/src/provider/usageReadGate.ts     |  35 ++
+ apps/server/src/server.ts                     |  17 +-
  apps/server/src/usage/UsageService.ts         |  22 +-
  apps/server/src/usage/WorkUsage.test.ts       | 194 ++++++
  apps/server/src/usage/WorkUsage.ts            | 364 +++++++++++
@@ -45,7 +50,7 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  apps/web/src/claudeProfiles.ts                |  72 +++
  apps/web/src/commandPaletteBus.ts             |   6 +-
  apps/web/src/components/BrewingMug.tsx        |  47 ++
- apps/web/src/components/ChatView.tsx          | 113 ++++
+ apps/web/src/components/ChatView.tsx          | 116 ++++
  .../src/components/CommandPalette.logic.ts    |   5 +-
  apps/web/src/components/CommandPalette.tsx    |  18 +-
  .../components/ComposerContextPermissions.tsx |   2 +-
@@ -53,17 +58,17 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../ModUpdatingOverlay.browser.test.tsx       |  29 +
  .../web/src/components/ModUpdatingOverlay.tsx |  38 ++
  .../src/components/ThreadChipHoverCard.tsx    |   1 +
- .../components/brew/CommandPaletteBrewHub.tsx |  55 ++
- .../web/src/components/brew/brewFeatures.json |  90 +++
- .../src/components/brew/brewFeatures.test.ts  |  21 +
+ .../components/brew/CommandPaletteBrewHub.tsx |  79 +++
+ .../web/src/components/brew/brewFeatures.json | 101 ++++
+ .../src/components/brew/brewFeatures.test.ts  |  28 +
  apps/web/src/components/brew/brewRequests.ts  |  50 ++
- apps/web/src/components/chat/ChatComposer.tsx |  73 ++-
+ apps/web/src/components/chat/ChatComposer.tsx |  40 +-
  apps/web/src/components/chat/ChatHeader.tsx   |   4 +-
  .../components/chat/ComposerCommandMenu.tsx   |   1 +
  .../chat/ComposerFooterControls.tsx           |   5 +-
  .../chat/ComposerModelEffort.browser.test.tsx | 145 +++++
- .../components/chat/ComposerModelEffort.tsx   |  57 +-
- apps/web/src/components/chat/ModelListRow.tsx |   1 +
+ .../components/chat/ComposerModelEffort.tsx   |  51 +-
+ apps/web/src/components/chat/ModelListRow.tsx |   7 +
  .../src/components/chat/ModelMentionChip.tsx  |   1 +
  .../components/chat/ModelPickerContent.tsx    |   5 +-
  .../components/chat/ModelPickerSidebar.tsx    |   1 +
@@ -75,16 +80,15 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../chat/SubagentTooltipContent.tsx           |   1 +
  .../chat/ThemeModeToggle.browser.test.tsx     |  86 +++
  .../src/components/chat/ThemeModeToggle.tsx   | 110 ++++
- .../chat/ThreadQuotaChip.browser.test.tsx     | 102 +++
- .../src/components/chat/ThreadQuotaChip.tsx   | 197 ++++++
+ .../chat/ThreadQuotaChip.browser.test.tsx     | 111 ++++
+ .../src/components/chat/ThreadQuotaChip.tsx   | 229 +++++++
  .../chat/ThreadRelationshipIcon.tsx           |   1 +
- .../chat/ThreadTelemetryAnnouncer.tsx         |  27 +
- .../chat/ThreadTelemetryBar.browser.test.tsx  | 211 +++++++
- ...ThreadTelemetryBar.layout.browser.test.tsx | 134 ++++
- .../components/chat/ThreadTelemetryBar.tsx    | 590 ++++++++++++++++++
- .../chat/ThreadTelemetryCheatSheet.tsx        | 141 +++++
- .../components/chat/ThreadTelemetryEffort.tsx | 112 ++++
- .../chat/ThreadTelemetrySendKeys.tsx          |  69 ++
+ .../chat/ThreadTelemetryAnnouncer.tsx         |  32 +
+ .../chat/ThreadTelemetryBar.browser.test.tsx  | 187 ++++++
+ ...ThreadTelemetryBar.layout.browser.test.tsx | 120 ++++
+ .../components/chat/ThreadTelemetryBar.tsx    | 563 ++++++++++++++++++
+ .../chat/ThreadTelemetryCheatSheet.tsx        | 113 ++++
+ .../chat/ThreadTelemetrySendKeys.tsx          |  69 +++
  apps/web/src/components/chat/TraitsPicker.tsx |  38 +-
  .../src/components/chat/V2LifecycleRow.tsx    |   1 +
  .../components/chat/threadJumpGuard.test.ts   |  30 +
@@ -92,8 +96,8 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../src/components/chat/useComposerSend.ts    |   7 +
  .../components/chat/useThreadLifecycle.tsx    |   7 +-
  .../components/desktopUpdate.logic.test.ts    | 176 +++++-
- .../web/src/components/desktopUpdate.logic.ts | 197 +++++-
- .../src/components/desktopUpdate.toast.tsx    |  59 +-
+ .../web/src/components/desktopUpdate.logic.ts | 208 ++++++-
+ .../src/components/desktopUpdate.toast.tsx    |  99 ++-
  .../src/components/onboarding/WelcomePage.tsx |   4 +-
  .../components/settings/AddAccountDialog.tsx  | 144 +++++
  .../settings/AddClaudeAccountDialog.tsx       | 143 +++++
@@ -103,19 +107,21 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../ProviderModelsSection.browser.test.tsx    | 179 +++++-
  .../settings/ProviderModelsSection.tsx        |  52 +-
  .../settings/ProviderSettingsPanel.tsx        |  49 ++
- .../components/settings/SettingsPanels.tsx    | 178 +++++-
+ .../components/settings/SettingsPanels.tsx    | 183 +++++-
  .../src/components/settings/ThemeSettings.tsx |   2 +
  .../src/components/settings/settingsSearch.ts |  24 +
  .../src/components/sidebar/SidebarChrome.tsx  |  64 +-
  .../components/sidebar/SidebarThreadRow.tsx   |   3 +
  .../SidebarUpdatePill.browser.test.tsx        | 175 +++++-
- .../components/sidebar/SidebarUpdatePill.tsx  | 208 +++++-
+ .../components/sidebar/SidebarUpdatePill.tsx  | 220 ++++++-
  .../web/src/components/ui/standalone-page.tsx |  10 +-
+ apps/web/src/components/usage/UpdatedAgo.tsx  |  15 +
+ .../components/usage/UsageLimitsPooled.tsx    |   6 +
  apps/web/src/components/usage/UsagePage.tsx   |  42 +-
  .../usage/UsageProjectBreakdown.tsx           | 196 ++++++
  .../src/components/usage/WorkUsageModels.tsx  |  89 +++
  apps/web/src/draftMaltTheme.test.ts           |  40 ++
- apps/web/src/index.css                        | 203 +++++-
+ apps/web/src/index.css                        | 203 ++++++-
  apps/web/src/main.tsx                         |   3 +
  .../src/onboarding/providerReadiness.logic.ts |   9 +-
  apps/web/src/paperGrain.browser.test.ts       |  15 +
@@ -127,18 +133,19 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  apps/web/vite.config.ts                       |   3 +-
  docs/user/README.md                           |   1 +
  docs/user/appearance.md                       |   6 +
- docs/user/claude-md-web-template.md           |  50 ++
+ docs/user/claude-md-web-template.md           |  56 ++
  docs/user/composer.md                         |   1 +
  docs/user/providers-antigravity.md            |   4 +
  docs/user/providers-claude.md                 |   4 +
- docs/user/token-telemetry.md                  |  41 ++
+ docs/user/token-telemetry.md                  |  39 ++
  docs/user/usage.md                            |  11 +
  packages/client-runtime/package.json          |   4 +
  .../client-runtime/src/operations/commands.ts |   4 +
  packages/client-runtime/src/state/server.ts   |   8 +
- .../src/state/threadTelemetry.test.ts         | 249 ++++++++
- .../src/state/threadTelemetry.ts              | 281 +++++++++
- packages/contracts/src/ipc.ts                 |  33 +
+ .../src/state/threadTelemetry.test.ts         | 213 +++++++
+ .../src/state/threadTelemetry.ts              | 252 ++++++++
+ packages/client-runtime/src/state/usage.ts    |   2 +-
+ packages/contracts/src/ipc.ts                 |  39 ++
  packages/contracts/src/orchestrationV2.ts     |   2 +
  packages/contracts/src/providerRuntime.ts     |   2 +
  packages/contracts/src/rpc.ts                 |  17 +-
@@ -147,13 +154,16 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../provider-core/src/server/pathExpansion.ts |   2 +-
  packages/shared/package.json                  |   4 +
  packages/shared/src/autoGuard.test.ts         | 129 ++++
- packages/shared/src/autoGuard.ts              | 175 ++++++
+ packages/shared/src/autoGuard.ts              | 181 ++++++
  packages/shared/src/themePalettes.ts          | 119 ++++
- 144 files changed, 9342 insertions(+), 171 deletions(-)
+ 151 files changed, 9577 insertions(+), 190 deletions(-)
  create mode 100644 apps/desktop/src/updates/ModUpdates.test.ts
  create mode 100644 apps/desktop/src/updates/ModUpdates.ts
  create mode 100644 apps/server/src/orchestration-v2/AutoGuardService.test.ts
  create mode 100644 apps/server/src/orchestration-v2/AutoGuardService.ts
+ create mode 100644 apps/server/src/orchestration-v2/UsageSyncService.ts
+ create mode 100644 apps/server/src/provider/usageReadGate.test.ts
+ create mode 100644 apps/server/src/provider/usageReadGate.ts
  create mode 100644 apps/server/src/usage/WorkUsage.test.ts
  create mode 100644 apps/server/src/usage/WorkUsage.ts
  create mode 100644 apps/web/public/beer-mug.svg
@@ -178,13 +188,13 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryBar.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx
- create mode 100644 apps/web/src/components/chat/ThreadTelemetryEffort.tsx
  create mode 100644 apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx
  create mode 100644 apps/web/src/components/chat/threadJumpGuard.test.ts
  create mode 100644 apps/web/src/components/chat/threadJumpGuard.ts
  create mode 100644 apps/web/src/components/settings/AddAccountDialog.tsx
  create mode 100644 apps/web/src/components/settings/AddClaudeAccountDialog.tsx
  create mode 100644 apps/web/src/components/settings/PaperGrainRow.tsx
+ create mode 100644 apps/web/src/components/usage/UpdatedAgo.tsx
  create mode 100644 apps/web/src/components/usage/UsageProjectBreakdown.tsx
  create mode 100644 apps/web/src/components/usage/WorkUsageModels.tsx
  create mode 100644 apps/web/src/draftMaltTheme.test.ts
@@ -211,7 +221,7 @@ index d012b5afe6f345f95bcd352f007e30dd00cf76d7..fa636c750a6ba34d3795087f9d90fdb0
        path.join(input.dirname, "../prod-resources", fileName),
        path.join(resourcesPath, "resources", fileName),
 diff --git a/apps/desktop/src/updates/DesktopUpdates.test.ts b/apps/desktop/src/updates/DesktopUpdates.test.ts
-index b063933156379aea475233cccc27ac4d248a87bd..03cf124bb88d2e2b0115be7c8f3b6856f6df8428 100644
+index b063933156379aea475233cccc27ac4d248a87bd..d4a76a87ee7902ecc8bd4aa28778b7b180e69c8b 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.test.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.test.ts
 @@ -1,4 +1,4 @@
@@ -236,7 +246,7 @@ index b063933156379aea475233cccc27ac4d248a87bd..03cf124bb88d2e2b0115be7c8f3b6856
  import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
  
  const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
-@@ -828,3 +830,250 @@ describe("DesktopUpdates under a managed policy", () => {
+@@ -828,3 +830,289 @@ describe("DesktopUpdates under a managed policy", () => {
      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
    });
  });
@@ -283,6 +293,45 @@ index b063933156379aea475233cccc27ac4d248a87bd..03cf124bb88d2e2b0115be7c8f3b6856
 +            yield* flushCallbacks;
 +            yield* flushCallbacks;
 +            assert.equal(prepareCalls.length, 2);
++          }).pipe(Effect.provide(harness.layer));
++        }),
++      ),
++    ).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks())));
++  });
++
++  it.effect("offers a mod build and starts it only when asked", () => {
++    const checkOnly: Array<boolean | undefined> = [];
++    vi.spyOn(ModUpdates, "runModPrepare").mockImplementation(
++      async (_cli, version, current, _onProgress, options) => {
++        checkOnly.push(options?.checkOnly);
++        return {
++          phase: options?.checkOnly === true ? "available" : "ready",
++          version: version ?? current,
++          message: null,
++        };
++      },
++    );
++
++    return withModCli(
++      "C:\\mod\\t3-mod.ps1",
++      Effect.scoped(
++        Effect.gen(function* () {
++          const harness = makeHarness({ platform: "win32" });
++          yield* Effect.gen(function* () {
++            const updates = yield* DesktopUpdates.DesktopUpdates;
++            yield* updates.configure;
++            harness.emit("update-downloaded", { version: "1.2.4" });
++            yield* flushCallbacks;
++            yield* flushCallbacks;
++            assert.equal((yield* updates.getState).mod?.phase, "available");
++            assert.deepEqual(checkOnly, [true]);
++
++            const result = yield* updates.download;
++            assert.isTrue(result.accepted);
++            yield* flushCallbacks;
++            yield* flushCallbacks;
++            assert.deepEqual(checkOnly, [true, false]);
++            assert.equal((yield* updates.getState).mod?.phase, "ready");
 +          }).pipe(Effect.provide(harness.layer));
 +        }),
 +      ),
@@ -488,7 +537,7 @@ index b063933156379aea475233cccc27ac4d248a87bd..03cf124bb88d2e2b0115be7c8f3b6856
 +  );
 +});
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38b90cbadd 100644
+index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c5751e36c 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
 @@ -3,6 +3,7 @@ import {
@@ -528,8 +577,8 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
  const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
  const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
  const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
-+// A local look at the mod's source folder, cheap enough to repeat often.
-+const MOD_PATCH_POLL_INTERVAL = "5 minutes";
++// A mod release is rarely urgent, and building it waits for a click anyway.
++const MOD_PATCH_POLL_INTERVAL = "6 hours";
  const UPDATE_CHECK_WAIT = Duration.seconds(90);
  // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
  // an old-version launch in that window is not a failed install.
@@ -706,12 +755,19 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
      if (yield* Ref.get(desktopState.quitting)) {
        return {
          accepted: false,
-@@ -1154,6 +1272,135 @@ export const make = Effect.gen(function* () {
+@@ -1154,6 +1272,178 @@ export const make = Effect.gen(function* () {
      };
    });
  
 +  const setModUpdate = (mod: DesktopModUpdate | undefined) =>
 +    Ref.set(modUpdateRef, mod).pipe(Effect.andThen(updateState((state) => state)));
++
++  const offChannel = (version: string | undefined) =>
++    Ref.get(updateStateRef).pipe(
++      Effect.map(
++        ({ channel }) => version !== undefined && desktopUpdateChannelOf(version) !== channel,
++      ),
++    );
 +
 +  const prepareLock = yield* Semaphore.make(1);
 +  const autoDownloaded = new Set<string>();
@@ -719,17 +775,12 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +  const prepareMod = (
 +    cli: string,
 +    version: string | undefined,
-+    options?: { readonly force?: boolean },
++    options?: { readonly force?: boolean; readonly build?: boolean },
 +  ) =>
 +    prepareLock.withPermits(1)(
 +      Effect.gen(function* () {
 +        const target = version ?? environment.appVersion;
-+        if (
-+          version !== undefined &&
-+          desktopUpdateChannelOf(version) !== (yield* Ref.get(updateStateRef)).channel
-+        ) {
-+          return;
-+        }
++        if (yield* offChannel(version)) return;
 +        const known = yield* Ref.get(modUpdateRef);
 +        // A release is attempted once unless explicitly re-checked; retrying a blocked release
 +        // on every state publish causes an infinite prepare loop.
@@ -737,30 +788,41 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +          options?.force !== true &&
 +          version !== undefined &&
 +          known?.version === target &&
-+          (known.phase === "ready" || known.phase === "blocked")
++          known.phase !== "preparing"
 +        ) {
 +          return;
 +        }
 +        const context = yield* Effect.context<never>();
 +        const result = yield* Effect.promise(() =>
-+          ModUpdates.runModPrepare(cli, version, environment.appVersion, (progress) => {
-+            void Effect.runPromiseWith(context)(
-+              setModUpdate({
-+                phase: "preparing",
-+                version: target,
-+                message: null,
-+                stage: progress.stage,
-+                percent: progress.percent,
-+                startedAt: progress.startedAt,
-+                lastActivityAt: progress.lastActivityAt,
-+              }),
-+            );
-+          }),
++          ModUpdates.runModPrepare(
++            cli,
++            version,
++            environment.appVersion,
++            (progress) => {
++              void Effect.runPromiseWith(context)(
++                offChannel(version).pipe(
++                  Effect.flatMap((off) =>
++                    off
++                      ? Effect.void
++                      : setModUpdate({
++                          phase: "preparing",
++                          version: target,
++                          message: null,
++                          stage: progress.stage,
++                          percent: progress.percent,
++                          startedAt: progress.startedAt,
++                          lastActivityAt: progress.lastActivityAt,
++                        }),
++                  ),
++                ),
++              );
++            },
++            { checkOnly: options?.build !== true },
++          ),
 +        );
-+        if (
-+          version !== undefined &&
-+          desktopUpdateChannelOf(version) !== (yield* Ref.get(updateStateRef)).channel
-+        ) {
++        if (yield* offChannel(version)) {
++          // A channel switch mid-build must not leave the build showing as still running.
++          if ((yield* Ref.get(modUpdateRef))?.version === target) yield* setModUpdate(undefined);
 +          return;
 +        }
 +        yield* logUpdaterInfo("mod prepared", {
@@ -768,10 +830,20 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +          phase: result?.phase ?? "none",
 +        });
 +        yield* Ref.set(modCheckedAtRef, yield* currentIsoTimestamp);
-+        // A newer patch that fails to build leaves the one already staged, so keep offering it;
-+        // and an idle mod-only check keeps an incompatible upstream release marked on hold.
++        // A check that was already running when a build was asked for must not undo the request.
++        if (options?.build !== true && (yield* Ref.get(modUpdateRef))?.phase === "preparing") {
++          return;
++        }
++        // A newer patch that fails or is not built yet leaves the staged one on offer, a failed
++        // check keeps its offer, and an idle mod-only check keeps a release marked on hold.
 +        const keepsKnown =
-+          (result?.phase === "blocked" && known?.phase === "ready") ||
++          (known?.phase === "ready" &&
++            (result?.phase === "blocked" ||
++              (result?.phase === "available" && result.version === known.version))) ||
++          (options?.build !== true &&
++            known?.phase === "available" &&
++            result?.phase === "blocked" &&
++            result.version === known.version) ||
 +          (version === undefined &&
 +            result === undefined &&
 +            known?.phase === "blocked" &&
@@ -779,6 +851,36 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +        yield* setModUpdate(keepsKnown ? known : result);
 +      }).pipe(Effect.withSpan("desktop.updates.prepareMod")),
 +    );
++
++  // A release the mod cannot build yet must not hide a newer mod patch.
++  const checkPatchWhileOnHold = (cli: string) =>
++    Ref.get(updateStateRef).pipe(
++      Effect.flatMap(({ mod }) =>
++        mod?.phase === "blocked" && mod.version !== environment.appVersion
++          ? prepareMod(cli, undefined)
++          : Effect.void,
++      ),
++    );
++
++  // Checks stop at "available"; only someone asking starts the build.
++  const startModBuild = Effect.fn("desktop.updates.startModBuild")(function* (
++    cli: string,
++    offered: string,
++  ) {
++    const version = offered === environment.appVersion ? undefined : offered;
++    // Claimed in one step, so a double click starts one build.
++    const claimed = yield* Ref.modify(modUpdateRef, (mod) =>
++      mod?.phase === "available" && mod.version === offered
++        ? [true, { phase: "preparing" as const, version: offered, message: null }]
++        : [false, mod],
++    );
++    if (!claimed) return;
++    yield* updateState((state) => state);
++    yield* prepareMod(cli, version, { force: true, build: true }).pipe(
++      Effect.andThen(checkPatchWhileOnHold(cli)),
++      Effect.forkDetach,
++    );
++  });
 +
 +  const startModUpdates = Effect.fn("desktop.updates.startModUpdates")(function* (cli: string) {
 +    const changes = yield* PubSub.subscribe(stateChanges);
@@ -804,17 +906,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +          ) {
 +            autoPrepared.add(state.downloadedVersion);
 +            yield* prepareMod(cli, state.downloadedVersion).pipe(
-+              Effect.andThen(
-+                Effect.gen(function* () {
-+                  const latest = yield* Ref.get(updateStateRef);
-+                  if (
-+                    latest.mod?.phase === "blocked" &&
-+                    latest.mod.version !== environment.appVersion
-+                  ) {
-+                    yield* prepareMod(cli, undefined);
-+                  }
-+                }),
-+              ),
++              Effect.andThen(checkPatchWhileOnHold(cli)),
 +              Effect.forkScoped,
 +            );
 +          }
@@ -842,7 +934,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
    // A check can fire before the network is back, as right after a wake. It gets one retry.
    const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
      poller: DesktopUpdatePollerError["poller"],
-@@ -1384,6 +1631,34 @@ export const make = Effect.gen(function* () {
+@@ -1384,6 +1674,43 @@ export const make = Effect.gen(function* () {
      );
    });
  
@@ -851,6 +943,15 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +    expectedVersion?: string,
 +  ) {
 +    const state = yield* Ref.get(updateStateRef);
++    if (modCli !== undefined && state.mod?.phase === "available") {
++      yield* startModBuild(modCli, state.mod.version);
++      return {
++        accepted: false,
++        completed: false,
++        failed: false,
++        state: yield* Ref.get(updateStateRef),
++      };
++    }
 +    const staged = state.downloadedVersion !== null || state.mod?.phase === "ready";
 +    if (modCli === undefined || !staged || !ModUpdates.isModPrepareRunning(modCli)) {
 +      return yield* installWithExpectedVersion(expectedVersion);
@@ -865,7 +966,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +      message: null,
 +    });
 +    // Queues behind a running prepare of ours, and the script waits for anyone else's.
-+    yield* prepareMod(modCli, version).pipe(Effect.forkDetach);
++    yield* prepareMod(modCli, version, { build: true }).pipe(Effect.forkDetach);
 +    return {
 +      accepted: false,
 +      completed: false,
@@ -877,7 +978,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
    return DesktopUpdates.of({
      getState: Ref.get(updateStateRef),
      isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
-@@ -1499,6 +1774,7 @@ export const make = Effect.gen(function* () {
+@@ -1499,6 +1826,7 @@ export const make = Effect.gen(function* () {
        });
  
        yield* startUpdatePollers;
@@ -885,7 +986,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
      }).pipe(Effect.withSpan("desktop.updates.configure")),
      setChannel: Effect.fn("desktop.updates.setChannel")(function* (
        nextChannel: DesktopUpdateChannel,
-@@ -1550,6 +1826,10 @@ export const make = Effect.gen(function* () {
+@@ -1550,6 +1878,10 @@ export const make = Effect.gen(function* () {
            ),
          );
  
@@ -896,7 +997,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
          const disabledReason = yield* resolveDisabledReason;
          yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
  
-@@ -1579,9 +1859,39 @@ export const make = Effect.gen(function* () {
+@@ -1579,12 +1911,39 @@ export const make = Effect.gen(function* () {
          };
        }
        const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
@@ -909,17 +1010,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
 +        ) {
 +          autoPrepared.add(nextState.downloadedVersion);
 +          yield* prepareMod(modCli, nextState.downloadedVersion, { force: true }).pipe(
-+            Effect.andThen(
-+              Effect.gen(function* () {
-+                const latest = yield* Ref.get(updateStateRef);
-+                if (
-+                  latest.mod?.phase === "blocked" &&
-+                  latest.mod.version !== environment.appVersion
-+                ) {
-+                  yield* prepareMod(modCli, undefined);
-+                }
-+              }),
-+            ),
++            Effect.andThen(checkPatchWhileOnHold(modCli)),
 +            Effect.forkDetach,
 +          );
 +        } else if (
@@ -937,7 +1028,17 @@ index d7202a50c9df38722a365cf200071abcded51bd5..d59d2c010abf61f4e8c6864a2c590e38
        };
      }),
      download: Effect.gen(function* () {
-@@ -1592,11 +1902,11 @@ export const make = Effect.gen(function* () {
++      const { mod } = yield* Ref.get(updateStateRef);
++      if (modCli !== undefined && mod?.phase === "available") {
++        yield* startModBuild(modCli, mod.version);
++        // An earlier check's error is still in the state and would read as this build failing.
++        const state = yield* Ref.get(updateStateRef);
++        return { accepted: true, completed: false, state: { ...state, message: null } };
++      }
+       const result = yield* downloadAvailableUpdate(true);
+       return {
+         accepted: result.accepted,
+@@ -1592,11 +1951,11 @@ export const make = Effect.gen(function* () {
          state: yield* Ref.get(updateStateRef),
        };
      }).pipe(Effect.withSpan("desktop.updates.download")),
@@ -1182,10 +1283,10 @@ index 0000000000000000000000000000000000000000..680320a087286174923adde45262b66f
 +});
 diff --git a/apps/desktop/src/updates/ModUpdates.ts b/apps/desktop/src/updates/ModUpdates.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff1b4248e8ec17f0d19e66c622cb31862a252019
+index 0000000000000000000000000000000000000000..d308dcd0ec3547b7b26d16356e3b89f63112c6a9
 --- /dev/null
 +++ b/apps/desktop/src/updates/ModUpdates.ts
-@@ -0,0 +1,390 @@
+@@ -0,0 +1,399 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- `t3-mod` runs outside Effect as a raw Node child process.
 +// oxlint-disable effecttsgo/global-date -- wall-clock timestamps for progress heartbeats outside Effect.
 +// oxlint-disable effecttsgo/global-timers -- stall watchdog timer for the raw child process.
@@ -1323,7 +1424,9 @@ index 0000000000000000000000000000000000000000..ff1b4248e8ec17f0d19e66c622cb3186
 +          ? parsed.summary.trim()
 +          : null;
 +      if (status === "none") return undefined;
-+      if (status === "ready") return { phase: "ready", version, message: summary };
++      if (status === "ready" || status === "available") {
++        return { phase: status, version, message: summary };
++      }
 +    } catch {
 +      // Falls through to the failure below.
 +    }
@@ -1362,20 +1465,27 @@ index 0000000000000000000000000000000000000000..ff1b4248e8ec17f0d19e66c622cb3186
 +    { ...options, cwd: NodePath.dirname(cli), windowsHide: true },
 +  );
 +
-+/** Builds the mod for `version` (a downloaded release), or checks for a newer mod patch. */
++/**
++ * Builds the mod for `version` (a downloaded release) or for a newer mod patch. With `checkOnly`
++ * it only says whether there is something to build.
++ */
 +export function runModPrepare(
 +  cli: string,
 +  version: string | undefined,
 +  currentVersion: string,
 +  onProgress: (progress: ModPrepareProgress) => void,
-+  options?: { readonly stallTimeoutMs?: number },
++  options?: { readonly stallTimeoutMs?: number; readonly checkOnly?: boolean },
 +): Promise<DesktopModUpdate | undefined> {
 +  const target = version ?? currentVersion;
 +  if (!VERSION.test(target)) {
 +    return Promise.resolve({ phase: "blocked", version: target, message: "Unknown version." });
 +  }
 +  const stallTimeoutMs = options?.stallTimeoutMs ?? DEFAULT_PREPARE_STALL_TIMEOUT_MS;
-+  const args = version === undefined ? ["prepare"] : ["prepare", "-Version", version];
++  const args = [
++    "prepare",
++    ...(version === undefined ? [] : ["-Version", version]),
++    ...(options?.checkOnly === true ? ["-CheckOnly"] : []),
++  ];
 +  return new Promise((resolve) => {
 +    const child = spawnModCli(cli, args, { stdio: ["ignore", "pipe", "pipe"] });
 +    // Builds print thousands of lines; only the end carries the result.
@@ -1493,7 +1603,7 @@ index 0000000000000000000000000000000000000000..ff1b4248e8ec17f0d19e66c622cb3186
 +    );
 +    child.on("close", (code) => {
 +      const parsed = parseModPrepareOutput(tail, code, target);
-+      if (parsed?.phase === "ready" && parsed.message === null) {
++      if ((parsed?.phase === "ready" || parsed?.phase === "available") && parsed.message === null) {
 +        finish({ ...parsed, message: readModChangelogSummary(cli) });
 +        return;
 +      }
@@ -2074,6 +2184,74 @@ index 40e442a322c45bc6f4ccffd292904926d6957c50..29fdffeeb4442e05515e7f62381f5abb
          ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
          : [];
      const releasedAt = yield* DateTime.now;
+diff --git a/apps/server/src/orchestration-v2/UsageSyncService.ts b/apps/server/src/orchestration-v2/UsageSyncService.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..320eee00b7592d4c533cc0b9848bba03c35b4ace
+--- /dev/null
++++ b/apps/server/src/orchestration-v2/UsageSyncService.ts
+@@ -0,0 +1,62 @@
++import type { OrchestrationV2DomainEvent, ProviderInstanceId, RunId } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as FiberMap from "effect/FiberMap";
++import * as Stream from "effect/Stream";
++
++import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
++import { forkParked } from "../serverActivation.ts";
++import * as Orchestrator from "./Orchestrator.ts";
++
++const ENDED_RUN_STATUSES = new Set(["completed", "failed", "interrupted"]);
++/** A provider's own accounting trails the end of a turn by a moment. */
++const SETTLE_DELAY = "3 seconds";
++/** Ended runs remembered, so a later update to one does not read again. */
++const SEEN_RUNS = 256;
++
++function endedRun(event: OrchestrationV2DomainEvent) {
++  return event.type === "run.updated" && ENDED_RUN_STATUSES.has(event.payload.status)
++    ? { runId: event.payload.id, instanceId: event.payload.providerInstanceId }
++    : null;
++}
++
++/**
++ * Reads an account's limits again when a turn on it ends, so the quota chip and Usage → Limits
++ * follow the work. The registry's wait between reads applies, so busy threads share one read.
++ */
++export const make = Effect.gen(function* () {
++  const orchestrator = yield* Orchestrator.OrchestratorV2;
++  const registry = yield* ProviderRegistry.ProviderRegistry;
++
++  const start = Effect.fn("UsageSyncService.start")(function* () {
++    const reads = yield* FiberMap.make<ProviderInstanceId>();
++    const lastEnded = new Map<ProviderInstanceId, RunId>();
++    const seen = new Set<RunId>();
++    const readAfterTurns = Effect.fn("UsageSyncService.readAfterTurns")(
++      function* (instanceId: ProviderInstanceId) {
++        let covered: RunId | undefined;
++        do {
++          yield* Effect.sleep(SETTLE_DELAY);
++          covered = lastEnded.get(instanceId);
++          yield* registry.refreshUsageLimits(instanceId, { wait: true });
++          // A turn that ended while the read ran is not in it yet.
++        } while (lastEnded.get(instanceId) !== covered);
++      },
++      Effect.ignoreCause({ log: true }),
++    );
++
++    yield* forkParked(
++      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
++        const ended = endedRun(event);
++        // A finished run is updated again later, for example with its checkpoint.
++        if (ended === null || seen.has(ended.runId)) return Effect.void;
++        seen.add(ended.runId);
++        if (seen.size > SEEN_RUNS) seen.delete(seen.values().next().value!);
++        lastEnded.set(ended.instanceId, ended.runId);
++        return FiberMap.run(reads, ended.instanceId, readAfterTurns(ended.instanceId), {
++          onlyIfMissing: true,
++        });
++      }),
++    );
++  });
++  return { start };
++});
 diff --git a/apps/server/src/orchestration-v2/story/ThreadCommands.ts b/apps/server/src/orchestration-v2/story/ThreadCommands.ts
 index 4af2e3654f71607aee6ed6fceec133cc1fe1d8f6..29375a669b84df0416e8fcdcf2d2f409d44225de 100644
 --- a/apps/server/src/orchestration-v2/story/ThreadCommands.ts
@@ -2289,7 +2467,7 @@ index 7607fce56784cdb7f62819ece7bd318d90696d85..9d2e4e28d4755404211930e76b8121a8
  
  it.layer(layerTest)("Antigravity provider snapshots", (it) => {
 diff --git a/apps/server/src/provider/AntigravityProvider.ts b/apps/server/src/provider/AntigravityProvider.ts
-index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f636bd55db0 100644
+index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..9c6d4d44345b14c65ef0f581410d91be97baea5f 100644
 --- a/apps/server/src/provider/AntigravityProvider.ts
 +++ b/apps/server/src/provider/AntigravityProvider.ts
 @@ -3,6 +3,8 @@ import {
@@ -2309,7 +2487,7 @@ index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f63
    type ServerProviderDraft,
  } from "@t3tools/provider-core/server/snapshotProbe";
  import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
-@@ -49,7 +52,12 @@ import {
+@@ -49,7 +52,13 @@ import {
    withUsageAccess,
  } from "@t3tools/provider-core/server/usageLimits";
  
@@ -2320,10 +2498,11 @@ index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f63
 +  defaultAntigravityOrchestratorTarget,
 +  isAntigravityOrchestratorSlug,
 +} from "./acp/AntigravityAcpSupport.ts";
++import { USAGE_READ_MIN_INTERVAL_MS } from "./usageReadGate.ts";
  
  const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
  const MAX_WORKSPACE_SNAPSHOTS = 32;
-@@ -125,12 +133,102 @@ function sessionModelSlug(setup: SessionSetupResult): string | undefined {
+@@ -125,12 +134,102 @@ function sessionModelSlug(setup: SessionSetupResult): string | undefined {
    return config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
  }
  
@@ -2426,7 +2605,7 @@ index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f63
    },
  ): ReadonlyArray<ServerProviderModel> {
    const config = setup.configOptions?.find(
-@@ -160,7 +258,7 @@ export function buildAntigravityModelsFromSession(
+@@ -160,7 +259,7 @@ export function buildAntigravityModelsFromSession(
    const seen = new Set<string>();
    // The agent can list two IDs under one name; label the later ones so the picker tells them apart.
    const names = new Set<string>();
@@ -2435,7 +2614,7 @@ index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f63
      if (!entry.value.trim() || seen.has(entry.value)) return [];
      seen.add(entry.value);
      const baseName = entry.name.trim() ? entry.name : entry.value;
-@@ -184,6 +282,40 @@ export function buildAntigravityModelsFromSession(
+@@ -184,6 +283,40 @@ export function buildAntigravityModelsFromSession(
        },
      ];
    });
@@ -2476,7 +2655,103 @@ index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f63
  }
  
  function nativeCommands(
-@@ -609,6 +741,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -355,7 +488,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+ 
+   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
+   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
+-  const usageRead = yield* FiberHandle.make();
++  const usageRead = yield* FiberHandle.make<void, never>();
+   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
+   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
+   const scope = yield* Effect.scope;
+@@ -373,6 +506,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+   // Session starts whose account change has not yet published its cleared limits. A read that
+   // fails before then would keep the previous account's windows, so reads wait for it.
+   let pendingAccountClears = 0;
++  // Enrichment cannot change published limits; a health check publishes them.
++  const republishUsage = Deferred.await(republish).pipe(
++    Effect.flatten,
++    Effect.provideService(PublishingUsage, true),
++    Effect.ignoreCause({ log: true }),
++    Effect.forkIn(scope),
++  );
+   const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
+     if (!options.probeUsage || (yield* PublishingUsage)) return;
+     if (!(yield* usageAccess)) return yield* denyUsage;
+@@ -401,20 +541,63 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+             },
+           })),
+         ),
+-        // Enrichment cannot change published limits; a health check publishes them.
+-        Effect.andThen(
+-          Deferred.await(republish).pipe(
+-            Effect.flatten,
+-            Effect.provideService(PublishingUsage, true),
+-            Effect.ignoreCause({ log: true }),
+-            Effect.forkIn(scope),
+-          ),
+-        ),
++        Effect.andThen(republishUsage),
+       ),
+       // Store the fiber before it runs, so a sign-out during the read can interrupt it.
+       { onlyIfMissing: true, startImmediately: false },
+     );
+   });
++  // An automatic read runs `agy usage` alone and publishes it. A health check would also start
++  // the agent process, which is too much to repeat after every turn.
++  const readUsageNow = Effect.gen(function* () {
++    const probeUsage = options.probeUsage;
++    if (!probeUsage || !settings.enabled || pendingAccountClears > 0) return;
++    const { draft } = yield* SubscriptionRef.get(metadata);
++    if (draft.usageLimits?.unavailable?.reason === "unsupported") return;
++    if (draft.auth.status === "unauthenticated") return;
++    const now = yield* Clock.currentTimeMillis;
++    // Failed turns over quota call this directly, without the registry's spacing.
++    if (lastUsageReadAt === undefined || now - lastUsageReadAt >= USAGE_READ_MIN_INTERVAL_MS) {
++      lastUsageReadAt = now;
++      yield* FiberHandle.run(
++        usageRead,
++        withUsageAccess(usageAccess, probeUsage).pipe(
++          Effect.flatMap((probed) =>
++            SubscriptionRef.modify(metadata, (state) => {
++              const published = state.draft.usageLimits;
++              const usageLimits = resolveUsageLimitsAfterProbe({ published, probed });
++              const cleared =
++                (published?.windows.length ?? 0) > 0 && (usageLimits?.windows.length ?? 0) === 0;
++              return [
++                { usageLimits, cleared },
++                { ...state, draft: { ...state.draft, usageLimits } },
++              ] as const;
++            }),
++          ),
++          Effect.flatMap(({ usageLimits, cleared }) =>
++            usageLimits && usageLimits.windows.length > 0
++              ? Deferred.await(applyUsageLimits).pipe(
++                  Effect.flatMap((apply) =>
++                    apply({
++                      checkedAt: usageLimits.checkedAt,
++                      windows: usageLimits.windows,
++                      complete: true,
++                    }),
++                  ),
++                )
++              : // Applying limits cannot remove windows, so a sign-out needs the health check.
++                cleared
++                ? Effect.asVoid(republishUsage)
++                : Effect.void,
++          ),
++        ),
++        // Stored before it runs, so a sign-out during the read can interrupt it.
++        { onlyIfMissing: true, startImmediately: false },
++      );
++    }
++    // Also waits for a read already running, so the caller sees what it brings.
++    yield* FiberHandle.awaitEmpty(usageRead);
++  });
+   const resetUsage = Effect.gen(function* () {
+     lastUsageReadAt = undefined;
+     yield* FiberHandle.clear(usageRead);
+@@ -609,6 +792,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
            models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
              defaultModel: defaultModelSlug,
              authoritative,
@@ -2484,7 +2759,7 @@ index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f63
            }),
            supportedRuntimeModes,
            supportsTextGeneration,
-@@ -675,6 +808,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -675,6 +859,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
      const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
        defaultModel: defaultModelSlug,
        authoritative,
@@ -2492,6 +2767,16 @@ index 32f25fd49b49061b2f5b2f2e82eab43b2f402393..ed2f43a481461df1f370517586928f63
      });
      yield* SubscriptionRef.updateSome(metadata, (state) => {
        if (state.draft.auth.status !== "authenticated" || Equal.equals(state.draft.models, models)) {
+@@ -803,7 +988,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+         usageAccess.pipe(
+           Effect.flatMap((allowed) => {
+             if (!allowed && options.probeUsage && settings.enabled) return denyUsage;
+-            if (fresh) lastUsageReadAt = undefined;
++            if (!fresh) return readUsageNow;
++            lastUsageReadAt = undefined;
+             return managed.refreshUsage?.() ?? Effect.void;
+           }),
+         ),
 diff --git a/apps/server/src/provider/ClaudeTurnTokenUsage.ts b/apps/server/src/provider/ClaudeTurnTokenUsage.ts
 index c860e23e5c6af7e8eec05c78b6ed9a60cf8ce494..e467ec1311bfc7188100e36c8c2b2af12c05aaad 100644
 --- a/apps/server/src/provider/ClaudeTurnTokenUsage.ts
@@ -2558,10 +2843,29 @@ index f3390e9d67e54986a6369333c7f3dc912124e65e..2c48f3d429fa0150679af2bac30f750d
          Effect.map(
            (snapshot) => snapshot.slashCommands?.some((command) => command.name === "goal") === true,
 diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
-index bb90a7063775db14a2888979fce057f001da77d0..04cdc03cea1dc304f7a18535d7cb81c7bce3e5b5 100644
+index bb90a7063775db14a2888979fce057f001da77d0..64c617c77b82ad7392d442a6662fde7a4c9363ff 100644
 --- a/apps/server/src/provider/ProviderRegistry.test.ts
 +++ b/apps/server/src/provider/ProviderRegistry.test.ts
-@@ -2331,20 +2331,26 @@ it.layer(
+@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
+ import * as Scope from "effect/Scope";
+ import * as Sink from "effect/Sink";
+ import * as Stream from "effect/Stream";
++import * as TestClock from "effect/testing/TestClock";
+ import {
+   EnvironmentId,
+   ClaudeSettings,
+@@ -2180,6 +2181,10 @@ it.layer(
+           yield* registry.refreshUsageLimits(second.instance.instanceId, { fresh: true });
+           assert.deepStrictEqual(yield* first.takeUsageReads, [true]);
+           assert.deepStrictEqual(yield* second.takeUsageReads, [false, true, true]);
++          // A user's refresh that lands later does not push the next automatic read back.
++          yield* TestClock.adjust("1 minute");
++          yield* registry.refreshUsageLimits(second.instance.instanceId);
++          assert.deepStrictEqual(yield* second.takeUsageReads, [false]);
+ 
+           yield* first.takeMaintenanceReads;
+           yield* Ref.set(updateEvents, []);
+@@ -2331,20 +2336,26 @@ it.layer(
          return yield* effect(shell);
        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
  
@@ -2602,6 +2906,107 @@ index bb90a7063775db14a2888979fce057f001da77d0..04cdc03cea1dc304f7a18535d7cb81c7
        withLateLoginShell((shell) => {
          const env: NodeJS.ProcessEnv = { PATH: host.path, SHELL: shell };
          return Effect.gen(function* () {
+diff --git a/apps/server/src/provider/ProviderRegistry.ts b/apps/server/src/provider/ProviderRegistry.ts
+index 0a6136c7d85aae18aa0ded3423ee6ed1b9cd756a..5e1e2bb73ab8ca3f875326a2abb66d3be55677d1 100644
+--- a/apps/server/src/provider/ProviderRegistry.ts
++++ b/apps/server/src/provider/ProviderRegistry.ts
+@@ -10,6 +10,7 @@ import {
+   type ServerProviderUpdateState,
+ } from "@t3tools/contracts";
+ import * as Cause from "effect/Cause";
++import * as Clock from "effect/Clock";
+ import * as Context from "effect/Context";
+ import * as DateTime from "effect/DateTime";
+ import * as Duration from "effect/Duration";
+@@ -33,6 +34,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
+ 
+ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
+ import * as ModelManifest from "./ModelManifest.ts";
++import { makeUsageReadGate } from "./usageReadGate.ts";
+ import { applyProviderCompatibility } from "./providerCompatibility.ts";
+ import * as ServerConfig from "../config.ts";
+ import { refreshPathFromLoginShell, refreshWindowsPath } from "../os-jank.ts";
+@@ -135,11 +137,12 @@ export class ProviderRegistry extends Context.Service<
+ 
+     /**
+      * Refresh usage limits without login-shell PATH, maintenance, or full health probes.
+-     * `fresh` marks a user's refresh; see `ManagedServerProvider.refreshUsage`.
++     * `fresh` marks a user's refresh; see `ManagedServerProvider.refreshUsage`. Other reads are
++     * spaced out per account: one too soon is skipped, or held until then with `wait`.
+      */
+     readonly refreshUsageLimits: (
+       instanceId?: ProviderInstanceId,
+-      options?: { readonly fresh?: boolean },
++      options?: { readonly fresh?: boolean; readonly wait?: boolean },
+     ) => Effect.Effect<void>;
+ 
+     readonly getProviderMaintenanceCapabilitiesForInstance: (
+@@ -1521,15 +1524,47 @@ export const layer = Layer.effect(
+       }
+     });
+ 
++    const usageReads = makeUsageReadGate();
++
+     const refreshOneUsage = Effect.fn("refreshOneUsage")(function* (
+       instance: ProviderInstance,
+       fresh: boolean,
++      wait = false,
+     ) {
+       if (!instance.enabled || !instance.snapshot.refreshUsage) return;
++      const key = instance.instanceId;
+       const providerSource = buildSnapshotSource(instance);
++      let readBefore: string | undefined;
++      // Asked again after each wait: a turn or another read may have brought limits meanwhile.
++      while (true) {
++        const published = (yield* providerSource.getSnapshot).usageLimits;
++        // An account with no personal limit is only asked again when the user asks.
++        if (!fresh && published?.unavailable?.reason === "unsupported") return;
++        readBefore = published?.checkedAt;
++        const now = yield* Clock.currentTimeMillis;
++        const waitMs = fresh ? 0 : usageReads.waitMs(key, now, readBefore);
++        if (waitMs === 0) {
++          usageReads.start(key, now);
++          break;
++        }
++        if (!wait) return;
++        yield* Effect.sleep(waitMs);
++        if (!(yield* isCurrentInstance(instance))) return;
++      }
+       const result = yield* instance.snapshot
+         .refreshUsage({ fresh })
+         .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
++      // A failed read keeps the last good limits or marks them unavailable. A cancelled one says
++      // nothing about the provider.
++      if (!(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause))) {
++        const limits = Exit.isSuccess(result) ? result.value.usageLimits : undefined;
++        const succeeded =
++          limits !== undefined &&
++          limits.unavailable === undefined &&
++          limits.checkedAt !== readBefore;
++        // A user's refresh may only start a read that lands later, so it never counts against.
++        if (succeeded || !fresh) usageReads.finish(key, succeeded);
++      }
+       if (!(yield* isCurrentInstance(instance))) return;
+       if (Exit.isFailure(result)) {
+         if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
+@@ -1599,7 +1634,7 @@ export const layer = Layer.effect(
+ 
+     const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
+       instanceId?: ProviderInstanceId,
+-      options?: { readonly fresh?: boolean },
++      options?: { readonly fresh?: boolean; readonly wait?: boolean },
+     ) {
+       const fresh = options?.fresh === true;
+       // A user's refresh does not join an automatic one, which may skip a recent read.
+@@ -1617,7 +1652,7 @@ export const layer = Layer.effect(
+         return;
+       }
+       const instance = live.get(instanceId);
+-      if (instance) yield* refreshOneUsage(instance, fresh);
++      if (instance) yield* refreshOneUsage(instance, fresh, options?.wait === true);
+     });
+ 
+     return {
 diff --git a/apps/server/src/provider/acp/AntigravityAcpSupport.test.ts b/apps/server/src/provider/acp/AntigravityAcpSupport.test.ts
 index d45b5f99d64cd77dac499b283e225be2e3bc787e..3c33d0588579ccdf8ab7be1c62d1484389c9c211 100644
 --- a/apps/server/src/provider/acp/AntigravityAcpSupport.test.ts
@@ -2829,6 +3234,23 @@ index 97f54284b108d214baa9dfed01d0bfad08ab364f..c7b1bf42833f6f09a5dd028c27ffb775
      if (!listed.includes(resolved)) {
        return yield* Effect.fail(
          input.mapError(
+diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/src/provider/antigravityUsageLimits.ts
+index a9bda7c6ec697af958622edb2ac7e9c8c63484a5..6f5f6d120cbfa3d36f812c9b8a32a8c7eebed1eb 100644
+--- a/apps/server/src/provider/antigravityUsageLimits.ts
++++ b/apps/server/src/provider/antigravityUsageLimits.ts
+@@ -92,9 +92,10 @@ function antigravityUsageOutputToLimits(
+       if (fraction === undefined || !Number.isFinite(fraction)) continue;
+       const window = WINDOWS[bucket.window ?? ""];
+       const reset = DateTime.make(bucket.reset_time ?? "");
+-      // An untouched bucket reports the Unix epoch: its window has not started.
++      // An untouched bucket's window has not started. agy reports the Unix epoch for it, or a time
++      // one whole window from now that moves with every read; neither is a reset to count down to.
+       const resetsAt =
+-        Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > 0
++        fraction < 1 && Option.isSome(reset) && DateTime.toEpochMillis(reset.value) > 0
+           ? DateTime.formatIso(reset.value)
+           : undefined;
+       windows.push({
 diff --git a/apps/server/src/provider/model-manifest.json b/apps/server/src/provider/model-manifest.json
 index 40ddc75e7580b3de636632dc985f599b82719284..ad14810ba051b811a9b8a2164c1da5cb5ce84522 100644
 --- a/apps/server/src/provider/model-manifest.json
@@ -2849,8 +3271,87 @@ index 40ddc75e7580b3de636632dc985f599b82719284..ad14810ba051b811a9b8a2164c1da5cb
        "gemini-3.8-flash",
        "gemini-3.8-flash-high",
        "gemini-3.8-flash-medium",
+diff --git a/apps/server/src/provider/usageReadGate.test.ts b/apps/server/src/provider/usageReadGate.test.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..039df587ec2d70044657b3a1db2824689dc5baf1
+--- /dev/null
++++ b/apps/server/src/provider/usageReadGate.test.ts
+@@ -0,0 +1,32 @@
++import * as DateTime from "effect/DateTime";
++import { describe, expect, it } from "vite-plus/test";
++
++import { makeUsageReadGate, USAGE_READ_MIN_INTERVAL_MS as MINUTE } from "./usageReadGate.ts";
++
++const T0 = Date.parse("2026-12-14T00:00:00.000Z");
++const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
++
++describe("usageReadGate", () => {
++  it("spaces reads out and doubles the wait after each failed one, up to half an hour", () => {
++    const gate = makeUsageReadGate();
++    expect(gate.waitMs("a", T0)).toBe(0);
++    gate.start("a", T0);
++    gate.finish("a", true);
++    expect(gate.waitMs("a", T0)).toBe(MINUTE);
++    expect(gate.waitMs("b", T0)).toBe(0);
++
++    gate.finish("a", false);
++    expect(gate.waitMs("a", T0)).toBe(2 * MINUTE);
++    for (let i = 0; i < 10; i += 1) gate.finish("a", false);
++    expect(gate.waitMs("a", T0)).toBe(30 * MINUTE);
++    gate.finish("a", true);
++    expect(gate.waitMs("a", T0)).toBe(MINUTE);
++  });
++
++  it("holds off a read of limits that just arrived", () => {
++    const gate = makeUsageReadGate();
++    expect(gate.waitMs("a", T0, at(T0 - 10_000))).toBe(MINUTE - 10_000);
++    expect(gate.waitMs("a", T0, at(T0 - 2 * MINUTE))).toBe(0);
++    expect(gate.waitMs("a", T0, at(T0 + MINUTE))).toBe(0);
++  });
++});
+diff --git a/apps/server/src/provider/usageReadGate.ts b/apps/server/src/provider/usageReadGate.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..bfc6b86c28fa932c1b2371b188b1c6fb1b5e25db
+--- /dev/null
++++ b/apps/server/src/provider/usageReadGate.ts
+@@ -0,0 +1,35 @@
++/** Automatic limit reads for one account are at least this far apart. */
++export const USAGE_READ_MIN_INTERVAL_MS = 60_000;
++const USAGE_READ_MAX_INTERVAL_MS = 30 * 60_000;
++
++/**
++ * Keeps automatic limit reads from running into the provider's own rate limit. Each read that
++ * brings nothing back, which is how a 429 shows up, doubles the wait, up to half an hour. A
++ * refresh the user asks for does not go through the wait.
++ */
++export function makeUsageReadGate() {
++  const reads = new Map<string, { readonly startedAt: number; readonly failures: number }>();
++  return {
++    /** `checkedAt` also holds off a read of limits something else just brought, such as a turn. */
++    waitMs(key: string, now: number, checkedAt?: string): number {
++      const read = reads.get(key);
++      const interval = Math.min(
++        USAGE_READ_MAX_INTERVAL_MS,
++        USAGE_READ_MIN_INTERVAL_MS * 2 ** (read?.failures ?? 0),
++      );
++      const gated = read === undefined ? 0 : Math.max(0, read.startedAt + interval - now);
++      const age = checkedAt === undefined ? -1 : now - Date.parse(checkedAt);
++      return age >= 0 && age < USAGE_READ_MIN_INTERVAL_MS
++        ? Math.max(gated, USAGE_READ_MIN_INTERVAL_MS - age)
++        : gated;
++    },
++    start(key: string, now: number): void {
++      reads.set(key, { startedAt: now, failures: reads.get(key)?.failures ?? 0 });
++    },
++    finish(key: string, succeeded: boolean): void {
++      const read = reads.get(key);
++      if (read === undefined) return;
++      reads.set(key, { ...read, failures: succeeded ? 0 : read.failures + 1 });
++    },
++  };
++}
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index cffb7dfe3bc8ec986cab3dd9f3c77adc126f1782..308b68927057fef8e60e12392907e5901cbd93e2 100644
+index cffb7dfe3bc8ec986cab3dd9f3c77adc126f1782..c1f0a926c9c4a657a70669b1689a6c63d58570f8 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -252,6 +252,7 @@ import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAcco
@@ -2861,15 +3362,16 @@ index cffb7dfe3bc8ec986cab3dd9f3c77adc126f1782..308b68927057fef8e60e12392907e590
  import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
  import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
  import * as WorkflowForge from "./workflows/WorkflowForge.ts";
-@@ -259,6 +260,7 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+@@ -259,6 +260,8 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
  import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
  import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
  import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 +import * as AutoGuardService from "./orchestration-v2/AutoGuardService.ts";
++import * as UsageSyncService from "./orchestration-v2/UsageSyncService.ts";
  import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
  import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
  import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
-@@ -350,7 +352,7 @@ const layerBackground = BackgroundPolicy.layer.pipe(
+@@ -350,7 +353,7 @@ const layerBackground = BackgroundPolicy.layer.pipe(
    Layer.provideMerge(layerServerSettings),
  );
  
@@ -2878,7 +3380,7 @@ index cffb7dfe3bc8ec986cab3dd9f3c77adc126f1782..308b68927057fef8e60e12392907e590
    Layer.provide(
      Layer.mergeAll(
        AntigravityUsage.layer,
-@@ -362,6 +364,8 @@ const layerUsage = UsageService.layer.pipe(
+@@ -362,6 +365,8 @@ const layerUsage = UsageService.layer.pipe(
    Layer.provide(layerServerSettings),
  );
  
@@ -2887,7 +3389,7 @@ index cffb7dfe3bc8ec986cab3dd9f3c77adc126f1782..308b68927057fef8e60e12392907e590
  const layerResourceDiagnostics = Layer.mergeAll(
    HostResources.layer.pipe(Layer.provide(layerNativeTelemetry)),
    layerResourceTelemetry,
-@@ -723,6 +727,10 @@ const layerBackgroundCompactionWorker = Layer.effectDiscard(
+@@ -723,6 +728,14 @@ const layerBackgroundCompactionWorker = Layer.effectDiscard(
    BackgroundCompactionService.make.pipe(Effect.flatMap((service) => service.start())),
  ).pipe(Layer.provide(ProjectionStoreV2.layer));
  
@@ -2895,14 +3397,19 @@ index cffb7dfe3bc8ec986cab3dd9f3c77adc126f1782..308b68927057fef8e60e12392907e590
 +  AutoGuardService.make.pipe(Effect.flatMap((service) => service.start())),
 +).pipe(Layer.provide(ProjectionStoreV2.layer));
 +
++const layerUsageSyncWorker = Layer.effectDiscard(
++  UsageSyncService.make.pipe(Effect.flatMap((service) => service.start())),
++);
++
  const layerThreadPullRequestWorker = Layer.effectDiscard(
    ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
  ).pipe(Layer.provide(layerPullRequestService));
-@@ -779,6 +787,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+@@ -779,6 +792,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
    HeldHooksWaker.layer,
    layerThreadSettlementWorker,
    layerIdleCompactionWorker,
 +  layerAutoGuardWorker,
++  layerUsageSyncWorker,
    StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
    DatabaseStorage.layer.pipe(
      Layer.provide(ProjectionMaintenance.layer),
@@ -4056,7 +4563,7 @@ index 0000000000000000000000000000000000000000..a2164238bc6e2b5235cbde3ca73f0549
 +  );
 +}
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..f4e7202d13166bfedf06cc7c039b6cf95335e30a 100644
+index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..0032aff32bcd38a30bee3e47403055586780e6ef 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -272,7 +272,22 @@ import {
@@ -4096,7 +4603,7 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..f4e7202d13166bfedf06cc7c039b6cf9
    const activeWorkStartedAt =
      deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
      runlessWorkStartedAt;
-@@ -3435,6 +3457,94 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3435,6 +3457,97 @@ export default function ChatView(props: ChatViewProps) {
      void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
    };
  
@@ -4163,10 +4670,13 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..f4e7202d13166bfedf06cc7c039b6cf9
 +    settings.telemetryBarEnabled && isServerThread && !isProviderSubagent && !isDraftHeroState
 +      ? {
 +          threadKey: activeThread?.id ?? "",
-+          lastHumanMessageId:
-+            serverProjection?.messages.findLast(
-+              (message) => message.role === "user" && message.text !== NUDGE_PROMPT,
-+            )?.id ?? null,
++          cachedSelection: telemetryLatestRun?.modelSelection ?? null,
++          claudeCache:
++            providerStatuses.find(
++              (provider) =>
++                provider.instanceId ===
++                (telemetryLatestRun?.providerInstanceId ?? activeProviderInstanceId),
++            )?.driver === "claudeAgent",
 +          usage: activeThreadLiveTokenUsage,
 +          contextWindow: activeContextWindow,
 +          running: isWorking,
@@ -4191,7 +4701,7 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..f4e7202d13166bfedf06cc7c039b6cf9
    const {
      getModelDisabledReason,
      handleRuntimeModeChangeStable,
-@@ -3482,6 +3592,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3482,6 +3595,7 @@ export default function ChatView(props: ChatViewProps) {
      setThreadError,
    });
    const { onSend, captureDetachedSend } = useComposerSend({
@@ -4199,7 +4709,7 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..f4e7202d13166bfedf06cc7c039b6cf9
      environmentId,
      workspaceMissing: missingWorkspace !== null,
      routeThreadKey,
-@@ -4349,6 +4460,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4349,6 +4463,7 @@ export default function ChatView(props: ChatViewProps) {
                                  }
                                  phase={phase}
                                  canSteer={canSteer}
@@ -4207,7 +4717,7 @@ index 43b91ff6ec8c655dbd9440e3e9714e9b5930aa67..f4e7202d13166bfedf06cc7c039b6cf9
                                  canInterrupt={canInterruptRunningThread}
                                  isSendBusy={
                                    (isSendBusy && !sendQueuesBehindSetup) ||
-@@ -4386,6 +4498,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4386,6 +4501,7 @@ export default function ChatView(props: ChatViewProps) {
                                      : composerBannerItems
                                  }
                                  resumeCompactionTokens={resumeCompactionTokens}
@@ -4438,18 +4948,47 @@ index 55b7e92fb5b7d94afa0fb62cc74a5d7f004dd14e..9c76955482c651878869d7af96241372
              iconClassName="size-3 shrink-0 opacity-60"
 diff --git a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..44ad7089918ec03640d5cd0f74b7fbaf3ac3ce83
+index 0000000000000000000000000000000000000000..1976aae352f53de5bb6e08dbbb5bdd8d883a6b49
 --- /dev/null
 +++ b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,79 @@
 +import { useLocation, useNavigate } from "@tanstack/react-router";
-+import { ChartColumnIcon, InfoIcon, SettingsIcon } from "lucide-react";
++import {
++  ActivityIcon,
++  ArrowRightLeftIcon,
++  BookOpenIcon,
++  CoinsIcon,
++  GaugeIcon,
++  KeyboardIcon,
++  type LucideIcon,
++  PaletteIcon,
++  RefreshCwIcon,
++  ShieldCheckIcon,
++  TimerIcon,
++  UsersIcon,
++} from "lucide-react";
 +
 +import { ITEM_ICON_CLASS, type CommandPaletteGroup } from "../CommandPalette.logic";
 +import features from "./brewFeatures.json";
 +import { openCheatSheet, requestUsageView, type UsageView } from "./brewRequests";
 +
 +export const BREW_HUB_GROUP = "brew-hub";
++
++export const BREW_FEATURE_ICONS = {
++  activity: ActivityIcon,
++  timer: TimerIcon,
++  "arrow-right-left": ArrowRightLeftIcon,
++  "book-open": BookOpenIcon,
++  keyboard: KeyboardIcon,
++  "shield-check": ShieldCheckIcon,
++  gauge: GaugeIcon,
++  coins: CoinsIcon,
++  users: UsersIcon,
++  palette: PaletteIcon,
++  "refresh-cw": RefreshCwIcon,
++} satisfies Record<string, LucideIcon>;
++
++export type BrewFeatureIcon = keyof typeof BREW_FEATURE_ICONS;
 +
 +type BrewFeatureOpen =
 +  | { readonly type: "settings"; readonly to: string; readonly anchor: string }
@@ -4466,12 +5005,7 @@ index 0000000000000000000000000000000000000000..44ad7089918ec03640d5cd0f74b7fbaf
 +    label: "Brew & Build",
 +    items: features.map((feature) => {
 +      const open = feature.open as BrewFeatureOpen;
-+      const Icon =
-+        open.type === "settings"
-+          ? SettingsIcon
-+          : open.type === "usage"
-+            ? ChartColumnIcon
-+            : InfoIcon;
++      const Icon = BREW_FEATURE_ICONS[feature.icon as BrewFeatureIcon];
 +      return {
 +        kind: "action",
 +        value: `brew:${feature.id}`,
@@ -4499,13 +5033,14 @@ index 0000000000000000000000000000000000000000..44ad7089918ec03640d5cd0f74b7fbaf
 +}
 diff --git a/apps/web/src/components/brew/brewFeatures.json b/apps/web/src/components/brew/brewFeatures.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6554f09a1
+index 0000000000000000000000000000000000000000..0fc4d8b8dbf0e2fda7522c2bef5eaba0a1efc6c4
 --- /dev/null
 +++ b/apps/web/src/components/brew/brewFeatures.json
-@@ -0,0 +1,90 @@
+@@ -0,0 +1,101 @@
 +[
 +  {
 +    "id": "telemetry-bar",
++    "icon": "activity",
 +    "title": "Telemetry bar",
 +    "summary": "The readouts under the composer.",
 +    "where": "Under the composer",
@@ -4514,14 +5049,16 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "cache-countdown",
++    "icon": "timer",
 +    "title": "Cache countdown and Nudge",
-+    "summary": "How long the prompt cache stays warm.",
++    "summary": "How long Claude's prompt cache stays warm.",
 +    "where": "Telemetry bar",
 +    "docs": "cache-countdown-and-nudge",
 +    "open": { "type": "settings", "to": "/settings/threads", "anchor": "telemetry-bar" }
 +  },
 +  {
 +    "id": "handoff",
++    "icon": "arrow-right-left",
 +    "title": "Context meter and handoff",
 +    "summary": "Carry a summary into a fresh thread.",
 +    "where": "Telemetry bar",
@@ -4530,14 +5067,16 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "cheat-sheet",
++    "icon": "book-open",
 +    "title": "Cheat sheet",
 +    "summary": "When to hand off, and what the keys do.",
 +    "where": "Info button on the telemetry bar",
-+    "docs": "effort-thread-menu-and-quick-reference",
++    "docs": "thread-menu-and-quick-reference",
 +    "open": { "type": "cheat-sheet" }
 +  },
 +  {
 +    "id": "send-keys",
++    "icon": "keyboard",
 +    "title": "Send shortcuts",
 +    "summary": "Queue, steer, or send and move on.",
 +    "where": "Settings → Keybindings",
@@ -4546,6 +5085,7 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "auto-guard",
++    "icon": "shield-check",
 +    "title": "Auto-Guard",
 +    "summary": "Pauses automated work past your limits.",
 +    "where": "Settings → Threads",
@@ -4554,6 +5094,7 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "quota",
++    "icon": "gauge",
 +    "title": "Subscription quota",
 +    "summary": "How much of your plan limit is left.",
 +    "where": "Telemetry bar and Usage",
@@ -4562,6 +5103,7 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "project-costs",
++    "icon": "coins",
 +    "title": "Cost by project",
 +    "summary": "Tokens and cost per project and thread.",
 +    "where": "Usage → Cost → Project",
@@ -4570,6 +5112,7 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "accounts",
++    "icon": "users",
 +    "title": "More accounts and models",
 +    "summary": "Add a second account without signing out.",
 +    "where": "Settings → Providers",
@@ -4578,6 +5121,7 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "theme",
++    "icon": "palette",
 +    "title": "Draft & Malt theme",
 +    "summary": "Warm light and dark, one-click switch.",
 +    "where": "Settings → Appearance",
@@ -4586,6 +5130,7 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +  },
 +  {
 +    "id": "updates",
++    "icon": "refresh-cw",
 +    "title": "Updates in the app",
 +    "summary": "You choose when to restart.",
 +    "where": "Settings → About",
@@ -4595,10 +5140,10 @@ index 0000000000000000000000000000000000000000..415a6f8ec923a62ea9564d907c4a62a6
 +]
 diff --git a/apps/web/src/components/brew/brewFeatures.test.ts b/apps/web/src/components/brew/brewFeatures.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..b5ac46fca0dda0fa0ad6bbfc3cee3b9cb3cf05b1
+index 0000000000000000000000000000000000000000..39cfdee1d029b97be4aac882ea1ef05c0a24c2a8
 --- /dev/null
 +++ b/apps/web/src/components/brew/brewFeatures.test.ts
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,28 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
@@ -4606,6 +5151,7 @@ index 0000000000000000000000000000000000000000..b5ac46fca0dda0fa0ad6bbfc3cee3b9c
 +  type SettingsSearchAvailability,
 +} from "../settings/settingsSearch";
 +import features from "./brewFeatures.json";
++import { BREW_FEATURE_ICONS } from "./CommandPaletteBrewHub";
 +
 +describe("Brew & Build feature list", () => {
 +  // Catches a T3 Code update that renames or moves a settings row the Hub jumps to.
@@ -4618,6 +5164,12 @@ index 0000000000000000000000000000000000000000..b5ac46fca0dda0fa0ad6bbfc3cee3b9c
 +      open.type === "settings" ? [`${open.to}#${open.anchor}`] : [],
 +    );
 +    expect(opened.filter((target) => !rows.includes(target))).toEqual([]);
++  });
++
++  it("gives every Hub row its own icon", () => {
++    const icons = features.map((feature) => feature.icon);
++    expect(icons.filter((icon) => !(icon in BREW_FEATURE_ICONS))).toEqual([]);
++    expect(new Set(icons).size).toBe(features.length);
 +  });
 +});
 diff --git a/apps/web/src/components/brew/brewRequests.ts b/apps/web/src/components/brew/brewRequests.ts
@@ -4677,29 +5229,20 @@ index 0000000000000000000000000000000000000000..a179dc804d768a39439104d8c99609da
 +  }, 250);
 +}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f603139bedf 100644
+index 40a4e2526ca7a5c960740de87aef43942b55dff5..71967bb53f8d9eea9ea214b55bb5ad3a84a0fb6c 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -265,9 +265,17 @@ import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
- import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
- import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
- import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
--import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
-+import {
-+  getComposerPromptInjectionState,
-+  getComposerReasoningStep,
-+  resolveComposerTraitsInput,
-+} from "./composerProviderState";
+@@ -268,6 +268,9 @@ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDeta
+ import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
  import { readPromptUltrathink } from "./TraitsPicker";
  import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
 +import { ThreadQuotaChip } from "./ThreadQuotaChip";
 +import { ThreadTelemetryBar, type ThreadTelemetryBarModel } from "./ThreadTelemetryBar";
 +import type { ThreadJumpHold } from "./threadJumpGuard";
-+import { ThreadTelemetryEffort } from "./ThreadTelemetryEffort";
  import {
    buildAttachmentVideoPreview,
    buildExpandedImagePreview,
-@@ -481,6 +489,8 @@ export interface ChatComposerProps {
+@@ -481,6 +484,8 @@ export interface ChatComposerProps {
    phase: SessionPhase;
    canInterrupt: boolean;
    isSendBusy: boolean;
@@ -4708,7 +5251,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
    canResume: boolean;
    isRevertingCheckpoint?: boolean;
    sendDisabledReason: string | null;
-@@ -490,6 +500,8 @@ export interface ChatComposerProps {
+@@ -490,6 +495,8 @@ export interface ChatComposerProps {
    /** The Scroll to end button is showing just above the composer, where the level pill floats. */
    scrollToEndShown?: boolean;
    resumeCompactionTokens: number | null;
@@ -4717,7 +5260,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
    keepFullHistory: boolean;
    onToggleKeepFullHistory: () => void;
    onUsageLimitsCommand?: (() => void) | undefined;
-@@ -708,6 +720,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -708,6 +715,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      phase,
      canInterrupt,
      isSendBusy,
@@ -4725,33 +5268,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
      canResume,
      isRevertingCheckpoint = false,
      sendDisabledReason: externalSendDisabledReason,
-@@ -1513,6 +1526,25 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
-     scheduleComposerFocus();
-   };
-   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
-+  const applyRouteThreadModelPickStable = useStableCallback(() =>
-+    applyThreadModelPick(routeThreadRef),
-+  );
-+  // Same target the model picker writes to, so the bar's effort and the picker never disagree.
-+  const telemetryTraitsInput =
-+    props.telemetry && routeKind === "server" && typeof composerDraftTarget !== "string"
-+      ? resolveComposerTraitsInput({
-+          provider: selectedProvider,
-+          instanceId: selectedInstanceId,
-+          threadRef: routeThreadRef,
-+          onDraftModelOptionsChange: applyRouteThreadModelPickStable,
-+          model: selectedModel,
-+          models: selectedProviderModels,
-+          modelOptions: composerModelOptions?.[selectedInstanceId],
-+          reportedModelSelection,
-+          promptUltrathink: readPromptUltrathink(prompt),
-+          onPromptEdit: editPromptFromTraitsStable,
-+        })
-+      : null;
-   const promptUltrathink = readPromptUltrathink(prompt);
- 
-   const [inlineRestingControlsHost, setInlineRestingControlsHost] = useState<HTMLDivElement | null>(
-@@ -2714,11 +2746,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2714,11 +2722,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        const capturedSendContext =
          capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
        const capturedSubmissionTarget = submissionTarget;
@@ -4767,7 +5284,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
            return;
          }
          if (
-@@ -2739,7 +2774,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -2739,7 +2750,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            submissionTarget: capturedSubmissionTarget,
            event: undefined,
            onSend: (sendEvent) => {
@@ -4776,7 +5293,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
                prompt: transcribedText,
                sendContext: {
                  ...capturedSendContext,
-@@ -4894,27 +4929,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4894,27 +4905,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                <div
                  data-chat-composer-footer="true"
                  className={cn(
@@ -4808,7 +5325,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
                    >
                      {composerControls}
                    </div>
-@@ -4982,7 +5017,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4982,7 +4993,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      aria-hidden={restingControlsVisible ? undefined : true}
                      inert={restingControlsVisible ? undefined : true}
                      className={cn(
@@ -4817,7 +5334,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
                        !restingControlsVisible && "invisible",
                      )}
                    >
-@@ -4994,6 +5029,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4994,6 +5005,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            </div>
          </div>
        </div>
@@ -4833,14 +5350,7 @@ index 40a4e2526ca7a5c960740de87aef43942b55dff5..87e13d2e1b3b2608331bd682c9d96f60
 +              />
 +            ) : null
 +          }
-+          effort={
-+            telemetryTraitsInput ? (
-+              <ThreadTelemetryEffort
-+                traits={telemetryTraitsInput}
-+                midThread={props.telemetry.conversationTurns > 0}
-+              />
-+            ) : null
-+          }
++          selection={selectedModelSelection}
 +        />
 +      ) : null}
      </form>
@@ -5064,7 +5574,7 @@ index 39cb9371302b6113b8d3868d7e18488dcc6bcdef..2bac1013b3491f1a2e709e9cc7ab17c9
 +    .toHaveAttribute("aria-checked", "true");
 +});
 diff --git a/apps/web/src/components/chat/ComposerModelEffort.tsx b/apps/web/src/components/chat/ComposerModelEffort.tsx
-index fc83fbd9d9c7d56ab6d3a1a7b77056d4ff1cdfa7..5ece025b780a45734ee1ca9fe0dd8442fcb15bbf 100644
+index fc83fbd9d9c7d56ab6d3a1a7b77056d4ff1cdfa7..0d2f3381e00d65f50acc1a724766929307395929 100644
 --- a/apps/web/src/components/chat/ComposerModelEffort.tsx
 +++ b/apps/web/src/components/chat/ComposerModelEffort.tsx
 @@ -138,6 +138,16 @@ export function describeComposerEffort(
@@ -5163,20 +5673,7 @@ index fc83fbd9d9c7d56ab6d3a1a7b77056d4ff1cdfa7..5ece025b780a45734ee1ca9fe0dd8442
                />
              ),
            )}
-@@ -327,6 +364,12 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
- 
- type TraitsSelection = ReturnType<typeof useTraitsSelection>;
- 
-+/** The model's reasoning-level select, the same control the effort column lists, if any. */
-+export function reasoningSelectDescriptor(traits: TraitsSelection): SelectDescriptor | null {
-+  const { effort } = columnControls(traits.selectDescriptors, traits.booleanDescriptors);
-+  return effort?.kind === "select" ? effort.descriptor : null;
-+}
-+
- function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; locked: boolean }) {
-   const gt = useGT();
-   const messages = useMessages();
-@@ -715,7 +758,7 @@ function PermissionsMenu(props: {
+@@ -715,7 +752,7 @@ function PermissionsMenu(props: {
            />
          }
        >
@@ -5186,7 +5683,7 @@ index fc83fbd9d9c7d56ab6d3a1a7b77056d4ff1cdfa7..5ece025b780a45734ee1ca9fe0dd8442
          <ChevronUpIcon aria-hidden="true" className="size-3" />
        </MenuTrigger>
 diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
-index acb4b88652c36e6fe51a24c1b45ee95e57ba7d3d..e6ec00cccd7100696cda601854cfeb9d50b44002 100644
+index acb4b88652c36e6fe51a24c1b45ee95e57ba7d3d..1d57a707528271629bb0923d98533c6e6034dd37 100644
 --- a/apps/web/src/components/chat/ModelListRow.tsx
 +++ b/apps/web/src/components/chat/ModelListRow.tsx
 @@ -58,6 +58,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
@@ -5197,6 +5694,19 @@ index acb4b88652c36e6fe51a24c1b45ee95e57ba7d3d..e6ec00cccd7100696cda601854cfeb9d
          displayName={props.providerDisplayName}
          accentColor={props.providerAccentColor}
          acpRegistryAgentId={props.acpRegistryAgentId}
+@@ -95,6 +96,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
+             {gt({ context: "badge on a newly added model" })`New`}
+           </span>
+         ) : null}
++        {/* The Orchestrator runs several helper models, so a turn costs far more than one. */}
++        {props.driverKind === "antigravity" && props.slug.startsWith("gemini-pro-orchestrator") ? (
++          <Badge variant="warning" size="sm">
++            <T context="badge on a model that spends much more of the usage limit">High usage</T>
++          </Badge>
++        ) : null}
+         {props.unavailable ? (
+           <Badge variant="outline" size="sm">
+             <T context="badge on a model that cannot be selected">Unavailable</T>
 diff --git a/apps/web/src/components/chat/ModelMentionChip.tsx b/apps/web/src/components/chat/ModelMentionChip.tsx
 index 75b381b68b46e2f13b802ec3c5105da1d8a0e2a6..d82b2c2947a28d7599c7657ad5643e9d0d7699fb 100644
 --- a/apps/web/src/components/chat/ModelMentionChip.tsx
@@ -5709,10 +6219,10 @@ index 0000000000000000000000000000000000000000..c8049907a438ab030d3d28a1a934601b
 +}
 diff --git a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7b255aefec6b6a9c7a64e6104f91a8476cb503c
+index 0000000000000000000000000000000000000000..345e15f26a9c75ca3cd44cbe415ff452a986d5c4
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,111 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The chip reads live environment state that a browser render cannot provide.
 +import "../../index.css";
 +
@@ -5738,13 +6248,13 @@ index 0000000000000000000000000000000000000000..f7b255aefec6b6a9c7a64e6104f91a84
 +        ]}
 +      />,
 +    );
-+    await expect.element(page.getByText("98% used · Foam")).toBeVisible();
-+    await expect.element(page.getByText("97% used", { exact: true })).toBeVisible();
++    await expect.element(page.getByText("2% left · Foam")).toBeVisible();
++    await expect.element(page.getByText("3% left", { exact: true })).toBeVisible();
 +    expect(screen.container.querySelectorAll(".quota-foam")).toHaveLength(1);
 +  });
 +
 +  it.each(["dark", "light"] as const)(
-+    "fits 100% used Foam and full reset timestamps inside the Subscription quota popover in %s mode without right-edge clipping",
++    "fits a spent Foam row and full reset timestamps inside the Subscription quota popover in %s mode without right-edge clipping",
 +    async (theme) => {
 +      document.documentElement.classList.toggle("dark", theme === "dark");
 +      const resetsAt = "2099-12-06T04:15:00.000Z";
@@ -5803,8 +6313,17 @@ index 0000000000000000000000000000000000000000..f7b255aefec6b6a9c7a64e6104f91a84
 +      );
 +
 +      await screen.getByRole("button").click();
-+      await expect.element(page.getByText("100% used · Foam")).toBeVisible();
++      await expect.element(page.getByText("0% left · Foam")).toBeVisible();
 +      const popup = document.querySelector<HTMLElement>("[data-slot=popover-popup]")!;
++      const labels = [...popup.querySelectorAll<HTMLElement>("span.truncate")].map(
++        (node) => node.textContent,
++      );
++      expect(labels).toEqual([
++        "Gemini · 5-hour",
++        "Gemini · Weekly",
++        "Claude and GPT · 5-hour",
++        "Claude and GPT · Weekly",
++      ]);
 +      const popupRect = popup.getBoundingClientRect();
 +      expect(popup.scrollWidth).toBeLessThanOrEqual(popup.clientWidth + 1);
 +      for (const span of popup.querySelectorAll<HTMLElement>("span")) {
@@ -5817,25 +6336,32 @@ index 0000000000000000000000000000000000000000..f7b255aefec6b6a9c7a64e6104f91a84
 +});
 diff --git a/apps/web/src/components/chat/ThreadQuotaChip.tsx b/apps/web/src/components/chat/ThreadQuotaChip.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d5ef20aa6fd4ab66ecbcfe1068a051cb4bbeea2f
+index 0000000000000000000000000000000000000000..4e358050b757ce32864ff2cad577f970f3037d03
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadQuotaChip.tsx
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,229 @@
 +import type { EnvironmentId, ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
++import {
++  remainingPercent,
++  sortUsageWindows,
++  usageLimitDisplayPercent,
++} from "@t3tools/shared/usageLimits";
 +import { formatResetsIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 +import { T, useGT, useMessages } from "gt-react";
 +import { useNavigate } from "@tanstack/react-router";
-+import { Fragment, useState } from "react";
++import { Fragment, useEffect, useState } from "react";
 +
 +import { claudeProfileHomes } from "../../claudeProfiles";
 +import { useNowMinute } from "../../hooks/useNowMinute";
-+import { useEnvironmentSettings } from "../../hooks/useSettings";
++import { useStableCallback } from "../../hooks/useStableCallback";
++import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 +import { cn } from "../../lib/utils";
 +import { serverEnvironment } from "../../state/server";
 +import { useAtomCommand } from "../../state/use-atom-command";
 +import { AddClaudeAccountDialog } from "../settings/AddClaudeAccountDialog";
 +import { Button } from "../ui/button";
 +import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
++import { UpdatedAgo } from "../usage/UpdatedAgo";
 +
 +/** From here a limit is spent, and its bar turns to beer foam. */
 +const FOAM_PERCENT = 98;
@@ -5861,17 +6387,24 @@ index 0000000000000000000000000000000000000000..d5ef20aa6fd4ab66ecbcfe1068a051cb
 +    .toSorted((a, b) => b.usedPercent - a.usedPercent)[0];
 +}
 +
-+/** One aligned row per limit: label, bar, percent used, reset countdown. */
++/** One aligned row per limit: label, bar, percent left or used, reset countdown. */
 +export function QuotaRows(props: {
 +  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
 +  readonly now: number;
 +}) {
 +  const gt = useGT();
 +  const m = useMessages();
++  // The same choice as Usage → Limits, so the two never read as different numbers.
++  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
 +  return (
 +    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-2 text-xs tabular-nums">
 +      {props.windows.map((window) => {
 +        const used = Math.round(window.usedPercent);
++        const left = remainingPercent(window);
++        const full = used >= FOAM_PERCENT;
++        const percent = showUsed
++          ? gt`${{ used: usageLimitDisplayPercent(left, true) }}% used`
++          : gt`${{ left }}% left`;
 +        return (
 +          <Fragment key={window.id}>
 +            <span className="min-w-0 truncate text-muted-foreground">{window.label}</span>
@@ -5880,15 +6413,13 @@ index 0000000000000000000000000000000000000000..d5ef20aa6fd4ab66ecbcfe1068a051cb
 +              className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted-foreground/20"
 +            >
 +              <span
-+                className={cn(
-+                  "block h-full rounded-full",
-+                  used >= FOAM_PERCENT ? "quota-foam" : "bg-primary",
-+                )}
-+                style={{ width: `${Math.min(used, 100)}%` }}
++                className={cn("block h-full rounded-full", full ? "quota-foam" : "bg-primary")}
++                // A spent limit foams across the whole bar, even when it counts what is left.
++                style={{ width: `${full ? 100 : usageLimitDisplayPercent(left, showUsed)}%` }}
 +              />
 +            </span>
 +            <span className="whitespace-nowrap text-end font-medium text-foreground">
-+              {used >= FOAM_PERCENT ? gt`${{ used }}% used · Foam` : gt`${{ used }}% used`}
++              {full ? gt`${{ percent }} · Foam` : percent}
 +            </span>
 +            <span className="whitespace-nowrap text-end text-muted-foreground">
 +              {formatResetsIn(window, props.now, m) ?? ""}
@@ -5913,6 +6444,18 @@ index 0000000000000000000000000000000000000000..d5ef20aa6fd4ab66ecbcfe1068a051cb
 +  const now = Date.parse(`${useNowMinute()}:00.000Z`);
 +  const refresh = useAtomCommand(serverEnvironment.refreshProviders, { reportFailure: false });
 +  const limits = provider?.usageLimits;
++  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
++  const instanceId = provider?.instanceId;
++  const readLimits = (environmentId: typeof props.environmentId, account: typeof instanceId) => {
++    if (account === undefined) return;
++    void refresh({ environmentId, input: { instanceId: account, limitsOnly: true } });
++  };
++  const readLimitsOnSwitch = useStableCallback(readLimits);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picking another account asks the server for that account's limits
++  useEffect(
++    () => readLimitsOnSwitch(props.environmentId, instanceId),
++    [instanceId, props.environmentId, readLimitsOnSwitch],
++  );
 +  const settings = useEnvironmentSettings(props.environmentId);
 +  const navigate = useNavigate();
 +  const [open, setOpen] = useState(false);
@@ -5922,29 +6465,31 @@ index 0000000000000000000000000000000000000000..d5ef20aa6fd4ab66ecbcfe1068a051cb
 +  const resetsIn = window ? formatResetsIn(window, now, m) : null;
 +  const used = window ? Math.round(window.usedPercent) : null;
 +  const full = used !== null && used >= FOAM_PERCENT;
++  const percent =
++    window === undefined
++      ? null
++      : showUsed
++        ? gt`${{ used: usageLimitDisplayPercent(remainingPercent(window), true) }}% used`
++        : gt`${{ left: remainingPercent(window) }}% left`;
 +  const isClaude = provider.driver === "claudeAgent";
 +  const hasSecondAccount = claudeProfileHomes(settings).length > 0;
 +  const summary =
-+    used === null
++    percent === null
 +      ? limits.unavailable?.reason === "unsupported"
 +        ? gt`No personal quota`
 +        : gt`Quota unavailable`
 +      : resetsIn
-+        ? `${gt`${{ used }}% used`} · ${resetsIn}`
-+        : gt`${{ used }}% used`;
++        ? `${percent} · ${resetsIn}`
++        : percent;
 +  const refill = window ? formatResetsIn(window, now, m, "refill") : null;
-+  const shortSummary = used === null ? summary : refill ? `${used}% · ${refill}` : `${used}%`;
++  const shortSummary = percent === null ? summary : refill ? `${percent} · ${refill}` : percent;
 +  return (
 +    <span className="inline-flex min-w-0 items-center">
 +      <Popover
 +        open={open}
 +        onOpenChange={(next) => {
 +          setOpen(next);
-+          if (!next) return;
-+          void refresh({
-+            environmentId: props.environmentId,
-+            input: { instanceId: provider.instanceId },
-+          });
++          if (next) readLimits(props.environmentId, instanceId);
 +        }}
 +      >
 +        <PopoverTrigger
@@ -5961,12 +6506,18 @@ index 0000000000000000000000000000000000000000..d5ef20aa6fd4ab66ecbcfe1068a051cb
 +        </PopoverTrigger>
 +        <PopoverPopup side="top" align="start" width="auto">
 +          <div className="w-max min-w-[min(26rem,calc(100vw-2rem))] max-w-[calc(100vw-2rem)]">
-+            <PopoverTitle>
-+              <T>Subscription quota</T>
-+            </PopoverTitle>
++            <div className="flex items-baseline justify-between gap-3">
++              <PopoverTitle>
++                <T>Subscription quota</T>
++              </PopoverTitle>
++              <UpdatedAgo
++                className="text-xs text-muted-foreground tabular-nums"
++                checkedAt={limits.checkedAt}
++              />
++            </div>
 +            <div className="mt-2 flex flex-col gap-2">
 +              {limits.windows.length > 0 ? (
-+                <QuotaRows windows={limits.windows} now={now} />
++                <QuotaRows windows={sortUsageWindows(provider.driver, limits.windows)} now={now} />
 +              ) : (
 +                <p className="text-xs text-muted-foreground">
 +                  {limits.unavailable?.reason === "unsupported" ? (
@@ -6032,10 +6583,10 @@ index 7e285c66cce4d4b11d21b7dacb0ab2d9b2b1e012..ddae8d28476a701b19ccb62f0b548341
            acpRegistryAgentId={entry?.acpRegistryAgentId}
 diff --git a/apps/web/src/components/chat/ThreadTelemetryAnnouncer.tsx b/apps/web/src/components/chat/ThreadTelemetryAnnouncer.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..ad594285815edf32d555bcc87d93898aa143d369
+index 0000000000000000000000000000000000000000..d77d635cc1885f395ae03a7708b3a27533f2aa64
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryAnnouncer.tsx
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,32 @@
 +import { useGT } from "gt-react";
 +
 +/**
@@ -6045,7 +6596,7 @@ index 0000000000000000000000000000000000000000..ad594285815edf32d555bcc87d93898a
 +export function ThreadTelemetryAnnouncer(props: {
 +  readonly handoff: "idle" | "generating" | "ready";
 +  readonly autoGuardPaused: "context" | "turns" | null;
-+  readonly autoNudgePaused: boolean;
++  readonly cacheSwitch: "account" | "model" | null;
 +}) {
 +  const gt = useGT();
 +  const notes = [
@@ -6055,7 +6606,12 @@ index 0000000000000000000000000000000000000000..ad594285815edf32d555bcc87d93898a
 +      ? gt`Auto-Guard paused this thread at the context limit.`
 +      : null,
 +    props.autoGuardPaused === "turns" ? gt`Auto-Guard paused this thread at the turn limit.` : null,
-+    props.autoNudgePaused ? gt`Auto-nudge stopped after two idle pings.` : null,
++    props.cacheSwitch === "account"
++      ? gt`The next message goes to another account and cannot reuse the prompt cache.`
++      : null,
++    props.cacheSwitch === "model"
++      ? gt`The next message goes to another model and cannot reuse the prompt cache.`
++      : null,
 +  ];
 +  return (
 +    <div role="status" className="sr-only">
@@ -6065,10 +6621,10 @@ index 0000000000000000000000000000000000000000..ad594285815edf32d555bcc87d93898a
 +}
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.browser.test.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d762b9f74
+index 0000000000000000000000000000000000000000..fa5e0f2946f95d9986d0404e3d03690386b126b4
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryBar.browser.test.tsx
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,187 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The bar reads live environment state that a browser render cannot provide.
 +import { describe, expect, it, vi } from "vite-plus/test";
 +import { page } from "vite-plus/test/browser";
@@ -6083,7 +6639,8 @@ index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d
 +function model(overrides: Partial<ThreadTelemetryBarModel> = {}): ThreadTelemetryBarModel {
 +  return {
 +    threadKey: "thread-1",
-+    lastHumanMessageId: "message-1",
++    cachedSelection: null,
++    claudeCache: true,
 +    usage: {
 +      usedTokens: 60_000,
 +      maxTokens: 200_000,
@@ -6120,56 +6677,16 @@ index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d
 +  it("counts down the reported cache window and nudges while warm", async () => {
 +    clock.now = REQUESTED_AT + 4 * 60_000 + 10_000;
 +    const props = model();
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    expect(screen.container.textContent).toContain("00:50");
 +    expect(screen.container.textContent).toContain("30%");
 +    await screen.getByRole("button", { name: "Nudge cache" }).click();
 +    expect(props.onNudge).toHaveBeenCalledOnce();
 +  });
 +
-+  it("nudges once in the last minute when Auto-Nudge is on, and stops after two pings", async () => {
-+    clock.now = REQUESTED_AT + 4 * 60_000 + 10_000;
-+    const props = model();
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
-+    expect(props.onNudge).not.toHaveBeenCalled();
-+    await screen.getByRole("button", { name: "Auto-Nudge" }).click();
-+    await expect.poll(() => vi.mocked(props.onNudge).mock.calls.length).toBe(1);
-+
-+    // The nudge opened a new cache window; its last minute nudges once more, then the cap stops it.
-+    const nextWindow = REQUESTED_AT + 5 * 60_000;
-+    clock.now = nextWindow + 4 * 60_000 + 10_000;
-+    await screen.rerender(
-+      <ThreadTelemetryBar
-+        {...props}
-+        usage={{
-+          ...props.usage!,
-+          promptCacheExpiresAt: new Date(nextWindow + 5 * 60_000).toISOString(),
-+          updatedAt: new Date(nextWindow + 20_000).toISOString(),
-+        }}
-+        effort={null}
-+      />,
-+    );
-+    await expect.poll(() => vi.mocked(props.onNudge).mock.calls.length).toBe(2);
-+    await expect
-+      .element(screen.getByRole("button", { name: "Auto-Nudge" }))
-+      .toHaveAttribute("aria-pressed", "false");
-+    expect(screen.container.textContent).toContain("Paused after 2 pings");
-+  });
-+
-+  it("does not Auto-Nudge a thread Auto-Guard paused", async () => {
-+    clock.now = REQUESTED_AT + 4 * 60_000 + 10_000;
-+    const props = model({ autoGuardPaused: "turns" });
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
-+    await screen.getByRole("button", { name: "Auto-Nudge" }).click();
-+    await expect
-+      .element(screen.getByRole("button", { name: "Auto-Nudge" }))
-+      .toHaveAttribute("aria-pressed", "true");
-+    expect(props.onNudge).not.toHaveBeenCalled();
-+  });
-+
 +  it("shows Expired and disables Nudge once the window ends", async () => {
 +    clock.now = REQUESTED_AT + 6 * 60_000;
-+    await using screen = await render(<ThreadTelemetryBar {...model()} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...model()} />);
 +    expect(screen.container.textContent).toContain("Expired");
 +    await expect.element(screen.getByRole("button", { name: "Nudge cache" })).toBeDisabled();
 +  });
@@ -6183,14 +6700,14 @@ index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d
 +        usedPercentage: 4,
 +      } as ThreadTelemetryBarModel["contextWindow"],
 +    });
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    await expect.element(screen.getByRole("button", { name: "Nudge cache" })).toBeDisabled();
 +  });
 +
 +  it("offers the fresh-thread handoff after an Auto-Guard pause", async () => {
 +    clock.now = REQUESTED_AT;
 +    const props = model({ autoGuardPaused: "turns" });
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    expect(screen.container.textContent).toContain("Auto-Guard paused: turn limit");
 +    await screen.getByRole("button", { name: "Hand off" }).click();
 +    expect(props.onHandoff).toHaveBeenCalledOnce();
@@ -6199,41 +6716,40 @@ index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d
 +  it("continues in a fresh thread once the summary is ready", async () => {
 +    clock.now = REQUESTED_AT;
 +    const props = model({ handoff: { state: "ready", summary: "## Goal\nShip the landing page" } });
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    await screen.getByRole("button", { name: "Continue in fresh thread" }).click();
 +    expect(props.onContinueInFreshThread).toHaveBeenCalledOnce();
 +  });
 +
-+  it("hands off in one click beside the context meter", async () => {
++  it("offers Hand off on the Thread button once context is high", async () => {
 +    clock.now = REQUESTED_AT;
-+    const props = model();
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    const props = model({
++      contextWindow: {
++        usedTokens: 130_000,
++        maxTokens: 200_000,
++        usedPercentage: 65,
++      } as ThreadTelemetryBarModel["contextWindow"],
++    });
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    await screen.getByRole("button", { name: "Hand off", exact: true }).click();
++    await page.getByRole("menuitem", { name: /Hand off to a fresh thread/ }).click();
 +    expect(props.onHandoff).toHaveBeenCalledOnce();
 +  });
 +
 +  it("has nothing to hand off in a thread without turns", async () => {
 +    clock.now = REQUESTED_AT;
 +    const props = model({ conversationTurns: 0 });
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
-+    await expect
-+      .element(screen.getByRole("button", { name: "Hand off", exact: true }))
-+      .toBeDisabled();
-+  });
-+
-+  it("hands off from the Thread menu", async () => {
-+    clock.now = REQUESTED_AT;
-+    const props = model();
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    await screen.getByRole("button", { name: "Thread" }).click();
-+    await page.getByRole("menuitem", { name: /Hand off to a fresh thread/ }).click();
-+    expect(props.onHandoff).toHaveBeenCalledOnce();
++    await expect
++      .element(page.getByRole("menuitem", { name: /Hand off to a fresh thread/ }))
++      .toHaveAttribute("aria-disabled", "true");
 +  });
 +
 +  it("asks before clearing from the Thread menu", async () => {
 +    clock.now = REQUESTED_AT;
 +    const props = model();
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    await screen.getByRole("button", { name: "Thread" }).click();
 +    await page.getByRole("menuitem", { name: /Clear session/ }).click();
 +    expect(props.onClear).not.toHaveBeenCalled();
@@ -6241,25 +6757,41 @@ index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d
 +    expect(props.onClear).toHaveBeenCalledOnce();
 +  });
 +
-+  it("toggles Auto-Guard from the help panel and shows when it is off", async () => {
++  it("toggles Auto-Guard from the Thread menu and shows when it is off", async () => {
 +    clock.now = REQUESTED_AT;
 +    const props = model({ autoGuardEnabled: false });
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    await screen.getByRole("button", { name: "Turn on Auto-Guard" }).click();
 +    expect(props.onAutoGuardChange).toHaveBeenCalledWith(true);
 +    vi.mocked(props.onAutoGuardChange).mockClear();
-+    await screen.getByRole("button", { name: "Token-saving cheat sheet" }).click();
-+    // The test frame puts the bar at the top, so the tall popover can sit partly off-screen.
-+    page
-+      .getByRole("switch")
-+      .element()
-+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
++    await screen.getByRole("button", { name: "Thread" }).click();
++    await page.getByRole("menuitemcheckbox", { name: /Auto-Guard/ }).click();
 +    expect(props.onAutoGuardChange).toHaveBeenCalledWith(true);
++  });
++
++  it("warns that another model drops the cache and stops Nudge", async () => {
++    clock.now = REQUESTED_AT + 60_000;
++    const props = model({ cachedSelection: { instanceId: "claudeAgent", model: "claude-a" } });
++    await using screen = await render(
++      <ThreadTelemetryBar
++        {...props}
++        selection={{ instanceId: "claudeAgent", model: "claude-b" }}
++      />,
++    );
++    expect(screen.container.textContent).toContain("New model: your next message re-sends");
++    await expect.element(screen.getByRole("button", { name: "Nudge cache" })).toBeDisabled();
++  });
++
++  it("shows no countdown for providers without a Claude cache", async () => {
++    clock.now = REQUESTED_AT;
++    await using screen = await render(<ThreadTelemetryBar {...model({ claudeCache: false })} />);
++    await expect.element(screen.getByRole("meter")).toBeInTheDocument();
++    expect(screen.getByRole("button", { name: "Nudge cache" }).query()).toBeNull();
 +  });
 +
 +  it("lists the send keys in the cheat sheet", async () => {
 +    clock.now = REQUESTED_AT;
-+    await using screen = await render(<ThreadTelemetryBar {...model()} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...model()} />);
 +    await screen.getByRole("button", { name: "Token-saving cheat sheet" }).click();
 +    await expect
 +      .element(page.getByRole("heading", { name: "Sending messages" }))
@@ -6270,7 +6802,7 @@ index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d
 +  it("speaks a pause and lets the meter take focus", async () => {
 +    clock.now = REQUESTED_AT;
 +    const props = model({ autoGuardPaused: "turns" });
-+    await using screen = await render(<ThreadTelemetryBar {...props} effort={null} />);
++    await using screen = await render(<ThreadTelemetryBar {...props} />);
 +    await expect
 +      .element(screen.getByRole("status"))
 +      .toHaveTextContent("Auto-Guard paused this thread at the turn limit.");
@@ -6282,10 +6814,10 @@ index 0000000000000000000000000000000000000000..2f0995f2176ae3b711431493b700df8d
 +});
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e0adfb204
+index 0000000000000000000000000000000000000000..d148e5ddb4800d3dfec0486e1bcae7966ec300a4
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,120 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The bar reads live environment state that a browser render cannot provide.
 +import "../../index.css";
 +
@@ -6299,7 +6831,8 @@ index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e
 +
 +const model = {
 +  threadKey: "t",
-+  lastHumanMessageId: null,
++  cachedSelection: null,
++  claudeCache: true,
 +  usage: null,
 +  contextWindow: { usedTokens: 291_000, maxTokens: 1_000_000, usedPercentage: 29 },
 +  running: false,
@@ -6320,7 +6853,7 @@ index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e
 +  onClear: () => {},
 +} as unknown as ThreadTelemetryBarModel;
 +
-+// Stand-ins as wide as the real quota chip and effort control at each size.
++// A stand-in as wide as the real quota chip at each size.
 +const cost = (
 +  <Button size="micro" variant="ghost-muted" className="min-w-0 shrink">
 +    <span aria-hidden className="quota-foam size-2 shrink-0 rounded-full" />
@@ -6332,17 +6865,6 @@ index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e
 +    </span>
 +  </Button>
 +);
-+const effort = (
-+  <>
-+    <Button size="micro" variant="ghost-muted" className="@max-[459px]:hidden">
-+      Low Med High
-+    </Button>
-+    <Button size="micro" variant="ghost-muted" className="hidden @max-[459px]:inline-flex">
-+      Med
-+    </Button>
-+  </>
-+);
-+
 +function assertFitsWithoutClipping(bar: HTMLElement, expectedRows: number) {
 +  const box = bar.getBoundingClientRect();
 +  const controls = [...bar.querySelectorAll<HTMLElement>("button, [role=meter]")]
@@ -6375,17 +6897,14 @@ index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e
 +    [360, 2],
 +    [480, 2],
 +    [600, 2],
-+    [768, 2],
-+    [920, 2],
++    [720, 2],
++    [768, 1],
 +    [960, 1],
 +    [1280, 1],
 +  ])("fits %ipx on %i row(s) without overflow or clipping", async (width, rows) => {
 +    const container = document.createElement("div");
 +    container.style.width = `${width}px`;
-+    await using screen = await render(
-+      <ThreadTelemetryBar {...model} cost={cost} effort={effort} />,
-+      { container },
-+    );
++    await using screen = await render(<ThreadTelemetryBar {...model} cost={cost} />, { container });
 +    const bar = screen.container.querySelector<HTMLElement>("[data-thread-telemetry-bar]")!;
 +    assertFitsWithoutClipping(bar, rows);
 +  });
@@ -6411,7 +6930,6 @@ index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e
 +          {...model}
 +          handoff={{ state: "ready", summary: "Summary", sourceThreadId: "t" } as never}
 +          cost={cost}
-+          effort={effort}
 +        />,
 +        { container },
 +      );
@@ -6422,22 +6940,20 @@ index 0000000000000000000000000000000000000000..a022d5d5053336af6ca142ab11f1247e
 +});
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697de0949fd
+index 0000000000000000000000000000000000000000..be919399476fb96ae06026eba2e7e3053c46815a
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
-@@ -0,0 +1,590 @@
+@@ -0,0 +1,563 @@
 +import type { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
 +import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
 +import {
-+  AUTO_NUDGE_OFF,
 +  cacheCountdownTone,
 +  deriveCacheCountdown,
++  deriveCacheSwitch,
 +  deriveContextBurn,
 +  formatCountdown,
 +  nudgeAvailability,
-+  recordAutoNudge,
-+  shouldAutoNudge,
-+  type AutoNudgeState,
++  type CacheSwitch,
 +  type ContextBurn,
 +  type TelemetryCacheTtlSetting,
 +  type TelemetryHandoff,
@@ -6450,14 +6966,14 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +  EraserIcon,
 +  PauseIcon,
 +  RefreshCwIcon,
++  ShieldIcon,
 +  ShieldOffIcon,
 +  SquareArrowOutUpRightIcon,
-+  TimerIcon,
++  TriangleAlertIcon,
 +} from "lucide-react";
-+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
++import { memo, useRef, useState, type ReactNode } from "react";
 +
 +import { useNowSecond } from "../../hooks/useNowSecond";
-+import { useStableCallback } from "../../hooks/useStableCallback";
 +import { cn } from "~/lib/utils";
 +import { formatContextWindowTokens } from "../../lib/contextWindow";
 +import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -6467,21 +6983,24 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +import { Button } from "../ui/button";
 +import {
 +  Menu,
++  MenuCheckboxItem,
 +  MenuItem,
 +  MenuItemDetail,
 +  MenuPopup,
 +  MenuRadioGroup,
 +  MenuRadioItem,
++  MenuSeparator,
 +  MenuTrigger,
 +} from "../ui/menu";
 +import { toastManager } from "../ui/toast";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +
 +export type ThreadTelemetryBarModel = {
-+  /** Auto-Nudge starts off for every thread. */
 +  readonly threadKey: string;
-+  /** The latest message the user sent that was not a nudge; a new one resets the Auto-Nudge cap. */
-+  readonly lastHumanMessageId: string | null;
++  /** The account and model of the run that built the prompt cache. */
++  readonly cachedSelection: { readonly instanceId: string; readonly model: string } | null;
++  /** Only Claude reports a cache window; other providers get no countdown or Nudge. */
++  readonly claudeCache: boolean;
 +  readonly usage: OrchestrationV2ProviderTurnTokenUsage | null;
 +  readonly contextWindow: ContextWindowSnapshot | null;
 +  readonly running: boolean;
@@ -6518,13 +7037,10 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +  readonly running: boolean;
 +  readonly canSend: boolean;
 +  readonly context: ContextBurn | null;
-+  readonly autoNudge: AutoNudgeState;
-+  /** The thread is waiting for a person, so keeping its cache warm is not Auto-Nudge's call. */
-+  readonly autoHeld: boolean;
++  /** The composer now points elsewhere, so a ping would not keep this cache warm. */
++  readonly switched: boolean;
 +  readonly onTtlChange: (ttl: TelemetryCacheTtlSetting) => void;
 +  readonly onNudge: () => void;
-+  readonly onAutoNudgeToggle: () => void;
-+  readonly onAutoNudgeFire: (expiresAt: number) => void;
 +}) {
 +  const gt = useGT();
 +  const nowMs = useNowSecond();
@@ -6540,13 +7056,6 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +    context: props.context,
 +    canSend: props.canSend,
 +  });
-+  const autoFire = !props.autoHeld && shouldAutoNudge({ state: props.autoNudge, countdown, nudge });
-+  const autoFireWindow = autoFire && "expiresAt" in countdown ? countdown.expiresAt : null;
-+  const { onAutoNudgeFire } = props;
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the clock, not a user action, decides when Auto-Nudge sends
-+  useEffect(() => {
-+    if (autoFireWindow !== null) onAutoNudgeFire(autoFireWindow);
-+  }, [autoFireWindow, onAutoNudgeFire]);
 +  const label =
 +    countdown.state === "live"
 +      ? gt({ context: "prompt cache is being refreshed by a running turn" })`Live`
@@ -6556,15 +7065,17 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +          ? gt({ context: "prompt cache has expired" })`Expired`
 +          : formatCountdown(countdown.remainingMs);
 +  const ttlLabel = props.ttl === "auto" ? gt`Auto` : props.ttl;
-+  const nudgeReason = nudge.available
-+    ? gt`Send “.” to restart the cache window. Costs one cached request.`
-+    : nudge.reason === "cold"
-+      ? gt`The cache already expired; the next message rebuilds it.`
-+      : nudge.reason === "small-context"
-+        ? gt`Under 10% context: rebuilding costs less than keeping it warm.`
-+        : nudge.reason === "busy"
-+          ? gt`Available when the agent is idle.`
-+          : gt`No cache reported yet.`;
++  const nudgeReason = props.switched
++    ? gt`You picked another model or account, so a nudge would not keep this cache warm.`
++    : nudge.available
++      ? gt`Send a short “reply OK” ping to restart the cache window. Costs one cached request.`
++      : nudge.reason === "cold"
++        ? gt`The cache already expired; the next message rebuilds it.`
++        : nudge.reason === "small-context"
++          ? gt`Under 10% context: rebuilding costs less than keeping it warm.`
++          : nudge.reason === "busy"
++            ? gt`Available when the agent is idle.`
++            : gt`No cache reported yet.`;
 +  return (
 +    <div className="flex min-w-0 items-center gap-1.5 @min-[460px]:gap-2.5">
 +      <Menu>
@@ -6633,7 +7144,7 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +        <Button
 +          size="micro"
 +          variant="ghost-muted"
-+          disabled={!nudge.available}
++          disabled={!nudge.available || props.switched}
 +          onClick={props.onNudge}
 +          aria-label={gt`Nudge cache`}
 +        >
@@ -6643,32 +7154,6 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +          </span>
 +        </Button>
 +      </Hint>
-+      <Hint
-+        label={
-+          props.autoNudge.paused
-+            ? gt`Auto-nudge paused after 2 idle pings. Send a message, then switch it on again.`
-+            : gt`Auto-Nudge sends “.” once when an idle cache enters its last minute, at most twice before you send a message.`
-+        }
-+      >
-+        <Button
-+          size="micro"
-+          variant="ghost-muted"
-+          aria-pressed={props.autoNudge.enabled}
-+          data-pressed={props.autoNudge.enabled ? "" : undefined}
-+          onClick={props.onAutoNudgeToggle}
-+          aria-label={gt`Auto-Nudge`}
-+        >
-+          <TimerIcon aria-hidden />
-+          <span className="hidden @min-[460px]:inline">
-+            <T context="short label for Auto-Nudge">Auto</T>
-+          </span>
-+        </Button>
-+      </Hint>
-+      {props.autoNudge.paused ? (
-+        <span className="truncate text-warning-foreground">
-+          <T>Paused after 2 pings</T>
-+        </span>
-+      ) : null}
 +    </div>
 +  );
 +});
@@ -6756,38 +7241,18 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +  );
 +}
 +
-+/** One-click handoff beside the meter, tinted at the meter's amber and red marks. */
-+function HandoffButton(props: ThreadTelemetryBarModel) {
-+  const gt = useGT();
-+  // A running or finished summary, and an Auto-Guard pause, have their own controls.
-+  if (props.handoff.state !== "idle" || props.autoGuardPaused !== null) return null;
-+  const tone = deriveContextBurn(props.contextWindow)?.tone;
-+  return (
-+    <Hint
-+      label={gt`Ask for a short state summary, then continue in a fresh thread seeded with it.`}
-+    >
-+      <Button
-+        size="micro"
-+        variant={
-+          tone === "danger"
-+            ? "destructive-outline"
-+            : tone === "warning"
-+              ? "warning-outline"
-+              : "ghost-muted"
-+        }
-+        disabled={!props.canSend || props.conversationTurns === 0}
-+        onClick={props.onHandoff}
-+      >
-+        <ArrowRightLeftIcon aria-hidden />
-+        <T>Hand off</T>
-+      </Button>
-+    </Hint>
-+  );
-+}
-+
 +const CLEAR_CONFIRM_MS = 4000;
 +
++/** Hand off, clear and Auto-Guard. At the meter's amber and red marks the button offers Hand off. */
 +function ThreadMenu(props: ThreadTelemetryBarModel) {
++  const gt = useGT();
++  const tone = deriveContextBurn(props.contextWindow)?.tone;
++  const urgent =
++    props.handoff.state === "idle" &&
++    props.autoGuardPaused === null &&
++    props.canSend &&
++    props.conversationTurns > 0 &&
++    (tone === "warning" || tone === "danger");
 +  const [confirmClear, setConfirmClear] = useState(false);
 +  const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 +  const disarm = () => {
@@ -6797,13 +7262,29 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +  };
 +  return (
 +    <Menu onOpenChange={(open) => !open && disarm()}>
-+      <MenuTrigger render={<Button size="micro" variant="ghost-muted" />}>
-+        <T>Thread</T>
++      <MenuTrigger
++        render={
++          <Button
++            size="micro"
++            variant={
++              !urgent
++                ? "ghost-muted"
++                : tone === "danger"
++                  ? "destructive-outline"
++                  : "warning-outline"
++            }
++          />
++        }
++        title={urgent ? gt`Context is high. Hand off to a fresh thread.` : undefined}
++      >
++        {urgent ? <T>Hand off</T> : <T>Thread</T>}
 +        <ChevronDownIcon aria-hidden />
 +      </MenuTrigger>
 +      <MenuPopup side="top" align="end">
 +        <MenuItem
-+          disabled={!props.canSend || props.handoff.state !== "idle"}
++          disabled={
++            !props.canSend || props.conversationTurns === 0 || props.handoff.state !== "idle"
++          }
 +          onClick={props.onHandoff}
 +        >
 +          <ArrowRightLeftIcon aria-hidden />
@@ -6840,6 +7321,23 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +            </MenuItemDetail>
 +          </span>
 +        </MenuItem>
++        <MenuSeparator />
++        <MenuCheckboxItem
++          variant="switch"
++          checked={props.autoGuardEnabled}
++          onCheckedChange={(checked) => props.onAutoGuardChange(Boolean(checked))}
++          closeOnClick={false}
++        >
++          <span className="flex items-center gap-2">
++            <ShieldIcon aria-hidden />
++            <span className="flex flex-col">
++              <T>Auto-Guard</T>
++              <MenuItemDetail>
++                <T>Pauses work no person started, past your limits.</T>
++              </MenuItemDetail>
++            </span>
++          </span>
++        </MenuCheckboxItem>
 +      </MenuPopup>
 +    </Menu>
 +  );
@@ -6895,44 +7393,41 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +  );
 +}
 +
++function CacheSwitchWarning(props: {
++  readonly kind: CacheSwitch;
++  readonly usedTokens: number | null;
++}) {
++  const gt = useGT();
++  const locale = useFormattingLocale();
++  const tokens =
++    props.usedTokens === null ? null : formatContextWindowTokens(props.usedTokens, locale);
++  return (
++    <p className="mt-1.5 flex items-start gap-1.5 text-warning-foreground">
++      <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
++      {props.kind === "account"
++        ? tokens === null
++          ? gt`New account: your next message re-sends the whole chat with no cache.`
++          : gt`New account: your next message re-sends ${{ tokens }} tokens with no cache.`
++        : tokens === null
++          ? gt`New model: your next message re-sends the whole chat with no cache.`
++          : gt`New model: your next message re-sends ${{ tokens }} tokens with no cache.`}
++    </p>
++  );
++}
++
 +export const ThreadTelemetryBar = memo(function ThreadTelemetryBar(
-+  props: ThreadTelemetryBarModel & { readonly effort: ReactNode; readonly cost?: ReactNode },
++  props: ThreadTelemetryBarModel & {
++    /** Where the composer would send the next message. */
++    readonly selection?: { readonly instanceId: string; readonly model: string } | undefined;
++    readonly cost?: ReactNode;
++  },
 +) {
 +  const gt = useGT();
 +  const context = deriveContextBurn(props.contextWindow);
-+  const [autoNudgeStore, setAutoNudgeStore] = useState({
-+    threadKey: props.threadKey,
-+    humanMessageId: props.lastHumanMessageId,
-+    state: AUTO_NUDGE_OFF,
-+  });
-+  // Another thread starts off; a new message from the user restarts the cap.
-+  const autoNudge: AutoNudgeState =
-+    autoNudgeStore.threadKey !== props.threadKey
-+      ? AUTO_NUDGE_OFF
-+      : autoNudgeStore.humanMessageId !== props.lastHumanMessageId
-+        ? { ...autoNudgeStore.state, consecutive: 0, paused: false }
-+        : autoNudgeStore.state;
-+  const keepAutoNudge = (state: AutoNudgeState) =>
-+    setAutoNudgeStore({
-+      threadKey: props.threadKey,
-+      humanMessageId: props.lastHumanMessageId,
-+      state,
-+    });
-+  const onAutoNudgeToggle = () =>
-+    keepAutoNudge(
-+      autoNudge.enabled
-+        ? AUTO_NUDGE_OFF
-+        : {
-+            ...autoNudge,
-+            enabled: true,
-+            paused: false,
-+            consecutive: autoNudge.paused ? 0 : autoNudge.consecutive,
-+          },
-+    );
-+  const onAutoNudgeFire = useStableCallback((expiresAt: number) => {
-+    keepAutoNudge(recordAutoNudge(autoNudge, expiresAt));
-+    props.onNudge();
-+  });
++  const cacheSwitch =
++    props.conversationTurns > 0 && !props.freshSessionArmed && props.handoff.state === "idle"
++      ? deriveCacheSwitch({ cached: props.cachedSelection, next: props.selection ?? null })
++      : null;
 +  const hasStatusBanner = props.handoff.state !== "idle" || props.autoGuardPaused !== null;
 +  return (
 +    <section
@@ -6946,31 +7441,29 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +          "flex flex-col gap-y-1.5",
 +          hasStatusBanner
 +            ? "@min-[66rem]:flex-row @min-[66rem]:items-center @min-[66rem]:gap-x-3"
-+            : "@min-[58rem]:flex-row @min-[58rem]:items-center @min-[58rem]:gap-x-3",
++            : "@min-[44rem]:flex-row @min-[44rem]:items-center @min-[44rem]:gap-x-3",
 +        )}
 +      >
 +        <div
 +          className={cn(
 +            "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 @min-[460px]:gap-x-3",
-+            hasStatusBanner ? "@min-[66rem]:contents" : "@min-[58rem]:contents",
++            hasStatusBanner ? "@min-[66rem]:contents" : "@min-[44rem]:contents",
 +          )}
 +        >
-+          <CacheCountdown
-+            usage={props.usage}
-+            ttl={props.cacheTtl}
-+            running={props.running}
-+            canSend={props.canSend}
-+            context={context}
-+            autoNudge={autoNudge}
-+            autoHeld={hasStatusBanner || props.freshSessionArmed}
-+            onTtlChange={props.onCacheTtlChange}
-+            onNudge={props.onNudge}
-+            onAutoNudgeToggle={onAutoNudgeToggle}
-+            onAutoNudgeFire={onAutoNudgeFire}
-+          />
++          {props.claudeCache ? (
++            <CacheCountdown
++              usage={props.usage}
++              ttl={props.cacheTtl}
++              running={props.running}
++              canSend={props.canSend}
++              context={context}
++              switched={cacheSwitch !== null}
++              onTtlChange={props.onCacheTtlChange}
++              onNudge={props.onNudge}
++            />
++          ) : null}
 +          <div className="flex shrink-0 items-center gap-1.5 @min-[460px]:gap-2.5">
 +            <ContextMeter context={context} turns={props.conversationTurns} />
-+            <HandoffButton {...props} />
 +          </div>
 +          {props.handoff.state !== "idle" ? <ThreadStatus {...props} /> : null}
 +        </div>
@@ -6978,12 +7471,11 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +        <div
 +          className={cn(
 +            "flex min-w-0 items-center justify-between gap-x-2 @min-[460px]:gap-x-3",
-+            hasStatusBanner ? "@min-[66rem]:contents" : "@min-[58rem]:contents",
++            hasStatusBanner ? "@min-[66rem]:contents" : "@min-[44rem]:contents",
 +          )}
 +        >
 +          <div className="flex min-w-0 items-center">{props.cost}</div>
 +          <span className="ms-auto flex shrink-0 items-center gap-1.5 @min-[460px]:gap-2.5">
-+            {props.effort}
 +            <ThreadMenu {...props} />
 +            {props.autoGuardEnabled ? null : (
 +              <Hint label={gt`Auto-Guard is off. Click to turn it on.`}>
@@ -7000,35 +7492,33 @@ index 0000000000000000000000000000000000000000..fa40af0fac28c330c01d0a34cb7be697
 +                </Button>
 +              </Hint>
 +            )}
-+            <ThreadTelemetryCheatSheet
-+              providerCommands={props.providerCommands}
-+              autoGuardEnabled={props.autoGuardEnabled}
-+              onAutoGuardChange={props.onAutoGuardChange}
-+            />
++            <ThreadTelemetryCheatSheet providerCommands={props.providerCommands} />
 +          </span>
 +        </div>
 +      </div>
++      {cacheSwitch !== null ? (
++        <CacheSwitchWarning kind={cacheSwitch} usedTokens={context?.usedTokens ?? null} />
++      ) : null}
 +      <ThreadTelemetryAnnouncer
 +        handoff={props.handoff.state}
 +        autoGuardPaused={props.autoGuardPaused}
-+        autoNudgePaused={autoNudge.paused}
++        cacheSwitch={cacheSwitch}
 +      />
 +    </section>
 +  );
 +});
 diff --git a/apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx b/apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..d4df1bcd5cc6dc8b8b3bf33920c73168335ede22
+index 0000000000000000000000000000000000000000..ca1edf0f3a506f2eb963363534e8be6ad23fafe4
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadTelemetryCheatSheet.tsx
-@@ -0,0 +1,141 @@
+@@ -0,0 +1,113 @@
 +import { T, useGT } from "gt-react";
-+import { InfoIcon, ShieldIcon } from "lucide-react";
++import { InfoIcon } from "lucide-react";
 +import { useRef } from "react";
 +
 +import { Button } from "../ui/button";
 +import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-+import { Switch } from "../ui/switch";
 +import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table";
 +import { ThreadTelemetrySendKeys } from "./ThreadTelemetrySendKeys";
 +
@@ -7038,8 +7528,6 @@ index 0000000000000000000000000000000000000000..d4df1bcd5cc6dc8b8b3bf33920c73168
 + */
 +export function ThreadTelemetryCheatSheet(props: {
 +  readonly providerCommands: ReadonlySet<string>;
-+  readonly autoGuardEnabled: boolean;
-+  readonly onAutoGuardChange: (enabled: boolean) => void;
 +}) {
 +  const gt = useGT();
 +  const popupRef = useRef<HTMLDivElement>(null);
@@ -7063,7 +7551,7 @@ index 0000000000000000000000000000000000000000..d4df1bcd5cc6dc8b8b3bf33920c73168
 +      when: gt`A turn went wrong. Rewinding beats correcting on top of a bad turn.`,
 +    },
 +    {
-+      command: command("effort", gt`Effort: Low`),
++      command: command("effort", gt`Model picker → Low`),
 +      when: gt`CSS and copy tweaks. Set it at the start of a thread.`,
 +    },
 +  ];
@@ -7077,7 +7565,7 @@ index 0000000000000000000000000000000000000000..d4df1bcd5cc6dc8b8b3bf33920c73168
 +      >
 +        <InfoIcon aria-hidden />
 +      </PopoverTrigger>
-+      {/* Focus the sheet itself, so that a tall one does not open scrolled to the switch at its end. */}
++      {/* Focus the sheet itself, so that a tall one does not open scrolled to its end. */}
 +      <PopoverPopup ref={popupRef} initialFocus={popupRef} side="top" align="end" width="lg">
 +        <PopoverTitle>
 +          <T>Token-saving cheat sheet</T>
@@ -7132,151 +7620,8 @@ index 0000000000000000000000000000000000000000..d4df1bcd5cc6dc8b8b3bf33920c73168
 +              Every turn re-sends the whole context, so cost grows with each turn. Hand off early.
 +            </T>
 +          </li>
-+          <li>
-+            <T>
-+              Auto-Nudge keeps an idle cache warm in its last minute, at most twice before you send
-+              a message, then turns itself off.
-+            </T>
-+          </li>
 +        </ul>
 +        <ThreadTelemetrySendKeys />
-+        <label className="mt-3 flex cursor-pointer items-start gap-2 border-t pt-3 text-xs">
-+          <ShieldIcon aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-+          <span className="flex flex-1 flex-col gap-0.5">
-+            <span className="font-medium text-foreground">
-+              <T>Auto-Guard</T>
-+            </span>
-+            <span className="text-muted-foreground">
-+              <T>
-+                Pauses work no person started (MCP, schedules, goals) past the context or turn
-+                limit. Your own messages are never paused.
-+              </T>
-+            </span>
-+          </span>
-+          <Switch
-+            size="sm"
-+            checked={props.autoGuardEnabled}
-+            onCheckedChange={(checked) => props.onAutoGuardChange(Boolean(checked))}
-+          />
-+        </label>
-+      </PopoverPopup>
-+    </Popover>
-+  );
-+}
-diff --git a/apps/web/src/components/chat/ThreadTelemetryEffort.tsx b/apps/web/src/components/chat/ThreadTelemetryEffort.tsx
-new file mode 100644
-index 0000000000000000000000000000000000000000..5f5b4789c37111d45024d556a72e09f653e16368
---- /dev/null
-+++ b/apps/web/src/components/chat/ThreadTelemetryEffort.tsx
-@@ -0,0 +1,112 @@
-+import { selectableProviderOptionChoices } from "@t3tools/client-runtime/model-traits";
-+import { T, useGT } from "gt-react";
-+import { ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
-+import { useRef, useState } from "react";
-+
-+import { Button } from "../ui/button";
-+import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
-+import { Popover, PopoverClose, PopoverPopup } from "../ui/popover";
-+import { Toggle, ToggleGroup } from "../ui/toggle-group";
-+import { reasoningSelectDescriptor } from "./ComposerModelEffort";
-+import { useTraitsSelection, type TraitsSelectionInput } from "./TraitsPicker";
-+
-+const QUICK_LEVELS = ["low", "medium", "high"] as const;
-+
-+/**
-+ * Low / Med / High without opening the model picker. The model never changes, but on Claude a
-+ * new thinking budget can drop the cached message history, so a change after the first turn asks
-+ * first.
-+ */
-+export function ThreadTelemetryEffort(props: {
-+  readonly traits: TraitsSelectionInput;
-+  readonly midThread: boolean;
-+}) {
-+  const gt = useGT();
-+  const traits = useTraitsSelection(props.traits);
-+  const [pending, setPending] = useState<string | null>(null);
-+  const anchorRef = useRef<HTMLDivElement>(null);
-+  const descriptor = reasoningSelectDescriptor(traits);
-+  if (descriptor === null) return null;
-+  const choices = selectableProviderOptionChoices(descriptor).filter((choice) =>
-+    (QUICK_LEVELS as ReadonlyArray<string>).includes(choice.id),
-+  );
-+  if (choices.length < 2) return null;
-+  const value = traits.selectValue(descriptor);
-+  const short = (id: string) =>
-+    id === "low"
-+      ? gt({ context: "reasoning effort" })`Low`
-+      : id === "medium"
-+        ? gt({ context: "short for medium reasoning effort" })`Med`
-+        : gt({ context: "reasoning effort" })`High`;
-+  const apply = (id: string) => traits.changeSelect(descriptor, id);
-+  const choose = (id: unknown) => {
-+    if (typeof id !== "string" || id === value) return;
-+    if (props.midThread) setPending(id);
-+    else apply(id);
-+  };
-+  return (
-+    <Popover open={pending !== null} onOpenChange={(open) => !open && setPending(null)}>
-+      <div ref={anchorRef} className="flex">
-+        {/* Narrow composers get one menu button instead of three toggles. */}
-+        <div className="hidden @max-[459px]:flex">
-+          <Menu>
-+            <MenuTrigger
-+              render={<Button size="micro" variant="ghost-muted" />}
-+              aria-label={gt`Effort`}
-+            >
-+              {value === "low" || value === "medium" || value === "high" ? short(value) : value}
-+              <ChevronDownIcon aria-hidden />
-+            </MenuTrigger>
-+            <MenuPopup side="top" align="end">
-+              <MenuRadioGroup value={value ?? ""} onValueChange={choose}>
-+                {choices.map((choice) => (
-+                  <MenuRadioItem key={choice.id} value={choice.id}>
-+                    {choice.label}
-+                  </MenuRadioItem>
-+                ))}
-+              </MenuRadioGroup>
-+            </MenuPopup>
-+          </Menu>
-+        </div>
-+        <ToggleGroup
-+          className="@max-[459px]:hidden"
-+          aria-label={gt`Effort`}
-+          value={value ? [value] : []}
-+          onValueChange={(next) => choose(next[0])}
-+        >
-+          {choices.map((choice) => (
-+            <Toggle key={choice.id} value={choice.id} aria-label={choice.label}>
-+              {short(choice.id)}
-+            </Toggle>
-+          ))}
-+        </ToggleGroup>
-+      </div>
-+      <PopoverPopup side="top" width="sm" anchor={anchorRef}>
-+        <div className="flex flex-col gap-2 text-xs">
-+          <p className="flex gap-1.5 text-warning-foreground">
-+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
-+            <T>
-+              Changing effort mid-thread resets the message cache. Best used at the start of a new
-+              thread.
-+            </T>
-+          </p>
-+          <div className="flex justify-end gap-1.5">
-+            <PopoverClose render={<Button size="xs" variant="ghost" />}>
-+              <T>Cancel</T>
-+            </PopoverClose>
-+            <Button
-+              size="xs"
-+              variant="warning-outline"
-+              onClick={() => {
-+                if (pending !== null) apply(pending);
-+                setPending(null);
-+              }}
-+            >
-+              <T>Change anyway</T>
-+            </Button>
-+          </div>
-+        </div>
 +      </PopoverPopup>
 +    </Popover>
 +  );
@@ -7832,29 +8177,32 @@ index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a83
 +  });
 +});
 diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..722f75f2a9d397448b0e1618861a8b5916c42532 100644
+index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..4d994b2cc1d5baf396db1147051f52f6d067bf76 100644
 --- a/apps/web/src/components/desktopUpdate.logic.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.ts
-@@ -54,6 +54,10 @@ export function getDesktopUpdateReleaseHistoryUrl(
+@@ -54,6 +54,11 @@ export function getDesktopUpdateReleaseHistoryUrl(
  export function resolveDesktopUpdateButtonAction(
    state: DesktopUpdateState,
  ): DesktopUpdateButtonAction {
 +  // The mod installs only what it has rebuilt itself for; a blocked build leaves re-check enabled.
 +  if (state.mod !== undefined) {
++    if (state.mod.phase === "available") return "download";
 +    return state.mod.phase === "blocked" ? "none" : "install";
 +  }
    if (
      state.downloadedVersion &&
      (state.status === "downloaded" ||
-@@ -78,6 +82,7 @@ export function shouldShowArm64IntelBuildWarning(state: DesktopUpdateState | nul
+@@ -78,6 +83,9 @@ export function shouldShowArm64IntelBuildWarning(state: DesktopUpdateState | nul
  }
  
  export function isDesktopUpdateButtonDisabled(state: DesktopUpdateState | null): boolean {
-+  if (state?.mod !== undefined) return state.mod.phase !== "ready";
++  if (state?.mod !== undefined) {
++    return state.mod.phase !== "ready" && state.mod.phase !== "available";
++  }
    return state?.status === "downloading";
  }
  
-@@ -115,6 +120,7 @@ export function getDesktopUpdateButtonTooltip(
+@@ -115,6 +123,7 @@ export function getDesktopUpdateButtonTooltip(
    state: DesktopUpdateState,
    resolve: MessageResolver = m,
  ): string {
@@ -7862,7 +8210,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..722f75f2a9d397448b0e1618861a8b59
    if (
      state.notAppliedVersion !== undefined &&
      (state.status === "available" || state.status === "downloaded") &&
-@@ -195,6 +201,7 @@ export function getDesktopUpdateCardTitle(
+@@ -195,6 +204,7 @@ export function getDesktopUpdateCardTitle(
    resolve: MessageResolver = m,
  ): string {
    if (
@@ -7870,7 +8218,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..722f75f2a9d397448b0e1618861a8b59
      state.errorContext === null &&
      state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
    ) {
-@@ -204,11 +211,170 @@ export function getDesktopUpdateCardTitle(
+@@ -204,11 +214,178 @@ export function getDesktopUpdateCardTitle(
    return getDesktopUpdateButtonTooltip(state, resolve);
  }
  
@@ -7905,6 +8253,14 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..722f75f2a9d397448b0e1618861a8b59
 +      : resolve(
 +          msg`The mod could not be built for T3 Code ${{ version: mod.version }}. Your current version keeps working. ${{ reason }}`,
 +        );
++  }
++  if (mod.phase === "available") {
++    const ask = modOnly
++      ? resolve(msg("A mod update is available. Click to build it. It takes a few minutes."))
++      : resolve(
++          msg`T3 Code ${{ version: mod.version }} is available. Click to build the mod for it. It takes a few minutes.`,
++        );
++    return mod.message ? `${ask} (${mod.message})` : ask;
 +  }
 +  const base = modOnly
 +    ? resolve(msg("Mod update ready. Click to restart."))
@@ -8043,7 +8399,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..722f75f2a9d397448b0e1618861a8b59
    return version
      ? resolve(
          msg`Install update ${{ version }} and restart T3 Code?
-@@ -229,6 +395,22 @@ export function getDesktopUpdateActionError(result: DesktopUpdateActionResult):
+@@ -229,6 +406,22 @@ export function getDesktopUpdateActionError(result: DesktopUpdateActionResult):
    return message.length > 0 ? message : null;
  }
  
@@ -8066,7 +8422,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..722f75f2a9d397448b0e1618861a8b59
  /**
   * macOS can refuse the restart after installUpdate resolves; the desktop then reports it as a
   * later state with errorContext "install". Success quits the app, so this never resolves then.
-@@ -245,13 +427,22 @@ export async function installDesktopUpdate(
+@@ -245,13 +438,22 @@ export async function installDesktopUpdate(
    const unsubscribe = bridge.onUpdateState((state) => {
      if (awaitingFailure && state.errorContext === "install") reportFailure(state);
    });
@@ -8091,7 +8447,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..722f75f2a9d397448b0e1618861a8b59
      unsubscribe();
    }
 diff --git a/apps/web/src/components/desktopUpdate.toast.tsx b/apps/web/src/components/desktopUpdate.toast.tsx
-index 77904b23b79104b10dcc3b83b364de8937898a58..b3cae66c1af8029d25f2ac9d770c45db22ed166f 100644
+index 77904b23b79104b10dcc3b83b364de8937898a58..5a2e36a972168022ced19354d73535ddc2a67207 100644
 --- a/apps/web/src/components/desktopUpdate.toast.tsx
 +++ b/apps/web/src/components/desktopUpdate.toast.tsx
 @@ -3,11 +3,14 @@ import { msg, T } from "gt-react";
@@ -8110,11 +8466,51 @@ index 77904b23b79104b10dcc3b83b364de8937898a58..b3cae66c1af8029d25f2ac9d770c45db
  
  type DesktopUpdateShell = Pick<DesktopBridge, "openExternal">;
  
-@@ -46,6 +49,60 @@ function ReleaseNotesLink({
+@@ -46,6 +49,100 @@ function ReleaseNotesLink({
    );
  }
  
-+let modReadyToastId: ReturnType<typeof toastManager.add> | null = null;
++// One mod toast at a time: the offer to build gives way to the offer to restart.
++let modToastId: ReturnType<typeof toastManager.add> | null = null;
++
++/**
++ * A mod update exists but is not built; building only starts when the user asks. Returns a way to
++ * take the offer down, for when the build starts somewhere else.
++ */
++export function showModUpdateAvailableToast(
++  bridge: Pick<DesktopBridge, "downloadUpdate">,
++  version: string,
++  currentVersion: string,
++  releaseSummary: string | null = null,
++): () => void {
++  if (modToastId !== null) toastManager.close(modToastId);
++  const id = (modToastId = toastManager.add(
++    stackedThreadToast({
++      type: "info",
++      title:
++        version === currentVersion
++          ? m(msg("Mod update available"))
++          : m(msg`T3 Code ${{ version }} is available`),
++      description: (
++        <>
++          {releaseSummary ? `${releaseSummary}. ` : null}
++          <T>Building it takes a few minutes. You can keep working.</T>
++        </>
++      ),
++      timeout: 0,
++      actionProps: {
++        children: m(msg("Build now")),
++        onClick: () => {
++          toastManager.close(id);
++          void bridge.downloadUpdate().catch(() => {
++            toastManager.add({ type: "error", title: m(msg("Update failed")) });
++          });
++        },
++      },
++    }),
++  ));
++  return () => toastManager.close(id);
++}
 +
 +/** The mod finished rebuilding for an update; one click installs it and reopens the mod. */
 +export function showModUpdateReadyToast(
@@ -8126,9 +8522,9 @@ index 77904b23b79104b10dcc3b83b364de8937898a58..b3cae66c1af8029d25f2ac9d770c45db
 +  const mod = { phase: "ready", version, message: releaseSummary } as const;
 +  const expectedVersion = version === currentVersion ? undefined : version;
 +  // A rebuild reports ready again; only the newest offer stays on screen.
-+  if (modReadyToastId !== null) toastManager.close(modReadyToastId);
++  if (modToastId !== null) toastManager.close(modToastId);
 +  // Stacked, so the button sits under the text instead of squeezing it into a narrow column.
-+  const id = (modReadyToastId = toastManager.add(
++  const id = (modToastId = toastManager.add(
 +    stackedThreadToast({
 +      type: "success",
 +      title: m(msg("Ready to update")),
@@ -9011,7 +9407,7 @@ index f32cdc6737c1fa15803268657ec0a1ec771d9bfc..f50c869178b1b063d3cf930a72f2cc9b
              </ScrollArea>
            </div>
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index f6fa7382496c2198b297e319886bf4a08970eb92..79e58a32f1398d27215e912e105674615651341a 100644
+index f6fa7382496c2198b297e319886bf4a08970eb92..f542d5efb79d782f71378013d5aa19d3372158d9 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -8,7 +8,7 @@ import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -9067,7 +9463,19 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..79e58a32f1398d27215e912e10567461
    const buttonTooltip =
      action === "none" && disabledReason !== null
        ? null
-@@ -348,11 +362,56 @@ function AboutVersionSection() {
+@@ -340,7 +354,10 @@ function AboutVersionSection() {
+       ? !canCheckForUpdate(updateState)
+       : isDesktopUpdateButtonDisabled(updateState);
+ 
+-  const actionLabel: Record<string, string> = { download: gt`Download`, install: gt`Install` };
++  const actionLabel: Record<string, string> = {
++    download: updateState?.mod?.phase === "available" ? gt`Build` : gt`Download`,
++    install: gt`Install`,
++  };
+   const statusLabel: Record<string, string> = {
+     checking: gt`Checking…`,
+     downloading: gt`Downloading…`,
+@@ -348,11 +365,56 @@ function AboutVersionSection() {
      ...(appOffTrack ? {} : { "up-to-date": gt`Up to Date` }),
    };
    const buttonLabel =
@@ -9128,7 +9536,7 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..79e58a32f1398d27215e912e10567461
  
    return (
      <>
-@@ -492,6 +551,9 @@ function AboutVersionSection() {
+@@ -492,6 +554,9 @@ function AboutVersionSection() {
    );
  }
  
@@ -9138,7 +9546,7 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..79e58a32f1398d27215e912e10567461
  export function useSettingsRestore(onRestored?: () => void) {
    const messages = useMessages();
    const gt = useGT();
-@@ -579,6 +641,15 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -579,6 +644,15 @@ export function useSettingsRestore(onRestored?: () => void) {
      ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
        ? [gt`Snooze until limits reset`]
        : []),
@@ -9154,7 +9562,7 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..79e58a32f1398d27215e912e10567461
      ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
        ? [gt`Snooze options`]
        : []),
-@@ -766,6 +837,11 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -766,6 +840,11 @@ export function useSettingsRestore(onRestored?: () => void) {
        sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
        autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
        snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
@@ -9166,7 +9574,7 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..79e58a32f1398d27215e912e10567461
        snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
        responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
        enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
-@@ -2158,6 +2234,96 @@ export function ThreadsSettingsPanel() {
+@@ -2158,6 +2237,96 @@ export function ThreadsSettingsPanel() {
          />
        </SettingsSection>
  
@@ -9645,7 +10053,7 @@ index ae3fa5fa6fb3a32b4ef4b68de212f6bf9e4e7fd6..05a229e5b0b24963d4c0241a0060a85e
 +  });
 +});
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..b7b7858058a06194cd02a3f49836eedb4d05e458 100644
+index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..318289b066b3b53b69966fb04cf14e2b886a1ed3 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 @@ -3,7 +3,15 @@ import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
@@ -9673,7 +10081,7 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..b7b7858058a06194cd02a3f49836eedb
    getArm64IntelBuildWarningDescription,
    getDesktopUpdateActionError,
    getDesktopUpdateButtonTooltip,
-@@ -25,11 +34,18 @@ import {
+@@ -25,11 +34,19 @@ import {
    getDesktopUpdateInstallConfirmationMessage,
    installDesktopUpdate,
    isDesktopUpdateButtonDisabled,
@@ -9688,12 +10096,13 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..b7b7858058a06194cd02a3f49836eedb
 +import {
 +  showDesktopUpdateDownloadedToast,
 +  showModUpToDateToast,
++  showModUpdateAvailableToast,
 +  showModUpdateReadyToast,
 +} from "../desktopUpdate.toast";
  import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
  import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
  import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-@@ -198,12 +214,50 @@ export async function installLocalUpdate(
+@@ -198,12 +215,58 @@ export async function installLocalUpdate(
    }
  }
  
@@ -9719,6 +10128,8 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..b7b7858058a06194cd02a3f49836eedb
 +  );
 +  const modReadyVersion = state?.mod?.phase === "ready" ? state.mod.version : null;
 +  const modReadyMessage = state?.mod?.phase === "ready" ? state.mod.message : null;
++  const modOffered = state?.mod?.phase === "available" ? state.mod.version : null;
++  const modOfferedMessage = state?.mod?.phase === "available" ? state.mod.message : null;
 +  const currentVersion = state?.currentVersion ?? null;
 +  const modUpToDateAtStartup = shouldAnnounceStartupModUpToDate(state);
 +  const hasRealUpdate =
@@ -9729,6 +10140,12 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..b7b7858058a06194cd02a3f49836eedb
 +    if (modReadyVersion === null || currentVersion === null || !bridge) return;
 +    showModUpdateReadyToast(bridge, modReadyVersion, currentVersion, modReadyMessage);
 +  }, [modReadyVersion, modReadyMessage, currentVersion]);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop process finds a mod update in the background; the pop-up asks before building it.
++  useEffect(() => {
++    const bridge = window.desktopBridge;
++    if (modOffered === null || currentVersion === null || !bridge) return;
++    return showModUpdateAvailableToast(bridge, modOffered, currentVersion, modOfferedMessage);
++  }, [modOffered, modOfferedMessage, currentVersion]);
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- announces startup up-to-date once after both release channel and local mod patch checks settle.
 +  useEffect(() => {
 +    if (announcedStartupModUpToDate) return;
@@ -9744,7 +10161,17 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..b7b7858058a06194cd02a3f49836eedb
    const gt = useGT();
    const messages = useMessages();
    // The desktop updates this machine, whose policy the primary environment reports.
-@@ -456,6 +510,20 @@ function SidebarUpdateControl() {
+@@ -398,7 +461,8 @@ function SidebarUpdateControl() {
+                 downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
+             }
+           : {}),
+-        ...(bridge && action !== "none"
++        // An unbuilt mod update only starts its build here; it asks to restart when ready.
++        ...(bridge && action !== "none" && modOffered === null
+           ? { installLocal: (reportError) => installLocalUpdate(bridge, reportError) }
+           : {}),
+       }),
+@@ -456,6 +520,20 @@ function SidebarUpdateControl() {
        />
      );
  
@@ -9765,7 +10192,7 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..b7b7858058a06194cd02a3f49836eedb
      if (run !== null) {
        const local: UpdateRunLocalState =
          run.localVersion === null
-@@ -489,6 +557,142 @@ function SidebarUpdateControl() {
+@@ -489,6 +567,142 @@ function SidebarUpdateControl() {
            />
          </SidebarMenuItem>
        );
@@ -9936,6 +10363,51 @@ index 987c4c09a91156d50d6cf1396f20cfc88adf4ad3..aca36b22b34aafd91af48b5ec4d46a91
          </span>
          {context ? <span className="text-sm">{context}</span> : null}
        </div>
+diff --git a/apps/web/src/components/usage/UpdatedAgo.tsx b/apps/web/src/components/usage/UpdatedAgo.tsx
+new file mode 100644
+index 0000000000000000000000000000000000000000..064ea50bafad229abb39ef7ec0a0c36b276f3377
+--- /dev/null
++++ b/apps/web/src/components/usage/UpdatedAgo.tsx
+@@ -0,0 +1,15 @@
++import { useGT, useMessages } from "gt-react";
++
++import { useNowMinute } from "../../hooks/useNowMinute";
++import { formatRelativeTimeLabel } from "../../timestampFormat";
++
++/** When these limits were last read. Ticks on its own, so the page around it does not repaint. */
++export function UpdatedAgo(props: { readonly checkedAt: string; readonly className?: string }) {
++  const gt = useGT();
++  const m = useMessages();
++  const now = Date.parse(`${useNowMinute()}:00.000Z`);
++  // The minute clock trails a read made within the same minute.
++  const at = Math.max(now, Date.parse(props.checkedAt));
++  const time = formatRelativeTimeLabel(props.checkedAt, at, m);
++  return <span className={props.className}>{gt`Updated ${{ time }}`}</span>;
++}
+diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+index 99aa4b906335599a63e79863a2c661be57cf1667..31b194a3299077796b09e260fecefe8342fcdb9c 100644
+--- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
++++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
+@@ -40,6 +40,7 @@ import { OpenAI } from "../Icons";
+ import { Alert, AlertTitle } from "../ui/alert";
+ import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
+ import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
++import { UpdatedAgo } from "./UpdatedAgo";
+ import {
+   collectExternalUsageLinks,
+   collectLimitNotices,
+@@ -781,6 +782,11 @@ function PoolSection({
+         {links.map((link) => (
+           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
+         ))}
++        {/* The oldest read among the accounts, so a pooled figure never looks fresher than it is. */}
++        <UpdatedAgo
++          className="ms-auto text-xs text-muted-foreground tabular-nums"
++          checkedAt={pool.accounts.map((account) => account.limits.checkedAt).toSorted()[0] ?? ""}
++        />
+       </div>
+       {windows.map((window) => {
+         const details =
 diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
 index 385f24a2067f686746e10b7ebff2b7f984f8f9df..8ca8431ee0b8ea1b7f62f30c393fb653014831cc 100644
 --- a/apps/web/src/components/usage/UsagePage.tsx
@@ -10973,10 +11445,10 @@ index ffc98ba6bc842cedefbb820066651c88869da8a1..01bb4b1282ed6ca8cc58352c47f3fc9e
  Git-backed projects show branch and worktree controls below the composer before the first message. Turn on **Settings → Appearance → Composer context** (web and desktop) to keep those controls visible after the thread starts.
 diff --git a/docs/user/claude-md-web-template.md b/docs/user/claude-md-web-template.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..fa8f77890426e47e4c6fea2dd3fbe0af82a56419
+index 0000000000000000000000000000000000000000..5f903250088f07870a39fae603884cc528f1eeb7
 --- /dev/null
 +++ b/docs/user/claude-md-web-template.md
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,56 @@
 +# `CLAUDE.md` template for web projects
 +
 +A short global `CLAUDE.md` keeps every Claude turn cheaper on website work: smaller diffs, fewer full-file reads, and noisy logs kept out of the main conversation. Claude Code reads `~/.claude/CLAUDE.md` for every project and `CLAUDE.md` at the repo root for one project.
@@ -11003,10 +11475,16 @@ index 0000000000000000000000000000000000000000..fa8f77890426e47e4c6fea2dd3fbe0af
 +
 +## Builds, tests, and logs
 +
-+- Run builds, test suites, linters, and dev-server checks in a subagent. Return only:
-+  pass/fail, the first error with file:line, and the fix you propose.
-+- Never echo full build or test output into the main conversation.
++- Run builds, tests, and linters yourself, and keep their output short: use quiet flags or
++  keep only the last lines. Report pass/fail, the first error with file:line, and the fix.
++- Never echo full build or test output into the conversation.
 +- For visual checks, describe what changed and where; do not dump the page source.
++
++## Helper agents
++
++- Do not start subagents or delegate for small tasks (a few files, one build, a lookup).
++  Do the work yourself. Start one only if I ask, or a job would flood the conversation with
++  output you cannot trim.
 +
 +## Effort and scope
 +
@@ -11025,7 +11503,7 @@ index 0000000000000000000000000000000000000000..fa8f77890426e47e4c6fea2dd3fbe0af
 +
 +- **Minimal diffs**: A rewritten 600-line file costs its full length in output tokens, and the next turn re-reads it. A three-line edit costs three lines.
 +- **Targeted reads**: Every line Claude reads stays in the context and is re-sent each turn until the next clear or handoff.
-+- **Subagents for logs**: Build and test output can run to tens of thousands of tokens. A subagent reads it in its own context and returns a few lines.
++- **Short logs, few helpers**: Build and test output can run to tens of thousands of tokens, so trim it at the source. A helper agent starts cold and reads the project again, which costs more than it saves on a small task.
 +- **Low effort for small changes**: Less thinking per turn on work that does not need it. Set it at the start of a thread so the prompt cache stays valid. See [Token and cache telemetry](./token-telemetry.md#keep-threads-lean).
 diff --git a/docs/user/composer.md b/docs/user/composer.md
 index 7fe560bfc7eed87d1ee68fba5da65306a01f27d9..1bceac4658ad12329c50fbfdffc286a4b558bf1f 100644
@@ -11065,10 +11543,10 @@ index 6547d1ba757333aa138d82bb738f0a57f11a2a0c..3b0f2ee2ee208ccf4b4e8996fbd447da
 +Choose **Add Claude account** in **Settings → Providers**, name it, then sign in from the terminal that opens. Pick the account in the model picker; T3 Code never switches for you. Removing the provider leaves its sign-in files in `~/.t3/claude-profiles`.
 diff --git a/docs/user/token-telemetry.md b/docs/user/token-telemetry.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..4df98cfdd0ed670e97d26b4963d3f983c979d1f9
+index 0000000000000000000000000000000000000000..a877f4d27f7694180a1fbc4759292c518e12604c
 --- /dev/null
 +++ b/docs/user/token-telemetry.md
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,39 @@
 +# Token and cache telemetry
 +
 +The telemetry bar under the composer shows how warm the prompt cache is, how much of the context window the conversation uses, and gives one-click controls to keep long threads cheap. Auto-Guard pauses background work before it runs up a large bill.
@@ -11077,19 +11555,17 @@ index 0000000000000000000000000000000000000000..4df98cfdd0ed670e97d26b4963d3f983
 +
 +## Read the bar
 +
-+- **Cache countdown**: Time left before the provider's prompt cache expires. Green while warm, amber in the last minute, red **Expired** once it expires. **Live** means a turn is running and keeping it warm.
-+  - With Claude, T3 Code reads the real window from each reply: about 1 hour on Pro and Max, 5 minutes on API keys, Bedrock, and Vertex. Click the countdown to force **5m** or **60m** instead, for example for providers that do not report it.
-+- **Nudge**: Sends `.` to restart the cache window while you think. It costs one cached request and adds a tiny exchange to the history. It is off once the cache is cold (the next message rebuilds it anyway) and below 10% context (rebuilding is cheaper than keeping it warm).
-+- **Auto**: Auto-Nudge. When it is on and the thread is idle, it sends the nudge once when the countdown enters its last minute. After two automatic nudges without a message from you it turns itself off and shows **Paused after 2 pings**, so stepping away cannot use up your plan. It starts off in every thread.
++- **Cache countdown** (Claude only): Time left before the prompt cache expires. Green while warm, amber in the last minute, red **Expired** once it expires. **Live** means a turn is running and keeping it warm. T3 Code reads the real window from each reply: about 1 hour on Pro and Max, 5 minutes on API keys, Bedrock, and Vertex. Click the countdown to force **5m** or **60m** instead. Other providers do not report a window, so their threads show no countdown.
++- **Nudge** (Claude only): Sends a short "reply OK, do nothing" ping to restart the cache window while you think. It costs one cached request and adds a tiny exchange to the history. It is off once the cache is cold (the next message rebuilds it anyway), below 10% context (rebuilding is cheaper than keeping it warm), and after you pick another model or account.
 +- **Context meter**: Context used, approximate tokens, and turns in the current conversation. Amber at 60%, red at 75%. Every turn re-sends the whole context, so cost grows with each turn after that.
-+- **Quota**: How much of your subscription limit the selected model has used, and when it resets. See [Subscription quota in a thread](./usage.md#subscription-quota-in-a-thread).
++- **Quota**: How much of your subscription limit the selected model has left, and when it resets. See [Subscription quota in a thread](./usage.md#subscription-quota-in-a-thread).
++- **Model or account change**: If you pick another model or account after the first turn, a warning under the bar shows how much the next message re-sends with no cache. It goes away if you switch back.
 +
 +## Keep threads lean
 +
-+- **Hand off** (beside the context meter, or **Thread → Hand off to a fresh thread**): Asks the agent for a short state summary (goal, done, current files, next steps, gotchas), then shows **Continue in fresh thread**. That opens a new thread in the same project and worktree with only the summary in the composer. Review it and send. The old history is not carried over. The button beside the meter turns amber at 60% context and red at 75%.
++- **Thread → Hand off to a fresh thread**: Asks the agent for a short state summary (goal, done, current files, next steps, gotchas), then shows **Continue in fresh thread**. That opens a new thread in the same project and worktree with only the summary in the composer. Review it and send. The old history is not carried over. At 60% context the **Thread** button turns amber and reads **Hand off**; at 75% it turns red.
 +- **Thread → Clear session**: Click it, then click **Click again to clear** within a few seconds to start a fresh session in this thread, the same as `/clear`. Earlier messages stay visible but are not sent.
-+- **Effort**: Switch between Low, Med, and High without opening the model picker. After the first turn T3 Code asks before changing it: on Claude a new thinking level can reset the cached message history, so it is best set at the start of a thread.
-+- **Quick reference** (`i`): When to use `/clear`, Hand off, `/compact`, rewind, and low effort, the cache rules, and the Auto-Guard switch.
++- **Quick reference** (`i`): When to use `/clear`, Hand off, `/compact`, rewind, and low effort, the cache rules, and your send keys. Set reasoning effort in the model picker, ideally at the start of a thread.
 +
 +## Auto-Guard for background work
 +
@@ -11098,7 +11574,7 @@ index 0000000000000000000000000000000000000000..4df98cfdd0ed670e97d26b4963d3f983
 +- **Context**: The conversation passes **65%** of the window.
 +- **Turns**: **12** automated turns in a row without a message from you.
 +
-+Messages you send from a T3 Code client are never paused, and sending one resets the turn count. Change the limits under **Settings → Threads → Token telemetry**, or use the **Auto-Guard** switch in the bar's quick reference (`i`). A crossed-out shield in the bar means Auto-Guard is off. Both settings live on the server, so they apply to every client and keep working while no window is open.
++Messages you send from a T3 Code client are never paused, and sending one resets the turn count. Change the limits under **Settings → Threads → Token telemetry**, or use the **Auto-Guard** switch in the bar's **Thread** menu. A crossed-out shield in the bar means Auto-Guard is off. Both settings live on the server, so they apply to every client and keep working while no window is open.
 +
 +When Auto-Guard pauses a thread, it stops the running turn and holds the queue. The bar then shows **Auto-Guard paused** with a **Hand off** button:
 +
@@ -11109,9 +11585,9 @@ index 0000000000000000000000000000000000000000..4df98cfdd0ed670e97d26b4963d3f983
 +
 +## Web development defaults
 +
-+For website builds, start from the [`CLAUDE.md` template for web projects](./claude-md-web-template.md). It asks the agent for minimal diffs, targeted reads, low effort for small CSS and copy changes, and subagents for noisy build and test output.
++For website builds, start from the [`CLAUDE.md` template for web projects](./claude-md-web-template.md). It asks the agent for minimal diffs, targeted reads, low effort for small CSS and copy changes, short build output, and no helper agents for small tasks.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
-index 000cf47bafb6f941e70a6f371476c4cba2dcb307..044e6ffab33b706077bb20b10b5adfa1237413e7 100644
+index 000cf47bafb6f941e70a6f371476c4cba2dcb307..b0ee446e94ab3507de7f2b7d302f69538fd587c6 100644
 --- a/docs/user/usage.md
 +++ b/docs/user/usage.md
 @@ -15,6 +15,17 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
@@ -11127,7 +11603,7 @@ index 000cf47bafb6f941e70a6f371476c4cba2dcb307..044e6ffab33b706077bb20b10b5adfa1
 +
 +## Subscription quota in a thread
 +
-+The telemetry bar shows how much of your subscription limit the selected model has used and when it resets. Select it to see every limit and refresh the numbers. For Antigravity it reads the account the `agy` command line is signed in to, which can differ from the sign-in in T3 Code.
++The telemetry bar shows how much of your subscription limit is left for the selected model and when it resets, or how much is used if **Usage → Limits** is set to show that. Select it to see every limit and how old the numbers are. They are read again after a turn ends, when you open them, and when you switch accounts. For Antigravity it reads the account the `agy` command line is signed in to, which can differ from the sign-in in T3 Code.
 +
  ## Custom model prices and filtering
  
@@ -11197,20 +11673,18 @@ index 77d3507cb54dc88988ffcb1680295d50aaa9bcfc..118a9eed79eb2cd1bcebbf9f0ef58b17
        tag: WS_METHODS.subscribeResourceTelemetry,
 diff --git a/packages/client-runtime/src/state/threadTelemetry.test.ts b/packages/client-runtime/src/state/threadTelemetry.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..0c075eaddddaacf1d1b8fc7bb8dcd171b6221e43
+index 0000000000000000000000000000000000000000..1d733628ff1f8ad743cd876aadd61f0e10fcde5f
 --- /dev/null
 +++ b/packages/client-runtime/src/state/threadTelemetry.test.ts
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,213 @@
 +import { HANDOFF_SUMMARY_PROMPT } from "@t3tools/shared/autoGuard";
 +import * as DateTime from "effect/DateTime";
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
-+  AUTO_NUDGE_OFF,
 +  countConversationTurns,
-+  recordAutoNudge,
-+  shouldAutoNudge,
 +  deriveCacheCountdown,
++  deriveCacheSwitch,
 +  deriveTelemetryHandoff,
 +  deriveContextBurn,
 +  formatCountdown,
@@ -11405,59 +11879,25 @@ index 0000000000000000000000000000000000000000..0c075eaddddaacf1d1b8fc7bb8dcd171
 +  });
 +});
 +
-+describe("Auto-Nudge", () => {
-+  const countdownAt = (nowMs: number) =>
-+    deriveCacheCountdown({ usage: usage(5 * 60_000), ttlSetting: "auto", running: false, nowMs });
-+  const context = deriveContextBurn({ usedPercentage: 30, usedTokens: 1, maxTokens: 100 });
-+  const decide = (state: typeof AUTO_NUDGE_OFF, nowMs: number, canSend = true) => {
-+    const countdown = countdownAt(nowMs);
-+    return shouldAutoNudge({
-+      state,
-+      countdown,
-+      nudge: nudgeAvailability({ countdown, context, canSend }),
-+    });
-+  };
-+  const on = { ...AUTO_NUDGE_OFF, enabled: true };
++describe("deriveCacheSwitch", () => {
++  const cached = { instanceId: "claudeAgent", model: "a" };
 +
-+  it("fires only inside the last minute, while idle, and only when switched on", () => {
-+    expect(decide(on, requestedAt + 3 * 60_000)).toBe(false);
-+    expect(decide(on, requestedAt + 4 * 60_000 - 1)).toBe(false);
-+    expect(decide(on, requestedAt + 4 * 60_000)).toBe(true);
-+    expect(decide(on, requestedAt + 4 * 60_000 + 50_000)).toBe(true);
-+    expect(decide(on, requestedAt + 5 * 60_000)).toBe(false);
-+    expect(decide(on, requestedAt + 4 * 60_000 + 30_000, false)).toBe(false);
-+    expect(decide(AUTO_NUDGE_OFF, requestedAt + 4 * 60_000 + 30_000)).toBe(false);
-+  });
-+
-+  it("nudges each cache window once and switches itself off after two in a row", () => {
-+    const window = countdownAt(requestedAt).state === "warm" ? requestedAt + 5 * 60_000 : 0;
-+    const first = recordAutoNudge(on, window);
-+    expect(first).toEqual({
-+      enabled: true,
-+      consecutive: 1,
-+      firedForExpiresAt: window,
-+      paused: false,
-+    });
-+    expect(decide(first, requestedAt + 4 * 60_000 + 30_000)).toBe(false);
-+
-+    const second = recordAutoNudge(first, window + 5 * 60_000);
-+    expect(second).toEqual({
-+      enabled: false,
-+      consecutive: 2,
-+      firedForExpiresAt: window + 5 * 60_000,
-+      paused: true,
-+    });
-+    expect(decide({ ...second, enabled: true }, requestedAt + 4 * 60_000 + 30_000)).toBe(false);
++  it("names what the next message would change since the cache was built", () => {
++    expect(deriveCacheSwitch({ cached, next: cached })).toBeNull();
++    expect(deriveCacheSwitch({ cached: null, next: cached })).toBeNull();
++    expect(deriveCacheSwitch({ cached, next: null })).toBeNull();
++    expect(deriveCacheSwitch({ cached, next: { ...cached, model: "b" } })).toBe("model");
++    expect(deriveCacheSwitch({ cached, next: { instanceId: "work", model: "b" } })).toBe("account");
 +  });
 +});
 diff --git a/packages/client-runtime/src/state/threadTelemetry.ts b/packages/client-runtime/src/state/threadTelemetry.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..2f3ec0280dc93471ea554cf774a0cb9d85cb1c05
+index 0000000000000000000000000000000000000000..baa824ccf880568dd14684963f857b9014f73952
 --- /dev/null
 +++ b/packages/client-runtime/src/state/threadTelemetry.ts
-@@ -0,0 +1,281 @@
+@@ -0,0 +1,252 @@
 +import type { OrchestrationV2ProviderTurnTokenUsage } from "@t3tools/contracts";
-+import { HANDOFF_SUMMARY_PROMPT, NUDGE_PROMPT } from "@t3tools/shared/autoGuard";
++import { HANDOFF_SUMMARY_PROMPT, isNudgePrompt, NUDGE_PROMPT } from "@t3tools/shared/autoGuard";
 +
 +import type { ContextWindowSnapshot } from "./contextWindow.ts";
 +
@@ -11613,46 +12053,17 @@ index 0000000000000000000000000000000000000000..2f3ec0280dc93471ea554cf774a0cb9d
 +  return { available: true };
 +}
 +
-+/** Auto-Nudge fires once the countdown is inside the last minute, the same amber window as the bar. */
-+const AUTO_NUDGE_WINDOW_MS = CACHE_WARNING_MS;
-+/** Automatic nudges allowed without a message from the user; then Auto-Nudge turns itself off. */
-+const AUTO_NUDGE_MAX_CONSECUTIVE = 2;
++export type CacheSwitch = "account" | "model";
 +
-+export type AutoNudgeState = {
-+  readonly enabled: boolean;
-+  /** Automatic nudges since the user last sent something. */
-+  readonly consecutive: number;
-+  /** The cache window already nudged, so one window gets at most one nudge. */
-+  readonly firedForExpiresAt: number | null;
-+  /** Set when the cap turned Auto-Nudge off. */
-+  readonly paused: boolean;
-+};
-+
-+export const AUTO_NUDGE_OFF: AutoNudgeState = {
-+  enabled: false,
-+  consecutive: 0,
-+  firedForExpiresAt: null,
-+  paused: false,
-+};
-+
-+export function shouldAutoNudge(input: {
-+  readonly state: AutoNudgeState;
-+  readonly countdown: CacheCountdown;
-+  readonly nudge: NudgeAvailability;
-+}): boolean {
-+  const { state, countdown } = input;
-+  if (!state.enabled || !input.nudge.available) return false;
-+  if (countdown.state !== "warm" && countdown.state !== "expiring") return false;
-+  if (countdown.remainingMs <= 0 || countdown.remainingMs > AUTO_NUDGE_WINDOW_MS) return false;
-+  if (state.firedForExpiresAt === countdown.expiresAt) return false;
-+  return state.consecutive < AUTO_NUDGE_MAX_CONSECUTIVE;
-+}
-+
-+/** After an automatic nudge: count it, and switch off at the cap. */
-+export function recordAutoNudge(state: AutoNudgeState, expiresAt: number): AutoNudgeState {
-+  const consecutive = state.consecutive + 1;
-+  const capped = consecutive >= AUTO_NUDGE_MAX_CONSECUTIVE;
-+  return { enabled: !capped, consecutive, firedForExpiresAt: expiresAt, paused: capped };
++/** What changed since the run that built the prompt cache, so the next message cannot reuse it. */
++export function deriveCacheSwitch(input: {
++  readonly cached: { readonly instanceId: string; readonly model: string } | null;
++  readonly next: { readonly instanceId: string; readonly model: string } | null;
++}): CacheSwitch | null {
++  const { cached, next } = input;
++  if (cached === null || next === null) return null;
++  if (cached.instanceId !== next.instanceId) return "account";
++  return cached.model === next.model ? null : "model";
 +}
 +
 +/** Turns in the current provider conversation: a fresh session or handoff starts again at zero. */
@@ -11685,7 +12096,7 @@ index 0000000000000000000000000000000000000000..2f3ec0280dc93471ea554cf774a0cb9d
 +  messages: ReadonlyArray<{ readonly id: string; readonly text: string }>,
 +): Run | null {
 +  const nudges = new Set(
-+    messages.filter((message) => message.text === NUDGE_PROMPT).map((message) => message.id),
++    messages.filter((message) => isNudgePrompt(message.text)).map((message) => message.id),
 +  );
 +  let latest: Run | null = null;
 +  for (const run of runs) {
@@ -11737,11 +12148,24 @@ index 0000000000000000000000000000000000000000..2f3ec0280dc93471ea554cf774a0cb9d
 +  );
 +  return summary === undefined ? { state: "idle" } : { state: "ready", summary: summary.text };
 +}
+diff --git a/packages/client-runtime/src/state/usage.ts b/packages/client-runtime/src/state/usage.ts
+index 7695dd9bd71e39e3d73f87ee27835c532d6d97f0..b79597a3302edcbc98c042325d9bf0de36fa8899 100644
+--- a/packages/client-runtime/src/state/usage.ts
++++ b/packages/client-runtime/src/state/usage.ts
+@@ -69,7 +69,7 @@ export async function refreshUsageLimits<A>(
+   } finally {
+     if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
+     // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
+-    limitsRefreshAfter.set(environmentId, Date.now() + 5 * 60_000);
++    limitsRefreshAfter.set(environmentId, Date.now() + 60_000);
+   }
+ }
+ 
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 8a612b69f7b85eb55bbe2c486696656c3fe42382..3116dfac61fd554e8af45e7768e95dd8ba7eb913 100644
+index 8a612b69f7b85eb55bbe2c486696656c3fe42382..72ad3d3d6c4010fa9fdea1346d3e04c460bdaa49 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -299,6 +299,31 @@ export interface DesktopUpdateState {
+@@ -299,6 +299,32 @@ export interface DesktopUpdateState {
    channelBlockedByPolicy?: true;
    /** The check failed only because this build's track differs from the saved `channel`. */
    trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
@@ -11752,12 +12176,13 @@ index 8a612b69f7b85eb55bbe2c486696656c3fe42382..3116dfac61fd554e8af45e7768e95dd8
 +}
 +
 +/**
-+ * The mod builds itself for an update before it installs. `preparing` holds the install,
-+ * `blocked` keeps the current version (with why), and `ready` installs and reopens the mod.
++ * The mod builds itself for an update before it installs, once asked to: `available` waits for
++ * that. `preparing` holds the install, `blocked` keeps the current version (with why), and
++ * `ready` installs and reopens the mod.
 + * A `version` equal to the running one is a mod-only update.
 + */
 +export interface DesktopModUpdate {
-+  readonly phase: "preparing" | "ready" | "blocked";
++  readonly phase: "available" | "preparing" | "ready" | "blocked";
 +  readonly version: string;
 +  readonly message: string | null;
 +  /** Blocked only because the patch does not fit `version` yet: a wait for the mod, not a failure. */
@@ -11773,15 +12198,20 @@ index 8a612b69f7b85eb55bbe2c486696656c3fe42382..3116dfac61fd554e8af45e7768e95dd8
  }
  
  export interface DesktopUpdateReleaseNote {
-@@ -344,6 +369,14 @@ export const DesktopUpdateStateSchema = Schema.Struct({
+@@ -344,6 +370,19 @@ export const DesktopUpdateStateSchema = Schema.Struct({
    notAppliedVersion: Schema.optionalKey(Schema.String),
    channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
    trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
 +  mod: Schema.optionalKey(
 +    Schema.Struct({
-+      phase: Schema.Literals(["preparing", "ready", "blocked"]),
++      phase: Schema.Literals(["available", "preparing", "ready", "blocked"]),
 +      version: Schema.String,
 +      message: Schema.NullOr(Schema.String),
++      onHold: Schema.optionalKey(Schema.Boolean),
++      stage: Schema.optionalKey(Schema.NullOr(Schema.String)),
++      percent: Schema.optionalKey(Schema.NullOr(Schema.Number)),
++      startedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
++      lastActivityAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
 +    }),
 +  ),
 +  modCheckedAt: Schema.optionalKey(Schema.String),
@@ -12155,10 +12585,10 @@ index 0000000000000000000000000000000000000000..b5e3b9a2ec3843387702da1e28341128
 +});
 diff --git a/packages/shared/src/autoGuard.ts b/packages/shared/src/autoGuard.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..c7317adb558983520e029bf5e1e42d178d14252c
+index 0000000000000000000000000000000000000000..95a3f0e5f1fa2d828928d321c9a3d4af2f0285ae
 --- /dev/null
 +++ b/packages/shared/src/autoGuard.ts
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,181 @@
 +import type {
 +  OrchestrationV2ConversationMessage,
 +  OrchestrationV2ProviderGoal,
@@ -12171,8 +12601,14 @@ index 0000000000000000000000000000000000000000..c7317adb558983520e029bf5e1e42d17
 +  "id" | "createdBy" | "creationSource" | "scheduledTaskId" | "idleCompaction"
 +> & { readonly text?: string };
 +
-+/** The keep-warm ping. Auto-Nudge sends it unattended, so it never counts as a person's prompt. */
-+export const NUDGE_PROMPT = ".";
++/** The Nudge button's keep-warm ping. It says to do nothing, so the agent does not resume work. */
++export const NUDGE_PROMPT =
++  "Keepalive ping: reply with only OK. Do not run tools, change files, or continue earlier work.";
++
++/** A ping keeps the cache warm and is not work. Before mod.3 it was a bare period. */
++export function isNudgePrompt(text: string | undefined): boolean {
++  return text === NUDGE_PROMPT || text === ".";
++}
 +type GuardRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "userMessageId">;
 +
 +export type AutoGuardReasonKind = "context" | "turns";
@@ -12220,7 +12656,7 @@ index 0000000000000000000000000000000000000000..c7317adb558983520e029bf5e1e42d17
 +      break;
 +    }
 +    const message = messageById.get(run.userMessageId);
-+    if (message?.idleCompaction !== undefined || message?.text === NUDGE_PROMPT) continue;
++    if (message?.idleCompaction !== undefined || isNudgePrompt(message?.text)) continue;
 +    if (message !== undefined && isHumanAuthoredMessage(message)) break;
 +    turns += 1;
 +  }

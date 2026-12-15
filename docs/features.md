@@ -10,9 +10,9 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | Feature | What it does | Where |
 | --- | --- | --- |
 | [Telemetry bar](#token-telemetry-bar) | The readouts under the composer. | Under the composer |
-| [Cache countdown and Nudge](#cache-countdown-and-nudge) | How long the prompt cache stays warm. | Telemetry bar |
+| [Cache countdown and Nudge](#cache-countdown-and-nudge) | How long Claude's prompt cache stays warm. | Telemetry bar |
 | [Context meter and handoff](#context-meter-and-handoff) | Carry a summary into a fresh thread. | Telemetry bar |
-| [Cheat sheet](#effort-thread-menu-and-quick-reference) | When to hand off, and what the keys do. | Info button on the telemetry bar |
+| [Cheat sheet](#thread-menu-and-quick-reference) | When to hand off, and what the keys do. | Info button on the telemetry bar |
 | [Send shortcuts](#sending-while-the-ai-works) | Queue, steer, or send and move on. | Settings → Keybindings |
 | [Auto-Guard](#auto-guard) | Pauses automated work past your limits. | Settings → Threads |
 | [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
@@ -30,13 +30,14 @@ The bar sits under the composer. Turn it on or off in **Settings → Threads →
 
 ### Cache countdown and Nudge
 
-Providers cache your conversation for a while, and a cached request costs much less. The countdown shows how long you have: green while warm, amber in the last minute, red **Expired** after that. **Live** means a turn is running.
+Claude caches your conversation for a while, and a cached request costs much less. The countdown shows how long you have: green while warm, amber in the last minute, red **Expired** after that. **Live** means a turn is running.
 
 ![The bar while warm, in the last minute, and expired](images/cache-states.png)
 
-- With Claude, the window is read from each reply: about 1 hour on Pro and Max, 5 minutes on API keys. Click the countdown to force **5m** or **60m**.
-- **Nudge** sends `.` to restart the window. It costs one cached request. It is off once the cache has expired, and below 10% context.
-- **Auto** nudges once when an idle thread reaches the last minute. After two automatic nudges without a message from you it stops. It starts off in every thread.
+- The countdown and Nudge show on Claude threads only; other providers do not report a cache window.
+- The window is read from each reply: about 1 hour on Pro and Max, 5 minutes on API keys. Click the countdown to force **5m** or **60m**.
+- **Nudge** sends a short "reply OK" ping to restart the window. It costs one cached request. It is off once the cache has expired, and below 10% context. Nothing is sent unless you click it.
+- If you pick another model or account partway through a thread, a note under the bar says how much your next message will re-send without the cache.
 
 ### Context meter and handoff
 
@@ -46,10 +47,11 @@ The meter shows context used, approximate tokens, and turns. It turns amber at 6
 
 ![A handoff ready to continue](images/handoff-ready.png)
 
-### Effort, Thread menu, and quick reference
+### Thread menu and quick reference
 
-- **Low / Med / High** changes effort without opening the model picker. After the first turn it asks first, because on Claude a change can reset the cache.
+- **Thread → Hand off to a fresh thread** is the same handoff as above. Once context passes 60%, the button itself reads **Hand off**.
 - **Thread → Clear session** starts a fresh session in the same thread. Click again to confirm.
+- **Thread → Auto-Guard** turns [Auto-Guard](#auto-guard) on or off.
 - **ⓘ** explains when to use `/clear`, Hand off, `/compact`, and rewind.
 
 ### Sending while the AI works
@@ -76,11 +78,15 @@ Your own messages are never paused. When it pauses, choose **Hand off**, or **Re
 
 ## Subscription quota
 
-The bar shows how much of the selected account's limit is used and when it resets. Click it for every limit window. A limit at 98% or more turns to foam.
+The bar shows how much of the selected account's limit is left and when it resets (or how much is used, if **Usage → Limits** is set to show that). Click it for every limit window. A limit that is 98% used or more turns to foam.
+
+The numbers are read again after a turn ends, when you open them, and when you switch accounts, at most about once a minute. **Updated … ago** shows how old they are. Google's figure for Antigravity can move by a point on its own.
 
 <img src="images/quota-popover.png" alt="Subscription quota with a weekly limit at 98%" width="450">
 
 Claude needs a signed-in Claude Code. Antigravity needs a signed-in `agy` command line and shows that account. Plans without a personal limit say so.
+
+In the model picker, **Antigravity Orchestrator** is marked **High usage**, because it can spend your Google limit much faster than a single model.
 
 ## Cost by project
 

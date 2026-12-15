@@ -10,6 +10,22 @@
   },
   "releases": [
     {
+      "version": "v0.1.16-mod.3",
+      "date": "2026-12-15",
+      "features": [
+        "Cleaner telemetry bar: no effort buttons or Auto-Nudge, and Hand off and Auto-Guard are in the Thread menu.",
+        "Claude and Antigravity limits stay fresh and show how old they are.",
+        "Updates are checked every few hours and ask before building.",
+        "A warning when a model or account switch drops the prompt cache.",
+        "Antigravity Orchestrator is marked High usage."
+      ],
+      "stabilityFixes": [
+        "Nudge sends a short reply-OK ping instead of a bare dot.",
+        "The cache countdown shows on Claude threads only.",
+        "An untouched Antigravity limit no longer shows a countdown."
+      ]
+    },
+    {
       "version": "v0.1.16-mod.2",
       "date": "2026-12-13",
       "features": [

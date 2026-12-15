@@ -418,6 +418,21 @@ exit 0
     Assert-True ($missing.Message -like '*Something new*') "an unlisted section to fail, got: $($missing.Message)"
   }
 
+  Test-Case 'prepare -CheckOnly offers a newer release without building it' {
+    $source = New-ModFolder 'check-only' 'v9.9.9' @('9.9.9')
+    function Get-LatestRelease([switch] $FailOnBadRelease) {}
+    function Find-StockApp { $sandbox }
+    function Get-StockInfo { [pscustomobject]@{ version = '9.9.8'; fingerprint = 'f' } }
+    function Get-SourceDir { $source }
+    function Get-OverlayState { [pscustomobject]@{ Built = $false } }
+    function Sync-Upstream { throw 'a check must not build' }
+    $Version = '9.9.9'
+    $CheckOnly = $true
+    $output = @(Invoke-Prepare)
+    Assert-Equal 1 $output.Count 'output lines'
+    Assert-True ($output[0] -like 'T3MOD_RESULT *"status":"available"*') "an offer, got: $($output[0])"
+  }
+
   # Needs the pinned scanner, which only whoever releases the mod has to have.
   $scanner = Join-Path $realEnv.LOCALAPPDATA 'Programs\safe-anything\1.2.1\safe-anything.exe'
   if (Test-Path -LiteralPath $scanner) {
