@@ -8,6 +8,7 @@ One picture for every major feature. All of them use made-up projects and number
 | --- | --- | --- | --- |
 | ✅ | App overview, dark | `app-dark.png` | Demo app |
 | ✅ | App overview, light | `app-light.png` | Demo app |
+| ✅ | Feature search (`Ctrl+K`) | `hub.png` | Demo app |
 | ✅ | Themes in settings | `themes.png` | Demo app |
 | ✅ | Add a Claude account | `add-claude-account.png` | Demo app |
 | ✅ | Telemetry bar | `telemetry-bar.png` | App component |
@@ -46,6 +47,10 @@ One picture for every major feature. All of them use made-up projects and number
 ![Light mode](images/app-light.png)
 *The same thread in light mode. The moon button in the header switches back.*
 
+<img src="images/hub.png" alt="Feature search" width="640">
+
+*Every feature in one place: press `Ctrl+K` and type its name.*
+
 ![Theme settings](images/themes.png)
 *Draft & Malt sits alongside T3 Code's own themes.*
 
@@ -56,7 +61,7 @@ One picture for every major feature. All of them use made-up projects and number
 ### Keeping costs down
 
 ![Telemetry bar](images/telemetry-bar.png)
-*Cache time left, context used, quota, and effort in one row.*
+*Cache time left, context used, and quota in one row.*
 
 ![Cache states](images/cache-states.png)
 *Warm, last minute, expired. The Hand off button warms up as context fills.*

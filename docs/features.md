@@ -22,6 +22,8 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Updates in the app](#updates-in-the-app) | You choose when to restart. | Settings → About |
 <!-- features:end -->
 
+<img src="images/hub.png" alt="Brew &amp; Build features in the Ctrl+K search, each with its own icon" width="640">
+
 ## Token telemetry bar
 
 The bar sits under the composer. Turn it on or off in **Settings → Threads → Token telemetry**. It is on desktop and web, not mobile.
