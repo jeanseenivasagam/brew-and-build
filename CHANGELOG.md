@@ -4,6 +4,25 @@ All notable changes to **Brew & Build**, an unofficial mod for T3 Code, are docu
 
 Versions read `v<T3 Code version>-mod.<number>`. Releases before `v0.1.15-mod.4` were private builds.
 
+## v0.1.16-mod.4 (2026-12-15)
+
+These changes apply to T3 Code 0.1.16. T3 Code 0.1.15 keeps working; its patch is unchanged, so the features below arrive with the T3 Code update.
+
+### Features
+- **Recover without AI:** when a turn stops (usage limit, failure, or you stopped it), a **Recover** button starts a fresh thread from short notes written on your PC. No model is called, so it works at 0% quota. It is also in **Thread → Recover without AI**.
+- **Orchestrate a task:** **Thread → Orchestrate a task** runs a planner, a builder and an optional reviewer on the accounts you pick. When an account is low or fails, the next one takes over with notes. It needs Workflows (**Settings → Labs**) and is marked High usage.
+- **A cheat sheet for your agent:** tabs for Brew & Build, Claude Code and Antigravity, opening on the thread's provider. Commands that spend a lot carry an amber **High usage** mark, and so does the **Ultracode** switch in the model picker. The list scrolls on a short window, and `/btw` is listed.
+- **Quota bars show how much is left:** green above 20%, amber at 20% or less, red at 10% or less.
+- **Match provider display (optional):** a new switch in **Settings → General → Display** shows Claude limits as % used and Antigravity limits as % left, like each app's own panel. It applies to **Usage → Limits**, the telemetry bar chip and the Subscription quota popover, and the pace line follows. It is off by default, and when it is on it takes over from **Show usage consumed**.
+- The Brew & Build list (`Ctrl+K` or the sidebar mug) now has 13 features, including Recover and Orchestrate.
+- A [SECURITY.md](SECURITY.md) says how to report a problem privately and what the mod does with your data.
+
+### Stability Fixes
+- Searching `Brew` in `Ctrl+K` shows every feature, not just three.
+- A greyed-out entry in the Brew & Build list now says why when you pick it.
+- The `t3-mod` command works when your Windows user name has accents or non-Latin letters.
+- **Recover** no longer offers an account that is signed out.
+
 ## v0.1.16-mod.3 (2026-12-15)
 
 These changes apply to T3 Code 0.1.16. T3 Code 0.1.15 keeps working; its patch is unchanged, so the features below arrive with the T3 Code update.

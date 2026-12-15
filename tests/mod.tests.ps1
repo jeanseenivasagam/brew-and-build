@@ -433,6 +433,74 @@ exit 0
     Assert-True ($output[0] -like 'T3MOD_RESULT *"status":"available"*') "an offer, got: $($output[0])"
   }
 
+  Write-Host 'Command shim and uninstall'
+
+  # Stand-ins for the real user PATH and the icon refresh, so nothing outside the sandbox changes.
+  $script:userPath = ''
+  function Get-UserPath { $script:userPath }
+  function Set-UserPath([string] $Value) { $script:userPath = $Value }
+  function Update-IconCache {}
+
+  Test-Case 'the t3-mod command is pure ASCII and finds the mod from its own folder' {
+    Remove-Folder $Root
+    $script:userPath = 'C:\Other\bin'
+    Install-Shim
+    $cmd = Join-Path $BinDir 't3-mod.cmd'
+    Assert-True (-not ([IO.File]::ReadAllBytes($cmd) | Where-Object { $_ -gt 127 })) 'only ASCII bytes in the shim'
+    Assert-True ((Get-Content -LiteralPath $cmd -Raw) -like '*%~dp0..\mod\t3-mod.ps1*') 'a path relative to the shim'
+    Assert-Equal "C:\Other\bin;$BinDir" $script:userPath 'the user PATH'
+    # Copied under a folder with non-Latin letters, it still starts the script next to it.
+    $home2 = Join-Path $sandbox ("us" + [char]0x00E9 + "r " + [char]0x0416)
+    New-Item -ItemType Directory -Force -Path (Join-Path $home2 'mod') | Out-Null
+    Copy-Item -LiteralPath $BinDir -Destination (Join-Path $home2 'bin') -Recurse
+    Set-Content -LiteralPath (Join-Path $home2 'mod\t3-mod.ps1') -Value "Write-Output ('shim-ok ' + (`$args -join ','))"
+    $output = & cmd.exe /c "`"$(Join-Path $home2 'bin\t3-mod.cmd')`" one two" | Out-String
+    Assert-True ($output -like '*shim-ok one,two*') "the script to run, got: $output"
+  }
+
+  function New-InstalledMod {
+    Remove-Folder $Root
+    New-Item -ItemType Directory -Force -Path $BinDir, $ModCopy, $OverlayDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $ModCopy 't3-mod.ps1') -Value '# copy'
+    Set-Config 'sourceDir' 'C:\somewhere'
+    $script:ShortcutPath = Join-Path $sandbox 'Brew & Build (Mod).lnk'
+    Set-Content -LiteralPath $script:ShortcutPath -Value 'link'
+    $stock = Join-Path $sandbox 'stock-t3-code'
+    $userData = Join-Path $sandbox 'dot-t3'
+    New-Item -ItemType Directory -Force -Path $stock, $userData | Out-Null
+    Set-Content -LiteralPath (Join-Path $stock 'T3 Code.exe') -Value 'stock'
+    Set-Content -LiteralPath (Join-Path $userData 'state.sqlite') -Value 'data'
+    $script:userPath = "C:\Other\bin;$BinDir;C:\Last"
+    return @($stock, $userData)
+  }
+
+  Test-Case 'uninstall removes the mod and its PATH entry and leaves T3 Code and its data alone' {
+    $keep = New-InstalledMod
+    Invoke-Uninstall
+    Assert-True (-not (Test-Path -LiteralPath $Root)) 'the mod folder to be gone'
+    Assert-True (-not (Test-Path -LiteralPath $script:ShortcutPath)) 'the shortcut to be gone'
+    Assert-Equal 'C:\Other\bin;C:\Last' $script:userPath 'the user PATH without the mod'
+    foreach ($path in $keep) { Assert-True (Test-Path -LiteralPath $path) "$path to be untouched" }
+    Assert-True (Test-Path -LiteralPath (Join-Path $keep[0] 'T3 Code.exe')) 'the stock app file'
+    Assert-True (Test-Path -LiteralPath (Join-Path $keep[1] 'state.sqlite')) 'the T3 Code data'
+  }
+
+  Test-Case 'uninstall changes nothing while the mod is running' {
+    New-InstalledMod | Out-Null
+    $pathBefore = $script:userPath
+    $realLookup = ${function:Get-RunningUnder}
+    function Get-RunningUnder([string] $Dir) { @([pscustomobject]@{ ProcessId = 1 }) }
+    try {
+      $failure = Get-Failure { Invoke-Uninstall }
+    } finally {
+      ${function:Get-RunningUnder} = $realLookup
+    }
+    Assert-True ($failure.Message -like '*is running*') "a stop, got: $($failure.Message)"
+    Assert-True (Test-Path -LiteralPath $Root) 'the mod folder to stay'
+    Assert-True (Test-Path -LiteralPath $script:ShortcutPath) 'the shortcut to stay'
+    Assert-Equal $pathBefore $script:userPath 'the user PATH'
+  }
+
   # Needs the pinned scanner, which only whoever releases the mod has to have.
   $scanner = Join-Path $realEnv.LOCALAPPDATA 'Programs\safe-anything\1.2.1\safe-anything.exe'
   if (Test-Path -LiteralPath $scanner) {

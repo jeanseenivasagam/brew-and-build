@@ -8,7 +8,10 @@ One picture for every major feature. All of them use made-up projects and number
 | --- | --- | --- | --- |
 | ✅ | App overview, dark | `app-dark.png` | Demo app |
 | ✅ | App overview, light | `app-light.png` | Demo app |
-| ✅ | Feature search (`Ctrl+K`) | `hub.png` | Demo app |
+| ✅ | Feature search (`Ctrl+K`), all 13 features | `hub.png` | Demo app |
+| ✅ | Recover without AI | `recover.png` | Demo app |
+| ✅ | Orchestrate a task | `orchestrate.png` | Demo app |
+| ✅ | Ultracode, High usage | `ultracode.png` | Demo app |
 | ✅ | Themes in settings | `themes.png` | Demo app |
 | ✅ | Add a Claude account | `add-claude-account.png` | Demo app |
 | ✅ | Telemetry bar | `telemetry-bar.png` | App component |
@@ -49,7 +52,7 @@ One picture for every major feature. All of them use made-up projects and number
 
 <img src="images/hub.png" alt="Feature search" width="640">
 
-*Every feature in one place: press `Ctrl+K` and type its name.*
+*Every feature in one place: press `Ctrl+K` and type `Brew`. All 13 are listed.*
 
 ![Theme settings](images/themes.png)
 *Draft & Malt sits alongside T3 Code's own themes.*
@@ -74,7 +77,7 @@ One picture for every major feature. All of them use made-up projects and number
 
 <img src="images/quota-popover.png" alt="Quota" width="450">
 
-*Every limit window and when it resets. Nearly spent turns to foam.*
+*Every limit window and when it resets. Green while there is room, amber at 20% left, red at 10%. Nearly spent turns to foam.*
 
 <img src="images/usage-projects.png" alt="Cost by project" width="640">
 
@@ -82,7 +85,19 @@ One picture for every major feature. All of them use made-up projects and number
 
 <img src="images/cheat-sheet.png" alt="Token-saving cheat sheet" width="420">
 
-*Which command to reach for, from the info button on the bar.*
+*Which command to reach for, from the info button on the bar. Amber rows spend a lot.*
+
+<img src="images/ultracode.png" alt="Ultracode with a High usage mark" width="420">
+
+*The Ultracode switch in the model picker carries the same mark.*
+
+<img src="images/recover.png" alt="Recover without AI" width="640">
+
+*Thread menu: start a fresh thread from local notes, with the account you pick.*
+
+<img src="images/orchestrate.png" alt="Orchestrate a task" width="360">
+
+*A planner, a builder and a reviewer, with fallback accounts.*
 
 <img src="images/antigravity-orchestrator.png" alt="Antigravity Orchestrator" width="300">
 
@@ -140,7 +155,7 @@ The pictures the [README](../README.md) opens with. They frame the screenshots a
 
 <img src="promo/video-poster.jpg" alt="Video poster" width="640">
 
-*The poster that links to the 37-second tour.*
+*The poster that links to the 77-second tour.*
 
 <img src="promo/feature-telemetry.png" alt="Telemetry card" width="420"> <img src="promo/feature-auto-guard.png" alt="Auto-Guard card" width="420">
 

@@ -556,15 +556,20 @@ function Copy-ModFiles([string] $From, [string[]] $Items) {
   }
 }
 
+# The only readers and writers of the user PATH, so tests can replace them.
+function Get-UserPath { [Environment]::GetEnvironmentVariable('Path', 'User') }
+function Set-UserPath([string] $Value) { [Environment]::SetEnvironmentVariable('Path', $Value, 'User') }
+
 function Install-Shim {
   New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-  $shim = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$ModCopy\t3-mod.ps1`" %*`r`n"
+  # bin and mod sit side by side. %~dp0 keeps the file pure ASCII, so a Windows user name with
+  # accents or non-Latin letters cannot be turned into question marks.
+  $shim = "@echo off`r`npowershell.exe -NoProfile -ExecutionPolicy Bypass -File `"%~dp0..\mod\t3-mod.ps1`" %*`r`n"
   [IO.File]::WriteAllText((Join-Path $BinDir 't3-mod.cmd'), $shim, [Text.Encoding]::ASCII)
 
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  $entries = @($userPath -split ';' | Where-Object { $_ })
+  $entries = @((Get-UserPath) -split ';' | Where-Object { $_ })
   if ($entries -notcontains $BinDir) {
-    [Environment]::SetEnvironmentVariable('Path', (($entries + $BinDir) -join ';'), 'User')
+    Set-UserPath (($entries + $BinDir) -join ';')
     Write-Ok "Added $BinDir to your user PATH (open a new terminal to use t3-mod)."
   }
 }
@@ -1228,10 +1233,9 @@ function Invoke-Finish {
 function Invoke-Uninstall {
   if (@(Get-RunningUnder $OverlayDir).Count -gt 0) { Stop-Mod "$ShortcutName is running. Quit it first." }
   if (Test-Path -LiteralPath $ShortcutPath) { Remove-Item -LiteralPath $ShortcutPath -Force; Write-Ok 'Removed the Start Menu shortcut.' }
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  $entries = @($userPath -split ';' | Where-Object { $_ })
+  $entries = @((Get-UserPath) -split ';' | Where-Object { $_ })
   if ($entries -contains $BinDir) {
-    [Environment]::SetEnvironmentVariable('Path', (($entries | Where-Object { $_ -ne $BinDir }) -join ';'), 'User')
+    Set-UserPath (($entries | Where-Object { $_ -ne $BinDir }) -join ';')
     Write-Ok 'Removed t3-mod from your user PATH.'
   }
   if (Test-Path -LiteralPath $Root) { Remove-Item -LiteralPath $Root -Recurse -Force; Write-Ok "Removed $Root (cache, patched copy, settings)." }

@@ -4,7 +4,7 @@ What Brew & Build adds on top of [T3 Code](https://github.com/pingdotgg/t3code).
 
 ## All features in one place
 
-Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type a feature's name. Each entry takes you to the feature or its setting.
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 13 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
 
 <!-- features:start -->
 | Feature | What it does | Where |
@@ -13,6 +13,8 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Cache countdown and Nudge](#cache-countdown-and-nudge) | How long Claude's prompt cache stays warm. | Telemetry bar |
 | [Context meter and handoff](#context-meter-and-handoff) | Carry a summary into a fresh thread. | Telemetry bar |
 | [Cheat sheet](#thread-menu-and-quick-reference) | When to hand off, and what the keys do. | Info button on the telemetry bar |
+| [Recover without AI](#recover-without-ai) | A fresh thread from local notes, even at 0% quota. | Thread menu |
+| [Orchestrate a task](#orchestrate-a-task) | Plan, build and review across your accounts. | Thread menu |
 | [Send shortcuts](#sending-while-the-ai-works) | Queue, steer, or send and move on. | Settings → Keybindings |
 | [Auto-Guard](#auto-guard) | Pauses automated work past your limits. | Settings → Threads |
 | [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
@@ -52,9 +54,50 @@ The meter shows context used, approximate tokens, and turns. It turns amber at 6
 ### Thread menu and quick reference
 
 - **Thread → Hand off to a fresh thread** is the same handoff as above. Once context passes 60%, the button itself reads **Hand off**.
+- **Thread → Orchestrate a task** plans, builds and reviews a task across your accounts. See [Orchestrate a task](#orchestrate-a-task).
+- **Thread → Recover without AI** starts a fresh thread from local notes. See [Recover without AI](#recover-without-ai).
 - **Thread → Clear session** starts a fresh session in the same thread. Click again to confirm.
 - **Thread → Auto-Guard** turns [Auto-Guard](#auto-guard) on or off.
-- **ⓘ** explains when to use `/clear`, Hand off, `/compact`, and rewind.
+- **ⓘ** opens the cheat sheet, which says when to use `/clear`, Hand off, `/compact`, and rewind.
+
+The cheat sheet has three tabs: **Brew & Build**, **Claude Code** and **Antigravity**. It opens on the tab for the thread's provider, and on that tab it leaves out commands the agent does not offer. Rows that run many agents or keep taking turns (`Ultracode`, `/goal`, `/batch`, Orchestrate a task) carry an amber **High usage** mark, because one of them can spend much more of your limit than a single turn. The **Ultracode** switch in the model picker shows the same mark. The list scrolls when the window is short.
+
+<img src="images/cheat-sheet.png" alt="The cheat sheet on the Claude Code tab, with High usage rows in amber" width="420">
+
+<img src="images/ultracode.png" alt="The Ultracode switch with a High usage mark in the model picker" width="560">
+
+### Recover without AI
+
+A turn can stop before it finishes: you hit a usage limit, it failed, or you stopped it. The bar then shows **Usage limit reached**, **Turn failed** or **Turn stopped** with a **Recover** button. You can also use **Thread → Recover without AI** whenever the thread has at least one turn.
+
+Pick an account and a new thread opens in the same project with a short set of notes, ready for you to read and send:
+
+- the original goal and your latest requests,
+- the last replies and the to-do list,
+- the files that are changed but not committed, and what to do next.
+
+The notes are written on your PC from what is already stored, so no model is called and it works even at 0% quota. They stay around 1,200 tokens. They tell the next agent to check `git status` and `git diff` first and not to redo finished work. Anything still running in the old thread is stopped first, so two agents never edit the same folder. Accounts that are signed out are not listed.
+
+<img src="images/recover.png" alt="Recover without AI in the Thread menu, with the account to continue on" width="640">
+
+### Orchestrate a task
+
+For work with several steps that one account may not finish. Open **Thread → Orchestrate a task**, describe the task and how to tell it works, and choose who does each part:
+
+- **Planner** writes a short plan. It is asked not to edit.
+- **Builder** makes the edits and runs the tests.
+- **Reviewer** (optional) is given only the plan, the diff and the test output, and is asked not to edit.
+
+Add fallback accounts to any step. An account that has this much of a limit left or less (the **safety floor**: 5%, 10% or 20%), or that fails, is passed over, and the next one takes over with notes about what is done. If no account is left for a step, the run stops and waits for you. The run shows in **Workflows**.
+
+<img src="images/orchestrate.png" alt="The Orchestrate a task window with a planner, builder and reviewer" width="480">
+
+Good to know:
+
+- It needs Workflows to be on: **Settings → Labs**.
+- It uses at least two agent turns, so it is marked **High usage**. For a small change, send a normal message instead. The planner says so when a task is small.
+- Only one run works in a folder at a time, and the menu item is greyed out while a turn is running in the thread.
+- "Asked not to edit" is an instruction to the agent. It is not enforced for planner or reviewer.
 
 ### Sending while the AI works
 
@@ -80,11 +123,11 @@ Your own messages are never paused. When it pauses, choose **Hand off**, or **Re
 
 ## Subscription quota
 
-The bar shows how much of the selected account's limit is left and when it resets (or how much is used, if **Usage → Limits** is set to show that). Click it for every limit window. A limit that is 98% used or more turns to foam.
+The bar shows how much of the selected account's limit is left and when it resets (or how much is used, if **Usage → Limits** is set to show that, or if **Match provider display** in **Settings → General** is on, which reads Claude as % used and Antigravity as % left). Click it for every limit window. The bars are green until 20% is left, amber at 20% or less, and red at 10% or less. A limit that is 98% used or more turns to foam.
 
 The numbers are read again after a turn ends, when you open them, and when you switch accounts, at most about once a minute. **Updated … ago** shows how old they are. Google's figure for Antigravity can move by a point on its own.
 
-<img src="images/quota-popover.png" alt="Subscription quota with a weekly limit at 98%" width="450">
+<img src="images/quota-popover.png" alt="Subscription quota with a green, an amber and a red bar" width="450">
 
 Claude needs a signed-in Claude Code. Antigravity needs a signed-in `agy` command line and shows that account. Plans without a personal limit say so.
 

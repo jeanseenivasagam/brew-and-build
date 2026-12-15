@@ -10,6 +10,22 @@
   },
   "releases": [
     {
+      "version": "v0.1.16-mod.4",
+      "date": "2026-12-15",
+      "features": [
+        "Recover without AI: a fresh thread from local notes after a stopped turn, even at 0% quota.",
+        "Orchestrate a task: a planner, a builder and an optional reviewer, with fallback accounts.",
+        "A cheat sheet with tabs for Brew & Build, Claude Code and Antigravity, and High usage marks.",
+        "Quota bars turn amber at 20% left and red at 10%.",
+        "All 13 features are in the Brew & Build list (Ctrl+K), and searching Brew shows them all."
+      ],
+      "stabilityFixes": [
+        "The t3-mod command works with accented or non-Latin Windows user names.",
+        "A greyed-out entry in the Brew & Build list says why.",
+        "Recover no longer offers a signed-out account."
+      ]
+    },
+    {
       "version": "v0.1.16-mod.3",
       "date": "2026-12-15",
       "features": [

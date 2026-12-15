@@ -20,11 +20,11 @@
 <br>
 
 <p align="center">
-  <a href="https://drive.google.com/file/d/1wcFP3ECgBA3TTmF67f-TwjNHgnbsfdmC/view?usp=sharing" title="Watch the 37-second tour">
-    <img src="docs/promo/video-poster.jpg" alt="Play the 37-second Brew &amp; Build tour" width="860">
+  <a href="https://drive.google.com/file/d/1wcFP3ECgBA3TTmF67f-TwjNHgnbsfdmC/view?usp=sharing" title="Watch the 77-second tour">
+    <img src="docs/promo/video-poster.jpg" alt="Play the 77-second Brew &amp; Build tour" width="860">
   </a>
   <br>
-  <sub>▶ Watch the 37-second tour</sub>
+  <sub>▶ Watch the 77-second tour</sub>
 </p>
 
 <br>
@@ -72,11 +72,15 @@ A warm light and dark theme with a one-click switch in the header. [Theme →](d
 </p>
 
 ### Cheat sheet
-The info button on the bar says when to use `/clear`, Hand off, `/compact`, and rewind. [Quick reference →](docs/features.md#thread-menu-and-quick-reference)
+The info button on the bar says when to use `/clear`, Hand off, `/compact`, and rewind. It has tabs for Brew & Build, Claude Code and Antigravity, and marks commands that spend a lot with **High usage**. [Quick reference →](docs/features.md#thread-menu-and-quick-reference)
 
 <br>
 
-Also included: [a second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
+Also included:
+
+- [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
+- [Orchestrate a task](docs/features.md#orchestrate-a-task): a planner, a builder and an optional reviewer, with fallback accounts when one runs low.
+- [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
 
 ### Everything in one place
 
@@ -89,6 +93,8 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Cache countdown and Nudge](docs/features.md#cache-countdown-and-nudge) | How long Claude's prompt cache stays warm. |
 | [Context meter and handoff](docs/features.md#context-meter-and-handoff) | Carry a summary into a fresh thread. |
 | [Cheat sheet](docs/features.md#thread-menu-and-quick-reference) | When to hand off, and what the keys do. |
+| [Recover without AI](docs/features.md#recover-without-ai) | A fresh thread from local notes, even at 0% quota. |
+| [Orchestrate a task](docs/features.md#orchestrate-a-task) | Plan, build and review across your accounts. |
 | [Send shortcuts](docs/features.md#sending-while-the-ai-works) | Queue, steer, or send and move on. |
 | [Auto-Guard](docs/features.md#auto-guard) | Pauses automated work past your limits. |
 | [Subscription quota](docs/features.md#subscription-quota) | How much of your plan limit is left. |
