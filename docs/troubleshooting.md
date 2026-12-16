@@ -15,7 +15,7 @@ t3-mod preflight
 %LOCALAPPDATA%\t3code-telemetry-mod\update.log
 ```
 
-Paste that line into File Explorer's address bar. Read it before sharing it: it contains your Windows user name in file paths.
+Paste that line into File Explorer's address bar. Each build writes its steps there with how long they took. Read it before sharing it: it contains your Windows user name in file paths.
 
 ## Installing
 
@@ -47,7 +47,9 @@ Paste that line into File Explorer's address bar. Read it before sharing it: it 
 
 **On hold** or **Build failed** are explained in [Updates](updates.md#on-hold-and-build-failed).
 
-**Build stalled.** The build printed nothing for five minutes, so the app stopped waiting. Check your connection, then run `t3-mod update`.
+**Build stalled** or **Build did not start.** The build printed nothing for two minutes (90 seconds before its first line), so the app stopped it. [The log](#the-log) names the step. Check your connection, then choose the button again or run `t3-mod update`.
+
+**The update button says Waiting.** Another update task holds the build. It starts when that one ends. After a few minutes it gives up and says what held it.
 
 **"Another update is still being prepared."** A background build is running. Wait for it to finish. If the message keeps coming back long after, a stuck build process is holding on: restart Windows and try again.
 

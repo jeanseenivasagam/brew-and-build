@@ -520,6 +520,48 @@ exit 0
       Assert-True ($absent.Message -like '*does not exist*') "a missing package to stop it, got: $($absent.Message)"
     }
   }
+  Test-Case 'a check that builds nothing leaves update.log alone' {
+    Remove-Item -LiteralPath $UpdateLog -Force -ErrorAction SilentlyContinue
+    $script:LogRotated = $false
+    Start-StepLog 'prepare check'
+    Switch-StepPhase 'Reading the installed T3 Code'
+    Stop-StepLog 'done'
+    Assert-True (-not (Test-Path -LiteralPath $UpdateLog)) 'no update.log for a check that found nothing'
+  }
+
+  Test-Case 'a build logs each phase with its times, exit code and the end of a failed command' {
+    Remove-Item -LiteralPath $UpdateLog -Force -ErrorAction SilentlyContinue
+    $script:LogRotated = $false
+    Start-StepLog 'prepare build'
+    Switch-StepPhase 'Reading the installed T3 Code'
+    Open-StepLog
+    Write-Step 'Building the bundles'
+    # Stderr output must neither stop the script nor be lost: errors are set to Stop here, as in t3-mod.
+    $code = Invoke-Native 'cmd.exe' @('/c', 'echo first line& echo the reason 1>&2& exit 3') -AllowFailure
+    Assert-Equal 3 $code 'the exit code'
+    Stop-StepLog 'failed'
+    $log = Get-Content -LiteralPath $UpdateLog -Raw
+    Assert-True ($log -match 'START  Reading the installed T3 Code') 'the first phase to start'
+    Assert-True ($log -match 'END    Reading the installed T3 Code \| start \d\d:\d\d:\d\d\.\d+ \| end \d\d:\d\d:\d\d\.\d+ \| [\d.,]+s \| exit 0 \| ok') "the first phase to end with times, got: $log"
+    Assert-True ($log -match 'END    Building the bundles .* exit 3 \| failed') "the second phase to end with the failure, got: $log"
+    Assert-True ($log -match 'CMD  cmd\.exe .* exit 3') 'the command line with its exit code'
+    Assert-True ($log -match '\| the reason') 'the end of the output after the failure'
+    Assert-True ($log -match 'phases: Reading the installed T3 Code') 'the phase summary'
+  }
+
+  Test-Case 'a wait for the prepare lock names the process that holds it' {
+    Remove-Item -LiteralPath $UpdateLog -Force -ErrorAction SilentlyContinue
+    $script:LogRotated = $false
+    New-Item -ItemType Directory -Force -Path (Split-Path $PrepareLockFile) | Out-Null
+    $held = Lock-Prepare 0
+    try {
+      Assert-True ($held) 'the first lock to be taken'
+      $holder = Get-LockHolder
+      Assert-True ($holder -like "*process $PID*") "the holder to be this process, got: $holder"
+      Assert-True ($null -eq (Lock-Prepare 1)) 'a second lock to give up'
+      Assert-True ((Get-Content -LiteralPath $UpdateLog -Raw) -match 'Gave up waiting for the prepare lock.*held by') 'the log to say who held it'
+    } finally { Unlock-Prepare $held }
+  }
 } finally {
   foreach ($name in $realEnv.Keys) { [Environment]::SetEnvironmentVariable($name, $realEnv[$name], 'Process') }
   Remove-Item -LiteralPath $sandbox -Recurse -Force -ErrorAction SilentlyContinue

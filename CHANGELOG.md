@@ -4,6 +4,25 @@ All notable changes to **Brew & Build**, an unofficial mod for T3 Code, are docu
 
 Versions read `v<T3 Code version>-mod.<number>`. Releases before `v0.1.15-mod.4` were private builds.
 
+## v0.1.16-mod.5 (2026-12-16)
+
+These changes apply to T3 Code 0.1.16. T3 Code 0.1.15 keeps working; its patch is unchanged, so the app changes below arrive with the T3 Code update.
+
+### Features
+- **Match provider display is on by default:** Claude limits read as % used and Antigravity limits as % left. It is turned on for everyone, including anyone who switched it off in mod.4. Turn it off in **Settings → General → Display** to choose one reading with **Show usage consumed**.
+- **A clearer Subscription quota popover:** each limit has its name, the clock time it resets and its percentage over a full-width bar.
+- **Quota bars in that popover turn amber from 75% used**, and red from 90% used.
+- **Faster rebuilds after an update:** two steps that changed nothing you see are skipped.
+- **A build log that shows where time goes:** `update.log` records each step with its duration, and the end of the output when a step fails.
+
+### Stability Fixes
+- The update button says **Waiting…** while another update task runs, and no longer claims to be building.
+- A build that never starts is stopped after 90 seconds, and a silent one after 2 minutes, with a message and a way to retry. It was 5 minutes.
+- A build that crashes now says it failed instead of staying on **Building mod**.
+- The update pill's icon no longer crowds its rounded edge.
+
+New text from the mod shows in English in every language.
+
 ## v0.1.16-mod.4 (2026-12-15)
 
 These changes apply to T3 Code 0.1.16. T3 Code 0.1.15 keeps working; its patch is unchanged, so the features below arrive with the T3 Code update.

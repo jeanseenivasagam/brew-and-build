@@ -78,9 +78,79 @@ function Get-Stamp {
   if (-not $script:Clock) { return '' }
   return '[{0:HH:mm:ss.fff} +{1,6:n1}s] ' -f (Get-Date), $script:Clock.Elapsed.TotalSeconds
 }
-function Write-Step([string] $Message) { Write-Host "$(Get-Stamp)==> $Message" -ForegroundColor Cyan }
+function Write-Step([string] $Message) {
+  Write-Host "$(Get-Stamp)==> $Message" -ForegroundColor Cyan
+  Switch-StepPhase $Message
+}
 function Write-Ok([string] $Message) { Write-Host "$(Get-Stamp)    $Message" -ForegroundColor Green }
 function Write-Note([string] $Message) { Write-Host "$(Get-Stamp)    $Message" -ForegroundColor Yellow }
+# --- Step log ----------------------------------------------------------------------------------
+# prepare writes what it does to update.log: when each phase started and ended, how long it took,
+# the exit code of each command, and the end of its output when one failed. finish appends to the
+# same file. A log that cannot be written must never stop an update.
+$script:StepLog = $null
+$script:LogRotated = $false
+function Write-LogLine([string] $Text) {
+  $line = '{0:yyyy-MM-dd HH:mm:ss.fff} {1}' -f (Get-Date), $Text
+  $log = $script:StepLog
+  # A check that finds nothing to build stays out of the file; the lines wait until a build starts.
+  if ($log -and -not $log.Open) { $log.Pending.Add($line); return }
+  Write-LogRaw $line
+}
+function Write-LogRaw([string] $Line) {
+  try {
+    if (-not $script:LogRotated) {
+      $script:LogRotated = $true
+      if ((Test-Path -LiteralPath $UpdateLog) -and (Get-Item -LiteralPath $UpdateLog).Length -gt 1MB) {
+        Move-Item -LiteralPath $UpdateLog -Destination "$UpdateLog.1" -Force
+      }
+    }
+    [IO.File]::AppendAllText($UpdateLog, ($Line + [Environment]::NewLine), (New-Object Text.UTF8Encoding($false)))
+  } catch {}
+}
+function Start-StepLog([string] $Label) {
+  $script:StepLog = [pscustomobject]@{
+    Label = $Label; Open = $false; Clock = [Diagnostics.Stopwatch]::StartNew()
+    Pending = New-Object Collections.Generic.List[string]; Done = New-Object Collections.Generic.List[string]
+    Phase = $null; PhaseClock = $null; PhaseStart = $null; PhaseExit = 0
+  }
+  Write-LogLine "=== $Label started (pid $PID)"
+}
+# Called when there is something to build: from here on the lines go to the file.
+function Open-StepLog {
+  $log = $script:StepLog
+  if (-not $log -or $log.Open) { return }
+  $log.Open = $true
+  foreach ($line in $log.Pending) { Write-LogRaw $line }
+  $log.Pending.Clear()
+}
+function Stop-StepPhase([string] $Outcome) {
+  $log = $script:StepLog
+  if (-not $log -or -not $log.Phase) { return }
+  $seconds = $log.PhaseClock.Elapsed.TotalSeconds
+  Write-LogLine ('END    {0} | start {1:HH:mm:ss.fff} | end {2:HH:mm:ss.fff} | {3:n1}s | exit {4} | {5}' -f $log.Phase, $log.PhaseStart, (Get-Date), $seconds, $log.PhaseExit, $Outcome)
+  $log.Done.Add(('{0} {1:n1}s' -f $log.Phase, $seconds))
+  $log.Phase = $null
+}
+function Switch-StepPhase([string] $Name) {
+  $log = $script:StepLog
+  if (-not $log) { return }
+  Stop-StepPhase 'ok'
+  $log.Phase = $Name
+  $log.PhaseStart = Get-Date
+  $log.PhaseClock = [Diagnostics.Stopwatch]::StartNew()
+  $log.PhaseExit = 0
+  Write-LogLine "START  $Name"
+}
+function Stop-StepLog([string] $Outcome) {
+  $log = $script:StepLog
+  if (-not $log) { return }
+  Stop-StepPhase $Outcome
+  Write-LogLine ('=== {0} {1} in {2:n1}s' -f $log.Label, $Outcome, $log.Clock.Elapsed.TotalSeconds)
+  if ($log.Done.Count -gt 0) { Write-LogLine "    phases: $($log.Done -join ', ')" }
+  $script:StepLog = $null
+}
+
 class ModError : Exception {
   [int] $ExitCode
   ModError([string] $Message, [int] $ExitCode) : base($Message) { $this.ExitCode = $ExitCode }
@@ -88,20 +158,40 @@ class ModError : Exception {
 
 function Stop-Mod([string] $Message, [int] $ExitCode = 1) { throw [ModError]::new($Message, $ExitCode) }
 
-# Runs a native command and fails on a non-zero exit code. Stderr is left alone on purpose:
-# redirecting it in Windows PowerShell 5.1 turns progress lines into errors.
+# Runs a native command and fails on a non-zero exit code. Stderr is merged into the output so the
+# end of it can go to update.log when the command fails. In Windows PowerShell 5.1 that only works
+# with errors set to Continue: under Stop, the first stderr line would end the script.
 function Invoke-Native {
   param([string] $Exe, [string[]] $Arguments, [string] $WorkingDirectory = $PWD.Path, [switch] $AllowFailure)
+  $tail = New-Object Collections.Generic.Queue[string]
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $savedPreference = $ErrorActionPreference
   Push-Location $WorkingDirectory
   try {
+    $ErrorActionPreference = 'Continue'
     # Out-Host shows the output without returning it, so callers only get the exit code.
-    & $Exe @Arguments | Out-Host
+    & $Exe @Arguments 2>&1 | ForEach-Object {
+      $line = if ($_ -is [Management.Automation.ErrorRecord]) { $_.Exception.Message } else { "$_" }
+      $tail.Enqueue($line)
+      if ($tail.Count -gt 40) { [void] $tail.Dequeue() }
+      $line
+    } | Out-Host
     $code = $LASTEXITCODE
   } finally {
+    $ErrorActionPreference = $savedPreference
     Pop-Location
   }
+  $name = Split-Path $Exe -Leaf
+  $log = $script:StepLog
+  if ($log) {
+    Write-LogLine ('  CMD  {0} {1} | exit {2} | {3:n1}s' -f $name, ($Arguments -join ' '), $code, $clock.Elapsed.TotalSeconds)
+    if ($code -ne 0) {
+      $log.PhaseExit = $code
+      foreach ($line in $tail) { Write-LogLine "    | $line" }
+    }
+  }
   if ($code -ne 0 -and -not $AllowFailure) {
-    Stop-Mod "$(Split-Path $Exe -Leaf) $($Arguments -join ' ') failed (exit $code)."
+    Stop-Mod "$name $($Arguments -join ' ') failed (exit $code)."
   }
   return $code
 }
@@ -337,8 +427,20 @@ function Build-Bundles($Info) {
       }
     }
   }
-  Write-Step 'Regenerating translation catalogs'
-  Invoke-Native $vp @('run', 'i18n:generate') (Join-Path $RepoDir 'apps\web') | Out-Null
+  # The patch leaves the catalogs out, and upstream's own catalogs already hold every message the
+  # app ships. Generating adds the mod's few new messages with their English text as the value, which
+  # the app shows anyway for a message a catalog lacks. It costs about 10 seconds; "regenerateTranslations": "on"
+  # in config.json brings it back.
+  if ((Get-ConfigValue 'regenerateTranslations') -eq 'on') {
+    Write-Step 'Regenerating translation catalogs'
+    Invoke-Native $vp @('run', 'i18n:generate') (Join-Path $RepoDir 'apps\web') | Out-Null
+  } else {
+    if ($script:StepLog) { Write-LogLine 'Skipped translation catalogs (upstream catalogs are used as they are).' }
+  }
+  # Source maps are only for debugging the app in developer tools. "webSourceMaps": "on" in
+  # config.json keeps them.
+  if ((Get-ConfigValue 'webSourceMaps') -eq 'on') { Remove-Item Env:T3CODE_WEB_SOURCEMAP -ErrorAction SilentlyContinue }
+  else { $env:T3CODE_WEB_SOURCEMAP = '0' }
   Write-Step 'Building the desktop, server, and web bundles (JavaScript only, no native code)'
   Invoke-Native $vp @('run', 'build:desktop') $RepoDir | Out-Null
   $brand = if ($Info.version -match 'nightly') { 'nightly' } else { 'production' }
@@ -888,11 +990,23 @@ function Clear-PreparedUpdate {
   Remove-Item -LiteralPath $NextDir -Recurse -Force -ErrorAction SilentlyContinue
 }
 
+# Who holds prepare.lock, for the log and the message when the wait runs out.
+function Get-LockHolder {
+  try {
+    $stream = [IO.File]::Open($PrepareLockFile, 'Open', 'Read', 'ReadWrite')
+    try { $text = (New-Object IO.StreamReader($stream)).ReadToEnd().Trim() } finally { $stream.Dispose() }
+    $holderPid = [int] $text
+    $process = Get-Process -Id $holderPid -ErrorAction SilentlyContinue
+    if (-not $process) { return "process $holderPid, which is no longer running" }
+    return ('{0} (process {1}, running for {2:n0}s)' -f $process.ProcessName, $holderPid, ((Get-Date) - $process.StartTime).TotalSeconds)
+  } catch { return 'a process that could not be identified' }
+}
+
 # Returns the held lock, or $null when someone else kept it past the time allowed.
 function Lock-Prepare([int] $TimeoutSeconds) {
   New-Item -ItemType Directory -Force -Path (Split-Path $PrepareLockFile) | Out-Null
   $waiting = [Diagnostics.Stopwatch]::StartNew()
-  $said = 0
+  $said = -1
   while ($true) {
     try {
       $stream = [IO.File]::Open($PrepareLockFile, 'OpenOrCreate', 'ReadWrite', 'Read')
@@ -902,10 +1016,17 @@ function Lock-Prepare([int] $TimeoutSeconds) {
       $stream.Flush()
       return $stream
     } catch [IO.IOException] {
-      if ($waiting.Elapsed.TotalSeconds -ge $TimeoutSeconds) { return $null }
-      if ($waiting.Elapsed.TotalSeconds -ge $said + 60) {
-        $said += 60
-        Write-Host "    Still waiting for another build to finish..."
+      if ($waiting.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+        Write-LogLine "Gave up waiting for the prepare lock after $([int] $waiting.Elapsed.TotalSeconds)s; held by $(Get-LockHolder)"
+        return $null
+      }
+      # The first line tells the app it is waiting on someone; the later ones show it is still alive.
+      if ($TimeoutSeconds -gt 0 -and ($said -lt 0 -or $waiting.Elapsed.TotalSeconds -ge $said + 15)) {
+        $holder = Get-LockHolder
+        if ($said -lt 0) { Write-Step "Waiting for another build ($holder)" }
+        else { Write-Host "    Still waiting for another build: $holder" }
+        Write-LogLine "Waiting for the prepare lock ($([int] $waiting.Elapsed.TotalSeconds)s so far); held by $holder"
+        $said = [Math]::Max(0, [int] $waiting.Elapsed.TotalSeconds)
       }
       Start-Sleep -Milliseconds 500
     }
@@ -929,10 +1050,30 @@ function Invoke-Locked([scriptblock] $Action) {
   try { & $Action } finally { Unlock-Prepare $lock }
 }
 
+# The app gives up on a build that is silent for two minutes, so a lock held longer than that is
+# reported with its holder instead of waiting out half an hour.
 function Invoke-LockedPrepare {
-  $lock = Lock-Prepare 1800
-  if (-not $lock) { Stop-Mod 'Another update is still being prepared.' }
-  try { Invoke-Prepare } finally { Unlock-Prepare $lock }
+  Start-StepLog $(if ($Version) { "prepare $Version" } else { 'prepare' })
+  Switch-StepPhase 'Waiting for the prepare lock'
+  $lock = Lock-Prepare 180
+  if (-not $lock) {
+    $reason = "Another update is still being prepared by $(Get-LockHolder)."
+    Open-StepLog
+    Write-LogLine "FAILED $reason"
+    Stop-StepLog 'failed'
+    Stop-Mod $reason
+  }
+  try {
+    Invoke-Prepare
+    Stop-StepLog 'done'
+  } catch {
+    # A build that failed leaves its log; a check that failed says so in one line.
+    Open-StepLog
+    Write-LogLine "FAILED $($_.Exception.Message)"
+    if ($_.Exception -isnot [ModError]) { Write-LogLine "    $($_.ScriptStackTrace -replace "`r?`n", ' <- ')" }
+    Stop-StepLog 'failed'
+    throw
+  } finally { Unlock-Prepare $lock }
 }
 
 # True when prepare left a complete app for exactly this stock install.
@@ -949,9 +1090,12 @@ function Test-PreparedApp($Prepared, $Info) {
 # hold, not a failure.
 function Invoke-Prepare {
   # A bad release is reported on a mod-only check; it must not stop preparing a new T3 Code.
+  Switch-StepPhase 'Checking for a newer mod release'
   Get-LatestRelease -FailOnBadRelease:(-not $Version) | Out-Null
+  Switch-StepPhase 'Reading the installed T3 Code'
   $stockDir = Find-StockApp
   $info = Get-StockInfo $stockDir
+  Switch-StepPhase 'Deciding what to build'
   $target = if ($Version) { $Version.Trim().TrimStart('v') } else { $info.version }
   if ($target -notmatch '^[0-9A-Za-z.+-]+$') { Stop-Mod "Not a T3 Code version: $target" }
   $sourceDir = Get-SourceDir
@@ -1006,6 +1150,7 @@ function Invoke-Prepare {
   }
 
   Write-Output 'T3MOD_BUILDING'
+  Open-StepLog
   # A packed app stands on its own and stays offered until its replacement is complete. Anything
   # else is read from the build folder, which this run is about to rewrite.
   if (-not ($prepared -and $prepared.PSObject.Properties['stockFingerprint'])) {
@@ -1041,6 +1186,7 @@ function Invoke-Prepare {
     }
 
     # Everything is built: replace the previous staging. Without prepared.json nothing is offered.
+    Switch-StepPhase 'Replacing the staged build'
     Remove-Item -LiteralPath $PreparedFile -Force -ErrorAction SilentlyContinue
     Remove-Folder $PreparedPatchDir
     Move-Folder $newPatchDir $PreparedPatchDir
@@ -1135,7 +1281,7 @@ function Start-UpdatedModApp {
 function Invoke-Finish {
   # A log held open elsewhere must not stop an update whose app has already quit.
   $logging = $false
-  try { Start-Transcript -LiteralPath $UpdateLog -Force | Out-Null; $logging = $true } catch {}
+  try { Start-Transcript -LiteralPath $UpdateLog -Append -Force | Out-Null; $logging = $true } catch {}
   $busy = Enter-Busy
   Set-Location -LiteralPath $Root
   $script:Clock = [Diagnostics.Stopwatch]::StartNew()

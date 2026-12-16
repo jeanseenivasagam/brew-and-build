@@ -123,7 +123,7 @@ Your own messages are never paused. When it pauses, choose **Hand off**, or **Re
 
 ## Subscription quota
 
-The bar shows how much of the selected account's limit is left and when it resets (or how much is used, if **Usage → Limits** is set to show that, or if **Match provider display** in **Settings → General** is on, which reads Claude as % used and Antigravity as % left). Click it for every limit window. The bars are green until 20% is left, amber at 20% or less, and red at 10% or less. A limit that is 98% used or more turns to foam.
+The bar shows where the selected account stands against its limit and when that resets. **Match provider display** in **Settings → General** is on by default and reads Claude as % used and Antigravity as % left; turn it off to choose one reading with **Show usage consumed**. Click the chip for every limit window, each with its reset time over a full-width bar. The bars are green until 75% is used, amber from there, and red at 90% used or more. A limit that is 98% used or more turns to foam.
 
 The numbers are read again after a turn ends, when you open them, and when you switch accounts, at most about once a minute. **Updated … ago** shows how old they are. Google's figure for Antigravity can move by a point on its own.
 

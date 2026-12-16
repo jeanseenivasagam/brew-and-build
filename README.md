@@ -54,7 +54,7 @@ Pauses background work that no person started once the context or turn limit is 
 </p>
 
 ### Costs and quota
-What each project and thread used, plus how much of your Claude or Antigravity limit is left and when it resets. [Costs →](docs/features.md#cost-by-project) · [Quota →](docs/features.md#subscription-quota)
+What each project and thread used, plus where your Claude or Antigravity limit stands and when it resets. [Costs →](docs/features.md#cost-by-project) · [Quota →](docs/features.md#subscription-quota)
 
 <br>
 

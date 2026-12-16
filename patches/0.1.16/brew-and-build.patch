@@ -1,15 +1,15 @@
-From c70f6960ded9008d67df3f4d774b95ceb82dd0af Mon Sep 17 00:00:00 2001
+From 19ae55146005dc8625454c8887dda04b1ffdb801 Mon Sep 17 00:00:00 2001
 From: Jean Rae Seenivasagam
  <360960584+jeanseenivasagam@users.noreply.github.com>
-Date: Wed, 16 Dec 2026 00:04:36 +0800
+Date: Wed, 16 Dec 2026 08:52:39 +0800
 Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
 
 ---
  apps/desktop/src/app/DesktopEnvironment.ts    |   1 +
- .../src/updates/DesktopUpdates.test.ts        | 290 +++++++-
- apps/desktop/src/updates/DesktopUpdates.ts    | 379 ++++++++++-
- apps/desktop/src/updates/ModUpdates.test.ts   | 223 +++++++
- apps/desktop/src/updates/ModUpdates.ts        | 399 +++++++++++
+ .../src/updates/DesktopUpdates.test.ts        | 329 +++++++++-
+ apps/desktop/src/updates/DesktopUpdates.ts    | 502 +++++++++++++-
+ apps/desktop/src/updates/ModUpdates.test.ts   | 252 +++++++
+ apps/desktop/src/updates/ModUpdates.ts        | 454 +++++++++++++
  .../desktop/src/updates/updatesTestHarness.ts |   9 +-
  apps/desktop/src/window/DesktopWindow.ts      |   2 +
  .../wireTransferBenchmark.integration.test.ts |   4 +
@@ -92,8 +92,8 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../chat/ThemeModeToggle.browser.test.tsx     |  86 +++
  .../src/components/chat/ThemeModeToggle.tsx   | 110 ++++
  .../components/chat/ThreadDetailsUsage.tsx    |  40 +-
- .../chat/ThreadQuotaChip.browser.test.tsx     | 112 ++++
- .../src/components/chat/ThreadQuotaChip.tsx   | 244 +++++++
+ .../chat/ThreadQuotaChip.browser.test.tsx     | 134 ++++
+ .../src/components/chat/ThreadQuotaChip.tsx   | 253 +++++++
  .../components/chat/ThreadRecoveryMenu.tsx    | 109 +++
  .../chat/ThreadRelationshipIcon.tsx           |   1 +
  .../chat/ThreadTelemetryAnnouncer.tsx         |  32 +
@@ -111,8 +111,8 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../src/components/chat/useComposerSend.ts    |   7 +
  .../components/chat/useThreadLifecycle.tsx    |   7 +-
  .../src/components/chat/useThreadRecovery.ts  | 145 ++++
- .../components/desktopUpdate.logic.test.ts    | 176 ++++-
- .../web/src/components/desktopUpdate.logic.ts | 208 +++++-
+ .../components/desktopUpdate.logic.test.ts    | 196 +++++-
+ .../web/src/components/desktopUpdate.logic.ts | 220 ++++++-
  .../src/components/desktopUpdate.toast.tsx    |  99 ++-
  .../src/components/onboarding/WelcomePage.tsx |   4 +-
  .../components/settings/AddAccountDialog.tsx  | 144 ++++
@@ -123,11 +123,12 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  .../ProviderModelsSection.browser.test.tsx    | 179 ++++-
  .../settings/ProviderModelsSection.tsx        |  52 +-
  .../settings/ProviderSettingsPanel.tsx        |  49 ++
- .../components/settings/SettingsPanels.tsx    | 216 +++++-
+ .../components/settings/SettingsPanels.tsx    | 219 ++++++-
  .../src/components/settings/ThemeSettings.tsx |   2 +
  .../src/components/settings/settingsSearch.ts |  30 +
  .../src/components/sidebar/SidebarChrome.tsx  |  64 +-
  .../components/sidebar/SidebarThreadRow.tsx   |   3 +
+ .../sidebar/SidebarUpdateCapsule.tsx          |   5 +
  .../SidebarUpdatePill.browser.test.tsx        | 175 ++++-
  .../components/sidebar/SidebarUpdatePill.tsx  | 220 ++++++-
  .../web/src/components/ui/standalone-page.tsx |  10 +-
@@ -148,6 +149,7 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  apps/web/src/themeBoot.test.ts                |  10 +-
  apps/web/src/themePalette.ts                  |  11 +-
  apps/web/src/themeReveal.ts                   |  44 ++
+ apps/web/src/timestampFormat.ts               |  16 +
  apps/web/vite.config.ts                       |   3 +-
  docs/user/README.md                           |   1 +
  docs/user/appearance.md                       |   6 +
@@ -166,11 +168,11 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  packages/contracts/src/brewOrchestrator.ts    |  44 ++
  .../contracts/src/clientRpcPermissions.ts     |   1 +
  packages/contracts/src/index.ts               |   1 +
- packages/contracts/src/ipc.ts                 |  39 ++
+ packages/contracts/src/ipc.ts                 |  41 ++
  packages/contracts/src/orchestrationV2.ts     |   2 +
  packages/contracts/src/providerRuntime.ts     |   2 +
  packages/contracts/src/rpc.ts                 |  26 +-
- packages/contracts/src/settings.ts            |  31 +
+ packages/contracts/src/settings.ts            |  32 +
  packages/contracts/src/usage.ts               |  48 ++
  .../provider-core/src/server/pathExpansion.ts |   2 +-
  packages/shared/package.json                  |   8 +
@@ -181,7 +183,7 @@ Subject: [PATCH] Brew & Build: unofficial mod for T3 Code 0.1.16
  packages/shared/src/themePalettes.ts          | 119 ++++
  packages/shared/src/usageLimits.test.ts       |  23 +
  packages/shared/src/usageLimits.ts            |  13 +-
- 176 files changed, 12041 insertions(+), 224 deletions(-)
+ 178 files changed, 12377 insertions(+), 224 deletions(-)
  create mode 100644 apps/desktop/src/updates/ModUpdates.test.ts
  create mode 100644 apps/desktop/src/updates/ModUpdates.ts
  create mode 100644 apps/server/src/orchestration-v2/AutoGuardService.test.ts
@@ -258,7 +260,7 @@ index d012b5afe6f345f95bcd352f007e30dd00cf76d7..fa636c750a6ba34d3795087f9d90fdb0
        path.join(input.dirname, "../prod-resources", fileName),
        path.join(resourcesPath, "resources", fileName),
 diff --git a/apps/desktop/src/updates/DesktopUpdates.test.ts b/apps/desktop/src/updates/DesktopUpdates.test.ts
-index b063933156379aea475233cccc27ac4d248a87bd..d4a76a87ee7902ecc8bd4aa28778b7b180e69c8b 100644
+index b063933156379aea475233cccc27ac4d248a87bd..d26204ff87d0fe051a83be9e35a6a2f8762ff52c 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.test.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.test.ts
 @@ -1,4 +1,4 @@
@@ -283,7 +285,7 @@ index b063933156379aea475233cccc27ac4d248a87bd..d4a76a87ee7902ecc8bd4aa28778b7b1
  import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
  
  const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
-@@ -828,3 +830,289 @@ describe("DesktopUpdates under a managed policy", () => {
+@@ -828,3 +830,328 @@ describe("DesktopUpdates under a managed policy", () => {
      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
    });
  });
@@ -327,9 +329,14 @@ index b063933156379aea475233cccc27ac4d248a87bd..d4a76a87ee7902ecc8bd4aa28778b7b1
 +            const result = yield* updates.install;
 +            assert.isFalse(result.accepted);
 +            assert.equal(start.mock.calls.length, 0);
++            // Another prepare holds the staged build: the pill waits instead of claiming to build.
++            assert.equal(result.state.mod?.phase, "preparing");
++            assert.isTrue(result.state.mod?.waiting);
 +            yield* flushCallbacks;
 +            yield* flushCallbacks;
 +            assert.equal(prepareCalls.length, 2);
++            assert.equal((yield* updates.getState).mod?.phase, "ready");
++            assert.isUndefined((yield* updates.getState).mod?.waiting);
 +          }).pipe(Effect.provide(harness.layer));
 +        }),
 +      ),
@@ -369,6 +376,40 @@ index b063933156379aea475233cccc27ac4d248a87bd..d4a76a87ee7902ecc8bd4aa28778b7b1
 +            yield* flushCallbacks;
 +            assert.deepEqual(checkOnly, [true, false]);
 +            assert.equal((yield* updates.getState).mod?.phase, "ready");
++          }).pipe(Effect.provide(harness.layer));
++        }),
++      ),
++    ).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks())));
++  });
++
++  it.effect("ends a mod build that crashes as blocked instead of leaving it on Building", () => {
++    vi.spyOn(ModUpdates, "appendModUpdateLog").mockReturnValue(undefined);
++    vi.spyOn(ModUpdates, "runModPrepare").mockImplementation(
++      async (_cli, version, current, _onProgress, options) => {
++        if (options?.checkOnly !== true) throw new Error("spawn exploded");
++        return { phase: "available", version: version ?? current, message: null };
++      },
++    );
++
++    return withModCli(
++      "C:\\mod\\t3-mod.ps1",
++      Effect.scoped(
++        Effect.gen(function* () {
++          const harness = makeHarness({ platform: "win32" });
++          yield* Effect.gen(function* () {
++            const updates = yield* DesktopUpdates.DesktopUpdates;
++            yield* updates.configure;
++            harness.emit("update-downloaded", { version: "1.2.4" });
++            yield* flushCallbacks;
++            yield* flushCallbacks;
++            assert.equal((yield* updates.getState).mod?.phase, "available");
++
++            yield* updates.download;
++            yield* flushCallbacks;
++            yield* flushCallbacks;
++            const mod = (yield* updates.getState).mod;
++            assert.equal(mod?.phase, "blocked");
++            assert.include(mod?.message ?? "", "stopped unexpectedly");
 +          }).pipe(Effect.provide(harness.layer));
 +        }),
 +      ),
@@ -574,7 +615,7 @@ index b063933156379aea475233cccc27ac4d248a87bd..d4a76a87ee7902ecc8bd4aa28778b7b1
 +  );
 +});
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c5751e36c 100644
+index d7202a50c9df38722a365cf200071abcded51bd5..c1158fdcb4977cc86090edf69dd63239f2dd4938 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
 @@ -3,6 +3,7 @@ import {
@@ -610,16 +651,22 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
  import {
    normalizeDesktopUpdateReleaseNotes,
    releaseNotesOfOfferedVersion,
-@@ -67,6 +72,8 @@ const CHANNEL_CHANGE_RETRIES = 30;
+@@ -67,7 +72,14 @@ const CHANNEL_CHANGE_RETRIES = 30;
  const AUTO_UPDATE_STARTUP_DELAY = "15 seconds";
  const AUTO_UPDATE_POLL_INTERVAL = "1 hour";
  const AUTO_UPDATE_RETRY_DELAY = "2 minutes";
 +// A mod release is rarely urgent, and building it waits for a click anyway.
 +const MOD_PATCH_POLL_INTERVAL = "6 hours";
  const UPDATE_CHECK_WAIT = Duration.seconds(90);
++// A check holds the build slot for a few seconds and a hung one is stopped after two minutes, so a
++// build that has waited longer than this is stuck behind something, and says so.
++const PREPARE_SLOT_WAIT_LIMIT = Duration.seconds(150);
++const PREPARE_SLOT_REPORT_AFTER = Duration.seconds(3);
++const PREPARE_SLOT_REPORT_EVERY = Duration.seconds(30);
  // The Windows installer can take over a minute to replace the app (Defender scans the payload), and
  // an old-version launch in that window is not a failed install.
-@@ -447,16 +454,76 @@ export const make = Effect.gen(function* () {
+ const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
+@@ -447,16 +459,76 @@ export const make = Effect.gen(function* () {
    // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
    const stateMutex = yield* Semaphore.make(1);
  
@@ -702,7 +749,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
  
    const updateState = (
      f: (state: DesktopUpdateState) => DesktopUpdateState,
-@@ -926,6 +993,31 @@ export const make = Effect.gen(function* () {
+@@ -926,6 +998,31 @@ export const make = Effect.gen(function* () {
      { discard: true },
    );
  
@@ -734,7 +781,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
    const recoverFailedInstall = Effect.fn("desktop.updates.recoverFailedInstall")(function* (
      message: string,
    ) {
-@@ -935,6 +1027,7 @@ export const make = Effect.gen(function* () {
+@@ -935,6 +1032,7 @@ export const make = Effect.gen(function* () {
          : ([false, activeAction] as const),
      );
      if (!ownsRecovery) return;
@@ -742,7 +789,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
  
      yield* Ref.set(desktopState.quitting, false);
      yield* removeUpdateRestartMarker;
-@@ -988,6 +1081,12 @@ export const make = Effect.gen(function* () {
+@@ -988,6 +1086,12 @@ export const make = Effect.gen(function* () {
                (state.status === "error" &&
                  (state.errorContext === null || state.errorContext === "install"));
              if (!hasInstallableDownload) return "refused" as const;
@@ -755,7 +802,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
              return (yield* tryStartUpdateAction("install"))
                ? ("admitted" as const)
                : ("refused" as const);
-@@ -1024,9 +1123,13 @@ export const make = Effect.gen(function* () {
+@@ -1024,9 +1128,13 @@ export const make = Effect.gen(function* () {
              ],
              { concurrency: "unbounded" },
            );
@@ -770,7 +817,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
            });
            return { accepted: true, completed: false, failed: false };
          }).pipe(
-@@ -1081,6 +1184,21 @@ export const make = Effect.gen(function* () {
+@@ -1081,6 +1189,21 @@ export const make = Effect.gen(function* () {
    const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
      expectedVersion?: string,
    ) {
@@ -792,7 +839,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
      if (yield* Ref.get(desktopState.quitting)) {
        return {
          accepted: false,
-@@ -1154,6 +1272,178 @@ export const make = Effect.gen(function* () {
+@@ -1154,6 +1277,286 @@ export const make = Effect.gen(function* () {
      };
    });
  
@@ -807,6 +854,17 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
 +    );
 +
 +  const prepareLock = yield* Semaphore.make(1);
++  // Who holds the build slot, so a wait can say what it is waiting for.
++  const prepareHolderRef = yield* Ref.make<
++    Option.Option<{ readonly label: string; readonly version: string; readonly sinceMs: number }>
++  >(Option.none());
++  const currentEpochMillis = DateTime.now.pipe(Effect.map(DateTime.toEpochMillis));
++  const describePrepareHolder = Effect.gen(function* () {
++    const holder = yield* Ref.get(prepareHolderRef);
++    if (Option.isNone(holder)) return "nothing that could be identified";
++    const heldForSeconds = Math.round(((yield* currentEpochMillis) - holder.value.sinceMs) / 1000);
++    return `a ${holder.value.label} for ${holder.value.version} (${heldForSeconds}s)`;
++  });
 +  const autoDownloaded = new Set<string>();
 +  const autoPrepared = new Set<string>();
 +  const prepareMod = (
@@ -814,10 +872,63 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
 +    version: string | undefined,
 +    options?: { readonly force?: boolean; readonly build?: boolean },
 +  ) =>
-+    prepareLock.withPermits(1)(
++    Effect.scoped(
 +      Effect.gen(function* () {
 +        const target = version ?? environment.appVersion;
-+        if (yield* offChannel(version)) return;
++        const isBuild = options?.build === true;
++        // Until the slot is ours the pill says it is waiting, not building.
++        const acquired = yield* Ref.make(false);
++        if (isBuild) {
++          yield* Effect.gen(function* () {
++            yield* Effect.sleep(PREPARE_SLOT_REPORT_AFTER);
++            while (!(yield* Ref.get(acquired))) {
++              const heldBy = yield* describePrepareHolder;
++              yield* logUpdaterWarning("a mod build is waiting for the build slot", {
++                version: target,
++                heldBy,
++              });
++              ModUpdates.appendModUpdateLog(cli, `Waiting for the build slot, held by ${heldBy}.`);
++              yield* Effect.sleep(PREPARE_SLOT_REPORT_EVERY);
++            }
++          }).pipe(Effect.forkScoped);
++        }
++        const slot = Semaphore.takeScoped(prepareLock, 1);
++        if (isBuild) {
++          const got = yield* slot.pipe(Effect.timeoutOption(PREPARE_SLOT_WAIT_LIMIT));
++          if (Option.isNone(got)) {
++            const heldBy = yield* describePrepareHolder;
++            yield* logUpdaterError("a mod build gave up waiting for the build slot", {
++              version: target,
++              heldBy,
++            });
++            ModUpdates.appendModUpdateLog(
++              cli,
++              `FAILED the build never started: the build slot was held by ${heldBy} for over ${Duration.toSeconds(PREPARE_SLOT_WAIT_LIMIT)}s.`,
++            );
++            yield* setModUpdate({
++              phase: "blocked",
++              version: target,
++              message: `Another update task (${heldBy}) kept the build from starting. Try again in a moment.`,
++            });
++            return;
++          }
++        } else {
++          yield* slot;
++        }
++        yield* Ref.set(acquired, true);
++        const sinceMs = yield* currentEpochMillis;
++        yield* Ref.set(
++          prepareHolderRef,
++          Option.some({ label: isBuild ? "build" : "check", version: target, sinceMs }),
++        );
++        yield* Effect.addFinalizer(() => Ref.set(prepareHolderRef, Option.none()));
++        if (yield* offChannel(version)) {
++          // A build that was claimed must not leave the pill saying it is still running.
++          if (isBuild && (yield* Ref.get(modUpdateRef))?.version === target) {
++            yield* setModUpdate(undefined);
++          }
++          return;
++        }
 +        const known = yield* Ref.get(modUpdateRef);
 +        // A release is attempted once unless explicitly re-checked; retrying a blocked release
 +        // on every state publish causes an infinite prepare loop.
@@ -828,6 +939,19 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
 +          known.phase !== "preparing"
 +        ) {
 +          return;
++        }
++        if (isBuild) {
++          // The slot is ours: from here it really is building.
++          const startedAt = yield* currentIsoTimestamp;
++          yield* setModUpdate({
++            phase: "preparing",
++            version: target,
++            message: null,
++            stage: "Starting",
++            percent: null,
++            startedAt,
++            lastActivityAt: startedAt,
++          });
 +        }
 +        const context = yield* Effect.context<never>();
 +        const result = yield* Effect.promise(() =>
@@ -889,6 +1013,30 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
 +      }).pipe(Effect.withSpan("desktop.updates.prepareMod")),
 +    );
 +
++  // A build that dies or ends without a result must not leave the pill on "Building mod".
++  const failStuckBuild = (offered: string, reason: string) =>
++    Ref.get(modUpdateRef).pipe(
++      Effect.flatMap((mod) =>
++        mod?.phase === "preparing" && mod.version === offered
++          ? setModUpdate({ phase: "blocked", version: offered, message: reason })
++          : Effect.void,
++      ),
++    );
++  const guardBuild = (cli: string, offered: string) =>
++    Effect.catchCause((cause: Cause.Cause<never>) => {
++      if (Cause.hasInterruptsOnly(cause)) return Effect.void;
++      const detail = Cause.pretty(cause).slice(0, 1024);
++      ModUpdates.appendModUpdateLog(cli, `FAILED the build stopped unexpectedly: ${detail}`);
++      return logUpdaterError("mod build stopped unexpectedly", { detail }).pipe(
++        Effect.andThen(
++          failStuckBuild(
++            offered,
++            "The build stopped unexpectedly. Check update.log and try again.",
++          ),
++        ),
++      );
++    });
++
 +  // A release the mod cannot build yet must not hide a newer mod patch.
 +  const checkPatchWhileOnHold = (cli: string) =>
 +    Ref.get(updateStateRef).pipe(
@@ -908,13 +1056,20 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
 +    // Claimed in one step, so a double click starts one build.
 +    const claimed = yield* Ref.modify(modUpdateRef, (mod) =>
 +      mod?.phase === "available" && mod.version === offered
-+        ? [true, { phase: "preparing" as const, version: offered, message: null }]
++        ? [true, { phase: "preparing" as const, version: offered, message: null, waiting: true }]
 +        : [false, mod],
 +    );
 +    if (!claimed) return;
 +    yield* updateState((state) => state);
 +    yield* prepareMod(cli, version, { force: true, build: true }).pipe(
 +      Effect.andThen(checkPatchWhileOnHold(cli)),
++      guardBuild(cli, offered),
++      Effect.ensuring(
++        failStuckBuild(
++          offered,
++          "The build ended without a result. Check update.log and try again.",
++        ),
++      ),
 +      Effect.forkDetach,
 +    );
 +  });
@@ -971,7 +1126,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
    // A check can fire before the network is back, as right after a wake. It gets one retry.
    const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
      poller: DesktopUpdatePollerError["poller"],
-@@ -1384,6 +1674,43 @@ export const make = Effect.gen(function* () {
+@@ -1384,6 +1787,53 @@ export const make = Effect.gen(function* () {
      );
    });
  
@@ -1001,9 +1156,19 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
 +      phase: "preparing",
 +      version: version ?? environment.appVersion,
 +      message: null,
++      waiting: true,
 +    });
 +    // Queues behind a running prepare of ours, and the script waits for anyone else's.
-+    yield* prepareMod(modCli, version, { build: true }).pipe(Effect.forkDetach);
++    yield* prepareMod(modCli, version, { build: true }).pipe(
++      guardBuild(modCli, version ?? environment.appVersion),
++      Effect.ensuring(
++        failStuckBuild(
++          version ?? environment.appVersion,
++          "The build ended without a result. Check update.log and try again.",
++        ),
++      ),
++      Effect.forkDetach,
++    );
 +    return {
 +      accepted: false,
 +      completed: false,
@@ -1015,7 +1180,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
    return DesktopUpdates.of({
      getState: Ref.get(updateStateRef),
      isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
-@@ -1499,6 +1826,7 @@ export const make = Effect.gen(function* () {
+@@ -1499,6 +1949,7 @@ export const make = Effect.gen(function* () {
        });
  
        yield* startUpdatePollers;
@@ -1023,7 +1188,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
      }).pipe(Effect.withSpan("desktop.updates.configure")),
      setChannel: Effect.fn("desktop.updates.setChannel")(function* (
        nextChannel: DesktopUpdateChannel,
-@@ -1550,6 +1878,10 @@ export const make = Effect.gen(function* () {
+@@ -1550,6 +2001,10 @@ export const make = Effect.gen(function* () {
            ),
          );
  
@@ -1034,7 +1199,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
          const disabledReason = yield* resolveDisabledReason;
          yield* setState(yield* baseUpdateState(nextChannel, disabledReason));
  
-@@ -1579,12 +1911,39 @@ export const make = Effect.gen(function* () {
+@@ -1579,12 +2034,39 @@ export const make = Effect.gen(function* () {
          };
        }
        const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
@@ -1075,7 +1240,7 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
        const result = yield* downloadAvailableUpdate(true);
        return {
          accepted: result.accepted,
-@@ -1592,11 +1951,11 @@ export const make = Effect.gen(function* () {
+@@ -1592,11 +2074,11 @@ export const make = Effect.gen(function* () {
          state: yield* Ref.get(updateStateRef),
        };
      }).pipe(Effect.withSpan("desktop.updates.download")),
@@ -1091,10 +1256,10 @@ index d7202a50c9df38722a365cf200071abcded51bd5..88a4811844743931557bedd3be43ea0c
  });
 diff --git a/apps/desktop/src/updates/ModUpdates.test.ts b/apps/desktop/src/updates/ModUpdates.test.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..680320a087286174923adde45262b66fe526e6eb
+index 0000000000000000000000000000000000000000..9008156b84b73f49b7799178b55f76712a8b80c5
 --- /dev/null
 +++ b/apps/desktop/src/updates/ModUpdates.test.ts
-@@ -0,0 +1,223 @@
+@@ -0,0 +1,252 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- checks the signal file the splash watches.
 +import * as Effect from "effect/Effect";
 +import * as Fiber from "effect/Fiber";
@@ -1302,6 +1467,35 @@ index 0000000000000000000000000000000000000000..680320a087286174923adde45262b66f
 +  );
 +});
 +
++describe("runModPrepare first output", () => {
++  it.runIf(NodePath.sep === "\\")(
++    "blocks a build that never prints anything and says it did not start",
++    async () => {
++      const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3mod-first-"));
++      const root = NodePath.join(dir, "root");
++      NodeFS.mkdirSync(NodePath.join(root, "mod"), { recursive: true });
++      const script = NodePath.join(root, "mod", "t3-mod.ps1");
++      NodeFS.writeFileSync(script, "Start-Sleep -Seconds 30");
++      try {
++        const result = await runModPrepare(script, "0.1.14", "0.1.13", () => undefined, {
++          stallTimeoutMs: 30_000,
++          firstOutputTimeoutMs: 400,
++        });
++        assert.strictEqual(result?.phase, "blocked");
++        assert.include(result?.message ?? "", "did not start");
++        const log = NodeFS.readFileSync(NodePath.join(root, "update.log"), "utf8");
++        assert.include(log, "STALLED");
++      } finally {
++        try {
++          NodeFS.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
++        } catch {
++          // Windows can hold the killed child's cwd handle briefly.
++        }
++      }
++    },
++  );
++});
++
 +describe("isModPrepareRunning", () => {
 +  it("is true only while the lock's owner is alive", () => {
 +    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3mod-lock-"));
@@ -1320,10 +1514,10 @@ index 0000000000000000000000000000000000000000..680320a087286174923adde45262b66f
 +});
 diff --git a/apps/desktop/src/updates/ModUpdates.ts b/apps/desktop/src/updates/ModUpdates.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..d308dcd0ec3547b7b26d16356e3b89f63112c6a9
+index 0000000000000000000000000000000000000000..72fb3325c9c91e5490f77157703734e0489a2885
 --- /dev/null
 +++ b/apps/desktop/src/updates/ModUpdates.ts
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,454 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- `t3-mod` runs outside Effect as a raw Node child process.
 +// oxlint-disable effecttsgo/global-date -- wall-clock timestamps for progress heartbeats outside Effect.
 +// oxlint-disable effecttsgo/global-timers -- stall watchdog timer for the raw child process.
@@ -1348,7 +1542,10 @@ index 0000000000000000000000000000000000000000..d308dcd0ec3547b7b26d16356e3b89f6
 +const STAGE_PREFIX = "==> ";
 +const VERSION = /^[0-9A-Za-z.+-]+$/;
 +const ANSI_ESCAPE = /\u001b\[[0-9;]*[A-Za-z]/g;
-+const DEFAULT_PREPARE_STALL_TIMEOUT_MS = 5 * 60_000;
++// A build prints something at least every few seconds, and the slowest silent step measured is
++// about 10 s. Two minutes of silence is a hang; a build that says nothing at all for 90 s never started.
++const DEFAULT_PREPARE_STALL_TIMEOUT_MS = 120_000;
++const DEFAULT_PREPARE_FIRST_OUTPUT_TIMEOUT_MS = 90_000;
 +const ACTIVITY_EMIT_INTERVAL_MS = 5_000;
 +const PATCH_INCOMPATIBLE_EXIT_CODE = 3;
 +
@@ -1435,6 +1632,24 @@ index 0000000000000000000000000000000000000000..d308dcd0ec3547b7b26d16356e3b89f6
 +  }
 +}
 +
++const pad = (value: number, width = 2) => String(value).padStart(width, "0");
++
++/** One line in the mod's update.log, in the format `t3-mod` writes. Never throws. */
++export function appendModUpdateLog(cli: string, text: string): void {
++  try {
++    const now = new Date();
++    const stamp =
++      `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ` +
++      `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}.${pad(now.getMilliseconds(), 3)}`;
++    NodeFS.appendFileSync(
++      NodePath.join(NodePath.dirname(NodePath.dirname(cli)), "update.log"),
++      `${stamp} ${text}\r\n`,
++    );
++  } catch {
++    // A log that cannot be written must not hide the failure it describes.
++  }
++}
++
 +/** What `t3-mod prepare` reported; `undefined` means there is nothing to update. */
 +export function parseModPrepareOutput(
 +  output: string,
@@ -1511,20 +1726,33 @@ index 0000000000000000000000000000000000000000..d308dcd0ec3547b7b26d16356e3b89f6
 +  version: string | undefined,
 +  currentVersion: string,
 +  onProgress: (progress: ModPrepareProgress) => void,
-+  options?: { readonly stallTimeoutMs?: number; readonly checkOnly?: boolean },
++  options?: {
++    readonly stallTimeoutMs?: number;
++    readonly firstOutputTimeoutMs?: number;
++    readonly checkOnly?: boolean;
++  },
 +): Promise<DesktopModUpdate | undefined> {
 +  const target = version ?? currentVersion;
 +  if (!VERSION.test(target)) {
 +    return Promise.resolve({ phase: "blocked", version: target, message: "Unknown version." });
 +  }
 +  const stallTimeoutMs = options?.stallTimeoutMs ?? DEFAULT_PREPARE_STALL_TIMEOUT_MS;
++  // A check prints nothing until it is done, so only a build is held to the shorter first wait.
++  const firstOutputTimeoutMs =
++    options?.checkOnly === true
++      ? stallTimeoutMs
++      : Math.min(
++          options?.firstOutputTimeoutMs ?? DEFAULT_PREPARE_FIRST_OUTPUT_TIMEOUT_MS,
++          stallTimeoutMs,
++        );
 +  const args = [
 +    "prepare",
 +    ...(version === undefined ? [] : ["-Version", version]),
 +    ...(options?.checkOnly === true ? ["-CheckOnly"] : []),
 +  ];
 +  return new Promise((resolve) => {
-+    const child = spawnModCli(cli, args, { stdio: ["ignore", "pipe", "pipe"] });
++    let child: NodeChildProcess.ChildProcess | null = null;
++    let receivedOutput = false;
 +    // Builds print thousands of lines; only the end carries the result.
 +    let tail = "";
 +    let lineBuffer = "";
@@ -1559,38 +1787,46 @@ index 0000000000000000000000000000000000000000..d308dcd0ec3547b7b26d16356e3b89f6
 +
 +    const armStallTimer = () => {
 +      if (stallTimer !== null) clearTimeout(stallTimer);
-+      if (stallTimeoutMs <= 0) return;
++      const limitMs = receivedOutput ? stallTimeoutMs : firstOutputTimeoutMs;
++      if (limitMs <= 0) return;
 +      stallTimer = setTimeout(() => {
-+        if (NodePath.sep === "\\" && child.pid !== undefined) {
-+          NodeChildProcess.spawnSync("taskkill.exe", ["/T", "/F", "/PID", String(child.pid)], {
++        const pid = child?.pid;
++        if (NodePath.sep === "\\" && pid !== undefined) {
++          NodeChildProcess.spawnSync("taskkill.exe", ["/T", "/F", "/PID", String(pid)], {
 +            stdio: "ignore",
 +            windowsHide: true,
 +          });
 +        }
 +        try {
-+          child.kill();
++          child?.kill();
 +        } catch {
 +          // Process may have already exited.
 +        }
-+        const minutes = Math.max(1, Math.round(stallTimeoutMs / 60_000));
++        const seconds = Math.max(1, Math.round(limitMs / 1_000));
 +        const stageNote = currentStage ? ` during "${currentStage}"` : "";
++        const message = receivedOutput
++          ? `Build stalled: no output for ${seconds}s${stageNote}. Check update.log or retry.`
++          : `Build did not start: no output for ${seconds}s. Check update.log or retry.`;
++        appendModUpdateLog(cli, `STALLED ${message} The build process was stopped.`);
 +        finish({
 +          phase: "blocked",
 +          version: target,
-+          message: `Build stalled after ${minutes}m without progress${stageNote}. Check update.log or retry.`,
++          message,
 +          stage: currentStage,
 +          percent: currentPercent,
 +          startedAt,
 +          lastActivityAt: lastEmitAtMs > 0 ? new Date(lastEmitAtMs).toISOString() : startedAt,
 +        });
-+      }, stallTimeoutMs);
++      }, limitMs);
 +    };
 +
++    // Armed before the process exists, so a spawn that never returns still ends in an error.
 +    armStallTimer();
 +
 +    const keep = (chunk: Buffer) => {
 +      if (settled) return;
 +      const nowMs = Date.now();
++      receivedOutput = true;
 +      armStallTimer();
 +      const text = chunk.toString("utf8");
 +      tail = (tail + text).slice(-16_384);
@@ -1627,17 +1863,30 @@ index 0000000000000000000000000000000000000000..d308dcd0ec3547b7b26d16356e3b89f6
 +        emitProgress(nowMs);
 +      }
 +    };
++    try {
++      child = spawnModCli(cli, args, { stdio: ["ignore", "pipe", "pipe"] });
++    } catch (error) {
++      const reason = error instanceof Error ? error.message : String(error);
++      appendModUpdateLog(cli, `FAILED the build process could not be started: ${reason}`);
++      finish({
++        phase: "blocked",
++        version: target,
++        message: `The build could not be started: ${reason}`,
++      });
++      return;
++    }
 +    child.stdout?.on("data", keep);
 +    child.stderr?.on("data", keep);
-+    child.on("error", (error) =>
++    child.on("error", (error) => {
++      appendModUpdateLog(cli, `FAILED the build process reported an error: ${error.message}`);
 +      finish({
 +        phase: "blocked",
 +        version: target,
 +        message: error.message,
 +        stage: currentStage,
 +        percent: currentPercent,
-+      }),
-+    );
++      });
++    });
 +    child.on("close", (code) => {
 +      const parsed = parseModPrepareOutput(tail, code, target);
 +      if ((parsed?.phase === "ready" || parsed?.phase === "available") && parsed.message === null) {
@@ -8013,10 +8262,10 @@ index 661987ce51d3c934470eb1a1f125f32cde49bd1f..b593799616b923d080f76142f44450b9
    const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
 diff --git a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..82aa567792b3d4a4689ac65fe7380dfca270c118
+index 0000000000000000000000000000000000000000..c4aa0b8aa6005a98d68c690bef45b6cfcf51829c
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
-@@ -0,0 +1,112 @@
+@@ -0,0 +1,134 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The chip reads live environment state that a browser render cannot provide.
 +import "../../index.css";
 +
@@ -8043,9 +8292,31 @@ index 0000000000000000000000000000000000000000..82aa567792b3d4a4689ac65fe7380dfc
 +        ]}
 +      />,
 +    );
-+    await expect.element(page.getByText("2% left · Foam")).toBeVisible();
-+    await expect.element(page.getByText("3% left", { exact: true })).toBeVisible();
++    await expect.element(page.getByText("98% used · Foam")).toBeVisible();
++    await expect.element(page.getByText("97% used", { exact: true })).toBeVisible();
 +    expect(screen.container.querySelectorAll(".quota-foam")).toHaveLength(1);
++  });
++
++  it("turns amber from 75% used and shows the reset as a clock time", async () => {
++    await using screen = await render(
++      <QuotaRows
++        driver={ProviderDriverKind.make("claudeAgent")}
++        now={Date.parse("2099-12-06T00:00:00.000Z")}
++        windows={[
++          { id: "five_hour", kind: "session", label: "Session", usedPercent: 74 },
++          {
++            id: "seven_day",
++            kind: "weekly",
++            label: "Weekly",
++            usedPercent: 75,
++            resetsAt: "2099-12-09T21:00:00.000Z",
++          },
++        ]}
++      />,
++    );
++    await expect.element(page.getByText(/^Resets .*\d:\d{2}/)).toBeVisible();
++    expect(screen.container.querySelectorAll(".bg-success")).toHaveLength(1);
++    expect(screen.container.querySelectorAll(".bg-warning")).toHaveLength(1);
 +  });
 +
 +  it.each(["dark", "light"] as const)(
@@ -8131,27 +8402,29 @@ index 0000000000000000000000000000000000000000..82aa567792b3d4a4689ac65fe7380dfc
 +});
 diff --git a/apps/web/src/components/chat/ThreadQuotaChip.tsx b/apps/web/src/components/chat/ThreadQuotaChip.tsx
 new file mode 100644
-index 0000000000000000000000000000000000000000..52d032537d5c6cfb3146944c1632ab53b50c5b99
+index 0000000000000000000000000000000000000000..4abafbfc539f125cf0f2b98706a62365a33e533b
 --- /dev/null
 +++ b/apps/web/src/components/chat/ThreadQuotaChip.tsx
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,253 @@
 +import type { EnvironmentId, ServerProvider, ServerProviderUsageWindow } from "@t3tools/contracts";
 +import {
 +  remainingPercent,
++  resetCountdown,
 +  sortUsageWindows,
 +  usageLimitDisplayPercent,
 +} from "@t3tools/shared/usageLimits";
 +import { formatResetsIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 +import { T, useGT, useMessages } from "gt-react";
 +import { useNavigate } from "@tanstack/react-router";
-+import { Fragment, useEffect, useState } from "react";
++import { useEffect, useState } from "react";
 +
 +import { claudeProfileHomes } from "../../claudeProfiles";
 +import { useNowMinute } from "../../hooks/useNowMinute";
 +import { useStableCallback } from "../../hooks/useStableCallback";
-+import { useEnvironmentSettings } from "../../hooks/useSettings";
++import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 +import { cn } from "../../lib/utils";
 +import { serverEnvironment } from "../../state/server";
++import { formatResetClock } from "../../timestampFormat";
 +import { useAtomCommand } from "../../state/use-atom-command";
 +import { AddClaudeAccountDialog } from "../settings/AddClaudeAccountDialog";
 +import { Button } from "../ui/button";
@@ -8162,7 +8435,7 @@ index 0000000000000000000000000000000000000000..52d032537d5c6cfb3146944c1632ab53
 +/** From here a limit is spent, and its bar turns to beer foam. */
 +const FOAM_PERCENT = 98;
 +/** What is left of a limit, at or below which its bar reads as low, then as nearly empty. */
-+const LOW_PERCENT_LEFT = 20;
++const LOW_PERCENT_LEFT = 25;
 +const EMPTY_PERCENT_LEFT = 10;
 +
 +/** Colored by what is left, whichever way the bar fills. */
@@ -8192,7 +8465,7 @@ index 0000000000000000000000000000000000000000..52d032537d5c6cfb3146944c1632ab53
 +    .toSorted((a, b) => b.usedPercent - a.usedPercent)[0];
 +}
 +
-+/** One aligned row per limit: label, bar, percent left or used, reset countdown. */
++/** One block per limit: its name, reset time and percent over a full-width bar. */
 +export function QuotaRows(props: {
 +  readonly driver: ServerProvider["driver"];
 +  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
@@ -8200,10 +8473,11 @@ index 0000000000000000000000000000000000000000..52d032537d5c6cfb3146944c1632ab53
 +}) {
 +  const gt = useGT();
 +  const m = useMessages();
++  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
 +  // The same choice as Usage → Limits, so the two never read as different numbers.
 +  const showUsed = useShowUsed(props.driver);
 +  return (
-+    <div className="grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-3 gap-y-2 text-xs tabular-nums">
++    <div className="flex flex-col gap-3 text-xs tabular-nums">
 +      {props.windows.map((window) => {
 +        const used = Math.round(window.usedPercent);
 +        const left = remainingPercent(window);
@@ -8211,12 +8485,24 @@ index 0000000000000000000000000000000000000000..52d032537d5c6cfb3146944c1632ab53
 +        const percent = showUsed
 +          ? gt`${{ used: usageLimitDisplayPercent(left, true) }}% used`
 +          : gt`${{ left }}% left`;
++        const reset =
++          window.resetsAt && resetCountdown(window, props.now)?.kind === "in"
++            ? gt`Resets ${{ time: formatResetClock(window.resetsAt, timestampFormat, props.now) }}`
++            : formatResetsIn(window, props.now, m);
 +        return (
-+          <Fragment key={window.id}>
-+            <span className="min-w-0 truncate text-muted-foreground">{window.label}</span>
++          <div key={window.id} className="flex flex-col gap-1.5">
++            <div className="flex items-baseline justify-between gap-4">
++              <span className="min-w-0 truncate text-foreground">{window.label}</span>
++              <span className="flex shrink-0 items-baseline gap-2 whitespace-nowrap">
++                <span className="text-muted-foreground">{reset}</span>
++                <span className="font-medium text-foreground">
++                  {full ? gt`${{ percent }} · Foam` : percent}
++                </span>
++              </span>
++            </div>
 +            <span
 +              aria-hidden
-+              className="h-1.5 w-16 shrink-0 overflow-hidden rounded-full bg-muted-foreground/20"
++              className="h-1.5 w-full overflow-hidden rounded-full bg-muted-foreground/20"
 +            >
 +              <span
 +                className={cn("block h-full rounded-full", full ? "quota-foam" : barColor(left))}
@@ -8224,13 +8510,7 @@ index 0000000000000000000000000000000000000000..52d032537d5c6cfb3146944c1632ab53
 +                style={{ width: `${full ? 100 : usageLimitDisplayPercent(left, showUsed)}%` }}
 +              />
 +            </span>
-+            <span className="whitespace-nowrap text-end font-medium text-foreground">
-+              {full ? gt`${{ percent }} · Foam` : percent}
-+            </span>
-+            <span className="whitespace-nowrap text-end text-muted-foreground">
-+              {formatResetsIn(window, props.now, m) ?? ""}
-+            </span>
-+          </Fragment>
++          </div>
 +        );
 +      })}
 +    </div>
@@ -10388,10 +10668,10 @@ index 0000000000000000000000000000000000000000..ea5cdcea475d3f6e7d402c8cf68dad59
 +  };
 +}
 diff --git a/apps/web/src/components/desktopUpdate.logic.test.ts b/apps/web/src/components/desktopUpdate.logic.test.ts
-index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a8347c2fb11 100644
+index d30378a600032614796f0ea6909638c110851c49..e90e43e9e796830e4f42e32daed4146535033df9 100644
 --- a/apps/web/src/components/desktopUpdate.logic.test.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.test.ts
-@@ -1,11 +1,15 @@
+@@ -1,11 +1,16 @@
 -import { describe, expect, it } from "vite-plus/test";
 +import { describe, expect, it, vi } from "vite-plus/test";
  import type { DesktopUpdateState } from "@t3tools/contracts";
@@ -10400,6 +10680,7 @@ index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a83
 +  formatUpdateBuildActivity,
    getDesktopUpdateButtonTooltip,
    getDesktopUpdateActionError,
++  getModUpdateText,
    installDesktopUpdate,
 +  isDesktopUpdateButtonDisabled,
    resolveDesktopUpdateButtonAction,
@@ -10408,7 +10689,7 @@ index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a83
  } from "./desktopUpdate.logic";
  
  const baseState: DesktopUpdateState = {
-@@ -54,6 +58,7 @@ describe("desktop update button state", () => {
+@@ -54,6 +59,7 @@ describe("desktop update button state", () => {
        errorContext: "install",
        canRetry: true,
      };
@@ -10416,7 +10697,7 @@ index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a83
      const listeners = new Set<(state: DesktopUpdateState) => void>();
      const emit = (state: DesktopUpdateState) => listeners.forEach((listener) => listener(state));
      const install = installDesktopUpdate({
-@@ -71,12 +76,13 @@ describe("desktop update button state", () => {
+@@ -71,12 +77,13 @@ describe("desktop update button state", () => {
      void install.then(() => {
        settled = true;
      });
@@ -10432,7 +10713,7 @@ index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a83
      expect(listeners.size).toBe(0);
    });
  
-@@ -90,3 +96,167 @@ describe("desktop update button state", () => {
+@@ -90,3 +97,186 @@ describe("desktop update button state", () => {
      expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
    });
  });
@@ -10494,6 +10775,25 @@ index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a83
 +    } as const;
 +    expect(resolveDesktopUpdateButtonAction(modOnly)).toBe("install");
 +    expect(getDesktopUpdateButtonTooltip(modOnly)).toBe("Mod update ready. Click to restart.");
++  });
++
++  it("says waiting, not building, until the build slot is held", () => {
++    const waiting = {
++      ...baseState,
++      mod: { phase: "preparing" as const, version: "1.2.3", message: null, waiting: true },
++    };
++    expect(resolveDesktopUpdateProgress(waiting)).toEqual({
++      stage: "preparing",
++      label: "Waiting for another update task…",
++      shortLabel: "Waiting…",
++      detail: null,
++      percent: null,
++      startedAt: null,
++      lastActivityAt: null,
++    });
++    expect(getModUpdateText(waiting.mod, "1.2.0")).toBe(
++      "Waiting for another update task to finish…",
++    );
 +  });
 +
 +  it("reports progress for checking, downloading, and preparing mod updates", () => {
@@ -10601,7 +10901,7 @@ index d30378a600032614796f0ea6909638c110851c49..7db7584fd8030a11a552165785090a83
 +  });
 +});
 diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..4d994b2cc1d5baf396db1147051f52f6d067bf76 100644
+index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..8613e064eebf756e8c41a85a5b4b59eec8c906de 100644
 --- a/apps/web/src/components/desktopUpdate.logic.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.ts
 @@ -54,6 +54,11 @@ export function getDesktopUpdateReleaseHistoryUrl(
@@ -10642,7 +10942,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..4d994b2cc1d5baf396db1147051f52f6
      state.errorContext === null &&
      state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
    ) {
-@@ -204,11 +214,178 @@ export function getDesktopUpdateCardTitle(
+@@ -204,11 +214,190 @@ export function getDesktopUpdateCardTitle(
    return getDesktopUpdateButtonTooltip(state, resolve);
  }
  
@@ -10663,6 +10963,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..4d994b2cc1d5baf396db1147051f52f6
 +): string {
 +  const modOnly = mod.version === currentVersion;
 +  if (mod.phase === "preparing") {
++    if (mod.waiting) return resolve(msg("Waiting for another update task to finish…"));
 +    return modOnly
 +      ? resolve(msg("Building the mod update…"))
 +      : resolve(msg`Building the mod for T3 Code ${{ version: mod.version }}…`);
@@ -10735,6 +11036,17 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..4d994b2cc1d5baf396db1147051f52f6
 +  resolve: MessageResolver = m,
 +): DesktopUpdateProgress | null {
 +  if (!state) return null;
++  if (state.mod?.phase === "preparing" && state.mod.waiting) {
++    return {
++      stage: "preparing",
++      label: resolve(msg("Waiting for another update task…")),
++      shortLabel: resolve(msg("Waiting…")),
++      detail: null,
++      percent: null,
++      startedAt: null,
++      lastActivityAt: null,
++    };
++  }
 +  if (state.mod?.phase === "preparing") {
 +    const modOnly = state.mod.version === state.currentVersion;
 +    const percent =
@@ -10823,7 +11135,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..4d994b2cc1d5baf396db1147051f52f6
    return version
      ? resolve(
          msg`Install update ${{ version }} and restart T3 Code?
-@@ -229,6 +406,22 @@ export function getDesktopUpdateActionError(result: DesktopUpdateActionResult):
+@@ -229,6 +418,22 @@ export function getDesktopUpdateActionError(result: DesktopUpdateActionResult):
    return message.length > 0 ? message : null;
  }
  
@@ -10846,7 +11158,7 @@ index ad7a5432b4fd17c2c110a9b37e2cf271ba9d5fc7..4d994b2cc1d5baf396db1147051f52f6
  /**
   * macOS can refuse the restart after installUpdate resolves; the desktop then reports it as a
   * later state with errorContext "install". Success quits the app, so this never resolves then.
-@@ -245,13 +438,22 @@ export async function installDesktopUpdate(
+@@ -245,13 +450,22 @@ export async function installDesktopUpdate(
    const unsubscribe = bridge.onUpdateState((state) => {
      if (awaitingFailure && state.errorContext === "install") reportFailure(state);
    });
@@ -11831,7 +12143,7 @@ index f32cdc6737c1fa15803268657ec0a1ec771d9bfc..f50c869178b1b063d3cf930a72f2cc9b
              </ScrollArea>
            </div>
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index f6fa7382496c2198b297e319886bf4a08970eb92..db8c09b5a8aee8eabac07c087c6abebc8bb7bfaa 100644
+index f6fa7382496c2198b297e319886bf4a08970eb92..e280544c9b2c1350a1e97aba411e849cf4d4c6ae 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -8,7 +8,7 @@ import { PRIVACY_POLICY_URL } from "../../legalLinks";
@@ -11970,15 +12282,17 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..db8c09b5a8aee8eabac07c087c6abebc
  export function useSettingsRestore(onRestored?: () => void) {
    const messages = useMessages();
    const gt = useGT();
-@@ -545,6 +610,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -545,6 +610,9 @@ export function useSettingsRestore(onRestored?: () => void) {
        : []),
      ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
      ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
-+    ...(settings.usageLimitsMatchProvider ? [gt`Match provider display`] : []),
++    ...(settings.usageLimitsProviderStyle !== DEFAULT_UNIFIED_SETTINGS.usageLimitsProviderStyle
++      ? [gt`Match provider display`]
++      : []),
      ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
        ? [gt`Time format`]
        : []),
-@@ -579,6 +645,15 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -579,6 +647,15 @@ export function useSettingsRestore(onRestored?: () => void) {
      ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
        ? [gt`Snooze until limits reset`]
        : []),
@@ -11994,15 +12308,15 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..db8c09b5a8aee8eabac07c087c6abebc
      ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
        ? [gt`Snooze options`]
        : []),
-@@ -738,6 +813,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -738,6 +815,7 @@ export function useSettingsRestore(onRestored?: () => void) {
        mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
        language: DEFAULT_UNIFIED_SETTINGS.language,
        usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
-+      usageLimitsMatchProvider: DEFAULT_UNIFIED_SETTINGS.usageLimitsMatchProvider,
++      usageLimitsProviderStyle: DEFAULT_UNIFIED_SETTINGS.usageLimitsProviderStyle,
        timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
        notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
        inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
-@@ -766,6 +842,11 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -766,6 +844,11 @@ export function useSettingsRestore(onRestored?: () => void) {
        sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
        autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
        snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
@@ -12014,7 +12328,15 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..db8c09b5a8aee8eabac07c087c6abebc
        snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
        responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
        enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
-@@ -1197,6 +1278,37 @@ export function GeneralSettingsPanel() {
+@@ -1190,6 +1273,7 @@ export function GeneralSettingsPanel() {
+           control={
+             <Switch
+               checked={settings.usageLimitsShowUsed}
++              disabled={settings.usageLimitsProviderStyle}
+               onCheckedChange={(checked) =>
+                 updateSettings({ usageLimitsShowUsed: Boolean(checked) })
+               }
+@@ -1197,6 +1281,37 @@ export function GeneralSettingsPanel() {
              />
            }
          />
@@ -12027,13 +12349,13 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..db8c09b5a8aee8eabac07c087c6abebc
 +            </T>
 +          }
 +          resetAction={
-+            settings.usageLimitsMatchProvider !==
-+            DEFAULT_UNIFIED_SETTINGS.usageLimitsMatchProvider ? (
++            settings.usageLimitsProviderStyle !==
++            DEFAULT_UNIFIED_SETTINGS.usageLimitsProviderStyle ? (
 +              <SettingResetButton
 +                ariaLabel={gt`Reset provider matching to default`}
 +                onClick={() =>
 +                  updateSettings({
-+                    usageLimitsMatchProvider: DEFAULT_UNIFIED_SETTINGS.usageLimitsMatchProvider,
++                    usageLimitsProviderStyle: DEFAULT_UNIFIED_SETTINGS.usageLimitsProviderStyle,
 +                  })
 +                }
 +              />
@@ -12041,9 +12363,9 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..db8c09b5a8aee8eabac07c087c6abebc
 +          }
 +          control={
 +            <Switch
-+              checked={settings.usageLimitsMatchProvider}
++              checked={settings.usageLimitsProviderStyle}
 +              onCheckedChange={(checked) =>
-+                updateSettings({ usageLimitsMatchProvider: Boolean(checked) })
++                updateSettings({ usageLimitsProviderStyle: Boolean(checked) })
 +              }
 +              aria-label={gt`Match provider display`}
 +            />
@@ -12052,7 +12374,7 @@ index f6fa7382496c2198b297e319886bf4a08970eb92..db8c09b5a8aee8eabac07c087c6abebc
          <SettingsRow
            {...setting("language")}
            description={<T>System default follows your browser or OS language.</T>}
-@@ -2158,6 +2270,96 @@ export function ThreadsSettingsPanel() {
+@@ -2158,6 +2273,96 @@ export function ThreadsSettingsPanel() {
          />
        </SettingsSection>
  
@@ -12346,6 +12668,22 @@ index 7e908ea5122e5bc7f7f5bb5b200c9abc94ae0477..f0a905b18d2544bd29525a782cef46f8
                displayName={
                  providerEntry?.displayName ?? thread.runtime?.providerName ?? modelInstanceId
                }
+diff --git a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
+index edebcbe877d205a8cb8592382ac5f214e2e53553..e3b2df64d6fdcafccd1b2aa4c6b65520cb178657 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
+@@ -130,6 +130,11 @@ export function SidebarUpdateCapsule({
+           restartSeconds === null
+             ? "@min-[5rem]/sidebar-update:w-full"
+             : "@min-[12rem]/sidebar-update:w-full",
++          // Keeps the icon's badge clear of the curve; a text action brings its own padding.
++          view.action === null &&
++            (restartSeconds === null
++              ? "@min-[5rem]/sidebar-update:pr-1.5"
++              : "@min-[12rem]/sidebar-update:pr-1.5"),
+           view.tone === "slow" && "ring-1 ring-warning/40 ring-inset",
+           view.tone === "failed" && "ring-1 ring-destructive/40 ring-inset",
+         )}
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
 index ae3fa5fa6fb3a32b4ef4b68de212f6bf9e4e7fd6..05a229e5b0b24963d4c0241a0060a85e35d3570b 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
@@ -12544,7 +12882,7 @@ index ae3fa5fa6fb3a32b4ef4b68de212f6bf9e4e7fd6..05a229e5b0b24963d4c0241a0060a85e
 +  });
 +});
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..318289b066b3b53b69966fb04cf14e2b886a1ed3 100644
+index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..1d60d9efe336e8b059b5566e105e1f551a0c776a 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 @@ -3,7 +3,15 @@ import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
@@ -12708,7 +13046,7 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..318289b066b3b53b69966fb04cf14e2b
 +                  aria-valuemax={100}
 +                  aria-valuenow={updateProgress.percent ?? undefined}
 +                  className={cn(
-+                    "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end overflow-hidden rounded-full bg-sidebar-control-surface text-sidebar-foreground @min-[7rem]/sidebar-update:w-full",
++                    "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end overflow-hidden rounded-full bg-sidebar-control-surface text-sidebar-foreground @min-[7rem]/sidebar-update:w-full @min-[7rem]/sidebar-update:pr-1.5",
 +                    activity.isQuiet && "ring-1 ring-warning/50 ring-inset",
 +                  )}
 +                >
@@ -12799,7 +13137,7 @@ index bf95ddc2484ff00fb8da71ada3aa3ffa9a491888..318289b066b3b53b69966fb04cf14e2b
 +                  aria-disabled={isInteractionDisabled || undefined}
 +                  onClick={handleAction}
 +                  className={cn(
-+                    "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end overflow-hidden rounded-full bg-sidebar-control-surface outline-hidden ring-1 ring-inset transition-colors focus-visible:ring-2 focus-visible:ring-ring @min-[7rem]/sidebar-update:w-full",
++                    "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end overflow-hidden rounded-full bg-sidebar-control-surface outline-hidden ring-1 ring-inset transition-colors focus-visible:ring-2 focus-visible:ring-ring @min-[7rem]/sidebar-update:w-full @min-[7rem]/sidebar-update:pr-1.5",
 +                    isInteractionDisabled
 +                      ? "cursor-not-allowed opacity-70"
 +                      : "cursor-pointer hover:bg-sidebar-row-hover",
@@ -13445,7 +13783,7 @@ index 0000000000000000000000000000000000000000..6e21e42ea4b0d7d2f4915bc07296255f
 +}
 diff --git a/apps/web/src/components/usage/useShowUsed.ts b/apps/web/src/components/usage/useShowUsed.ts
 new file mode 100644
-index 0000000000000000000000000000000000000000..8a341d9c529f23c0dea7a3ae7bad83de25da704b
+index 0000000000000000000000000000000000000000..07dec456eae153b9fc6d4abc58473fc8ad45e205
 --- /dev/null
 +++ b/apps/web/src/components/usage/useShowUsed.ts
 @@ -0,0 +1,14 @@
@@ -13457,7 +13795,7 @@ index 0000000000000000000000000000000000000000..8a341d9c529f23c0dea7a3ae7bad83de
 +export function useShowUsed(driver: string | null | undefined): boolean {
 +  return useClientSettings((settings) =>
 +    usageLimitShowsUsed({
-+      matchProvider: settings.usageLimitsMatchProvider,
++      matchProvider: settings.usageLimitsProviderStyle,
 +      showUsed: settings.usageLimitsShowUsed,
 +      driver,
 +    }),
@@ -14015,6 +14353,33 @@ index 0000000000000000000000000000000000000000..f1c246d36ede78e9a5d806d33930e0e2
 +    delete root.dataset.themeReveal;
 +  });
 +}
+diff --git a/apps/web/src/timestampFormat.ts b/apps/web/src/timestampFormat.ts
+index f31acfb78f552540bce0d292222d198394261635..32fdc36b91cf888c0cbe34f376402ccf59ebee67 100644
+--- a/apps/web/src/timestampFormat.ts
++++ b/apps/web/src/timestampFormat.ts
+@@ -288,6 +288,22 @@ export function formatDayAwareTimestamp(
+   return `${formatNumericDate(date, messageDay.year === today.year, timeZone)} ${time}`;
+ }
+ 
++/** A reset's clock time: the time today, with the weekday this week, else with the date. */
++export function formatResetClock(
++  isoDate: string,
++  timestampFormat: TimestampFormat,
++  nowMs: number,
++): string {
++  const date = parseTimestampDate(isoDate);
++  if (!date) return "";
++  const days = calendarDay(date, undefined).index - calendarDay(new Date(nowMs), undefined).index;
++  return new Intl.DateTimeFormat(timestampLocale, {
++    ...getTimestampFormatOptions(timestampFormat, false),
++    ...(days <= 0 ? {} : days < 7 ? { weekday: "short" } : { month: "short", day: "numeric" }),
++    timeZone: "UTC",
++  }).format(wallClockAsUtc(date));
++}
++
+ /** `timeZone` overrides the system's current zone. */
+ export function formatUpcomingTimestamp(
+   isoDate: string,
 diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
 index 4ebff8349d55160ef31c4be31be07416fc7ef147..1c5bcf8b90e813944194b5d6e404c91ffece8885 100644
 --- a/apps/web/vite.config.ts
@@ -14876,10 +15241,10 @@ index 4f66988d03237196b5f385ca5eacc2710904ec18..24c43414da522bd0a99b0dfaacd89efc
  export * from "./resourceTelemetry.ts";
  export * from "./rpc.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 8a612b69f7b85eb55bbe2c486696656c3fe42382..72ad3d3d6c4010fa9fdea1346d3e04c460bdaa49 100644
+index 8a612b69f7b85eb55bbe2c486696656c3fe42382..25e2a4bf4cf1cd34d82a6b490a35521b84da1e79 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -299,6 +299,32 @@ export interface DesktopUpdateState {
+@@ -299,6 +299,34 @@ export interface DesktopUpdateState {
    channelBlockedByPolicy?: true;
    /** The check failed only because this build's track differs from the saved `channel`. */
    trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
@@ -14901,6 +15266,8 @@ index 8a612b69f7b85eb55bbe2c486696656c3fe42382..72ad3d3d6c4010fa9fdea1346d3e04c4
 +  readonly message: string | null;
 +  /** Blocked only because the patch does not fit `version` yet: a wait for the mod, not a failure. */
 +  readonly onHold?: boolean;
++  /** Preparing, but another update task holds the single build slot; nothing is building yet. */
++  readonly waiting?: boolean;
 +  /** Current build stage reported by `t3-mod prepare`, when preparing. */
 +  readonly stage?: string | null;
 +  /** Estimated 0–100 progress across build stages, or `null` when indeterminate. */
@@ -14912,7 +15279,7 @@ index 8a612b69f7b85eb55bbe2c486696656c3fe42382..72ad3d3d6c4010fa9fdea1346d3e04c4
  }
  
  export interface DesktopUpdateReleaseNote {
-@@ -344,6 +370,19 @@ export const DesktopUpdateStateSchema = Schema.Struct({
+@@ -344,6 +372,19 @@ export const DesktopUpdateStateSchema = Schema.Struct({
    notAppliedVersion: Schema.optionalKey(Schema.String),
    channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
    trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
@@ -15045,7 +15412,7 @@ index b8786c6630d0d58ff5f3298cf6b353f3cb69b287..540c0bee36a4c52e0f0be1337aea59a9
    WsWorkflowsGetDefinitionRpc,
    WsWorkflowsSaveDefinitionRpc,
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index e37a63ec8fa947fdf4a1a7de98a4b2dae1409ce7..f507f8f8d36c08bc6aef7d908eee6d9f9857ec7c 100644
+index e37a63ec8fa947fdf4a1a7de98a4b2dae1409ce7..886234dc95f42b623fc9812218aa50527d0b7c98 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
 @@ -115,6 +115,18 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
@@ -15067,15 +15434,16 @@ index e37a63ec8fa947fdf4a1a7de98a4b2dae1409ce7..f507f8f8d36c08bc6aef7d908eee6d9f
  export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
  export const MAX_SNOOZE_PRESETS = 8;
  export const SnoozePresetDay = Schema.Literals([
-@@ -443,6 +455,7 @@ export const ClientSettingsSchema = Schema.Struct({
+@@ -443,6 +455,8 @@ export const ClientSettingsSchema = Schema.Struct({
      Schema.withDecodingDefault(Effect.succeed("chat" as const)),
    ),
    usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
-+  usageLimitsMatchProvider: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
++  // Not mod.4's "usageLimitsMatchProvider": its stored false would override this default.
++  usageLimitsProviderStyle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
    effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
    loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
    loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-@@ -578,6 +591,10 @@ export const ClientSettingsSchema = Schema.Struct({
+@@ -578,6 +592,10 @@ export const ClientSettingsSchema = Schema.Struct({
      Schema.withDecodingDefault(Effect.succeed("status" as const)),
    ),
    screenReaderWindowTitle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -15086,7 +15454,7 @@ index e37a63ec8fa947fdf4a1a7de98a4b2dae1409ce7..f507f8f8d36c08bc6aef7d908eee6d9f
    // Retired Labs toggle. Still read as the default for the Usage item in threadDetailsItems.
    threadDetailsUsageEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
    // Sparse show/hide overrides for thread details card items. Missing ids use the client's
-@@ -1559,6 +1576,14 @@ export const ServerSettings = Schema.Struct({
+@@ -1559,6 +1577,14 @@ export const ServerSettings = Schema.Struct({
    ),
    idleCompaction: Schema.optionalKey(IdleCompactionMode),
    snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -15101,7 +15469,7 @@ index e37a63ec8fa947fdf4a1a7de98a4b2dae1409ce7..f507f8f8d36c08bc6aef7d908eee6d9f
    autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
    snoozePresets: SnoozePresetSettings.pipe(
      Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
-@@ -2295,6 +2320,9 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2295,6 +2321,9 @@ export const ServerSettingsPatch = Schema.Struct({
    sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
    autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
    snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
@@ -15111,15 +15479,15 @@ index e37a63ec8fa947fdf4a1a7de98a4b2dae1409ce7..f507f8f8d36c08bc6aef7d908eee6d9f
    snoozePresets: Schema.optionalKey(SnoozePresetSettings),
    hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
    hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
-@@ -2477,6 +2505,7 @@ export const ClientSettingsPatch = Schema.Struct({
+@@ -2477,6 +2506,7 @@ export const ClientSettingsPatch = Schema.Struct({
    chatWidth: Schema.optionalKey(ChatWidth),
    htmlPreviewWidth: Schema.optionalKey(HtmlPreviewWidth),
    usageLimitsShowUsed: Schema.optionalKey(Schema.Boolean),
-+  usageLimitsMatchProvider: Schema.optionalKey(Schema.Boolean),
++  usageLimitsProviderStyle: Schema.optionalKey(Schema.Boolean),
    effortDisplay: Schema.optionalKey(EffortDisplay),
    loadBalancingEnabled: Schema.optionalKey(Schema.Boolean),
    loadBalancingWeights: Schema.optionalKey(LoadBalancingWeights),
-@@ -2534,6 +2563,8 @@ export const ClientSettingsPatch = Schema.Struct({
+@@ -2534,6 +2564,8 @@ export const ClientSettingsPatch = Schema.Struct({
    toolCallVisibility: Schema.optionalKey(ToolCallVisibility),
    screenReaderAnnouncements: Schema.optionalKey(ScreenReaderAnnouncements),
    screenReaderWindowTitle: Schema.optionalKey(Schema.Boolean),

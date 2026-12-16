@@ -84,7 +84,7 @@ Use **Brew & Build (Mod)** in the Start Menu. You can pin it to the taskbar.
 
 - **One at a time.** The mod and the official app share a window profile. Quit one before opening the other.
 - **Same data.** Both use `~\.t3`, so your threads and projects appear in both. Settings that only the mod has are ignored by the official app.
-- **Language.** New labels from the mod show in English until they are translated.
+- **Language.** New labels from the mod show in English.
 
 ## What setup changes
 

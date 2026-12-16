@@ -77,7 +77,7 @@ One picture for every major feature. All of them use made-up projects and number
 
 <img src="images/quota-popover.png" alt="Quota" width="450">
 
-*Every limit window and when it resets. Green while there is room, amber at 20% left, red at 10%. Nearly spent turns to foam.*
+*Every limit window and when it resets. Claude reads as % used. Green while there is room, amber from 75% used, red from 90%. Nearly spent turns to foam.*
 
 <img src="images/usage-projects.png" alt="Cost by project" width="640">
 

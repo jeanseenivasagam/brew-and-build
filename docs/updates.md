@@ -7,7 +7,7 @@ While the mod is open, it checks this repository's latest GitHub Release every f
 1. Downloads the release zip.
 2. Checks it against the SHA-256 published with the release. A download that does not match is thrown away, and nothing changes.
 3. Asks before building. Choose **Build now**, or the update button, when your computer has a few minutes to spare.
-4. Builds the new version in the background. The update button shows the progress.
+4. Builds the new version in the background. The update button shows the progress, or **Waiting…** while another update task finishes first.
 5. Shows **Ready to update**. Choose **Update & Restart** when it suits you.
 
 <img src="images/update-building.png" alt="Update button showing build progress" width="260">

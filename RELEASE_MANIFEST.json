@@ -10,6 +10,22 @@
   },
   "releases": [
     {
+      "version": "v0.1.16-mod.5",
+      "date": "2026-12-16",
+      "features": [
+        "Claude limits read as % used and Antigravity as % left by default.",
+        "The quota popover shows each limit's reset time over a full-width bar, amber from 75% used.",
+        "Faster rebuilds after an update.",
+        "update.log records each build step and how long it took."
+      ],
+      "stabilityFixes": [
+        "The update button says Waiting while another update task runs.",
+        "A build that does not start or goes silent is stopped within 2 minutes and can be retried.",
+        "A crashed build says it failed instead of staying on Building mod.",
+        "The update pill's icon no longer crowds its edge."
+      ]
+    },
+    {
       "version": "v0.1.16-mod.4",
       "date": "2026-12-15",
       "features": [
