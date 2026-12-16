@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/jeanseenivasagam/brew-and-build/releases/latest/download/Brew-and-Build-Starter-Guide.pdf"><b>Starter Guide (PDF)</b></a>
+  <a href="docs/Brew-and-Build-Starter-Guide.pdf"><b>Starter Guide (PDF)</b></a>
 </p>
 
 ## Install
@@ -115,7 +115,7 @@ Brew & Build sends no usage analytics. The app still talks to the AI providers y
 
 | Guide | Covers |
 | --- | --- |
-| [Starter Guide (PDF)](https://github.com/jeanseenivasagam/brew-and-build/releases/latest/download/Brew-and-Build-Starter-Guide.pdf) | Install, daily use, and how to spend less |
+| [Starter Guide (PDF)](docs/Brew-and-Build-Starter-Guide.pdf) | Install, daily use, and how to spend less |
 | [Features](docs/features.md) | What each feature does and how to use it |
 | [Updates](docs/updates.md) | How updates arrive and how to turn them off |
 | [Troubleshooting](docs/troubleshooting.md) | Common problems and where the logs are |

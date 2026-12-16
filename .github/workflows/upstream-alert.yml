@@ -1,0 +1,44 @@
+# Opens an issue when T3 Code has a new stable release. Nightlies and prereleases are ignored.
+# Moving to it is still a manual job: see MAINTAINING.md in the maintainer's workspace.
+# GitHub turns scheduled workflows off after 60 days without repository activity.
+# Goes in .github/workflows/ of the Brew & Build repository, next to standalone/.
+name: Check for a new T3 Code release
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - name: Compare the latest stable release with the one we build from
+        run: |
+          set -euo pipefail
+          pinned="v$(node -p 'require("./standalone/upstream.json").version')"
+          # "latest" skips drafts and prereleases, so nightlies never show up here.
+          latest="$(gh api repos/pingdotgg/t3code/releases/latest --jq .tag_name)"
+          echo "Built from $pinned, latest stable is $latest."
+          [ "$latest" != "$pinned" ] || exit 0
+          title="New T3 Code release: $latest"
+          # A closed issue counts too: closing it means "seen".
+          seen="$(gh issue list --state all --limit 1000 --json title --jq '.[].title')"
+          if grep -Fxq -- "$title" <<<"$seen"; then
+            echo "Already reported."
+            exit 0
+          fi
+          gh issue create --title "$title" --body "T3 Code $latest is out. Brew & Build is built from $pinned.
+
+          Release notes: https://github.com/pingdotgg/t3code/releases/tag/$latest
+
+          Close this issue once you have moved to it, or if you want to skip it."
