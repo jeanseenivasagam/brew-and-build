@@ -1,6 +1,4 @@
 node_modules/
 *.log
-installer/target/
-dist/
-_archive/
-brag-output*/
+/upstream/
+/packages/

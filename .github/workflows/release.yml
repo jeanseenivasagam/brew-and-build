@@ -1,0 +1,134 @@
+# Builds Brew & Build for Windows. With "publish" ticked it also makes a DRAFT release; nobody gets
+# an update until you publish that draft by hand. See MAINTAINING.md.
+# Goes in .github/workflows/ of the Brew & Build repository, next to standalone/.
+name: Build Windows app
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, for example 1.1.0
+        required: true
+      publish:
+        description: Also make a draft release with the files
+        type: boolean
+        default: false
+      installer_only:
+        description: Keep only the installer, for a trial run
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ inputs.version }}
+      VPK_VERSION: 1.2.161
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: ${{ github.repository }}
+    steps:
+      - name: Check the inputs
+        shell: bash
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          INSTALLER_ONLY: ${{ inputs.installer_only }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Version must look like 1.2.3"; exit 1; }
+          [[ "$PUBLISH" != true || "$INSTALLER_ONLY" != true ]] || { echo "A release needs all the files; untick installer_only"; exit 1; }
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check out T3 Code at the pinned commit
+        shell: bash
+        run: |
+          pin() { node -p "require('./standalone/upstream.json').$1"; }
+          git init --quiet upstream
+          git -C upstream config core.longpaths true
+          git -C upstream config core.autocrlf false
+          git -C upstream fetch --quiet --depth 1 "$(pin repository)" "$(pin commit)"
+          git -C upstream checkout --quiet FETCH_HEAD
+          git -C upstream apply --index ../standalone/patches/brew-and-build.patch
+          git -C upstream apply --index ../standalone/standalone.patch
+
+      - uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: upstream/package.json
+          cache: false
+          run-install: false
+
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install dependencies
+        working-directory: upstream
+        run: vp install
+
+      - name: Rename to Brew & Build
+        working-directory: upstream
+        run: node ../standalone/rebrand.mjs .
+
+      - name: Build the app
+        working-directory: upstream
+        shell: bash
+        run: >-
+          vp run dist:desktop:artifact --platform win --target nsis --arch x64
+          --build-version "$VERSION" --output-dir "$RUNNER_TEMP/out" --keep-stage
+
+      - name: Check for leftover branding, then package
+        shell: bash
+        run: |
+          app=$(cygpath -m "$(ls -d "$TEMP"/t3code-desktop-win-stage-*/app/dist/win-unpacked)")
+          node standalone/brandcheck.mjs "$app" upstream upstream/scripts/node_modules
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          node standalone/pack.mjs "$app" "$VERSION" packages upstream
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: brew-and-build-${{ inputs.version }}
+          path: ${{ inputs.installer_only && 'packages/BrewAndBuild-win-Setup.exe' || 'packages/' }}
+          retention-days: 3
+          if-no-files-found: error
+
+  draft-release:
+    needs: windows
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Only this job may write to the repository. It runs no build code.
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: brew-and-build-${{ inputs.version }}
+          path: packages
+
+      - name: Make the draft release
+        shell: bash
+        run: |
+          files=(
+            packages/BrewAndBuild-win-Setup.exe
+            "packages/BrewAndBuild-$VERSION-full.nupkg"
+            packages/releases.win.json
+            packages/BrewAndBuild-win-Portable.zip
+          )
+          guide=docs/Brew-and-Build-Starter-Guide.pdf
+          [ ! -f "$guide" ] || files+=("$guide")
+          for file in "${files[@]}"; do (cd "$(dirname "$file")" && sha256sum "$(basename "$file")"); done > SHA256SUMS.txt
+          gh release create "v$VERSION" "${files[@]}" SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft \
+            --title "Brew & Build $VERSION" --notes-file standalone/release-notes.md

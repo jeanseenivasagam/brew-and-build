@@ -1,8 +1,23 @@
 # Changelog
 
-All notable changes to **Brew & Build**, an unofficial mod for T3 Code, are documented in this file.
+All notable changes to **Brew & Build** are documented in this file.
 
-Versions read `v<T3 Code version>-mod.<number>`. Releases before `v0.1.15-mod.4` were private builds.
+Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
+
+## 1.1.0 (2026-12-16)
+
+The first standalone release, and the official version of Brew & Build. Built from T3 Code 0.1.16.
+
+### Changed
+- **One installer.** Run `BrewAndBuild-win-Setup.exe` once. You no longer need T3 Code, Git or Vite+ to install, and nothing is built on your PC.
+- **Automatic updates.** New versions download in the background and install on **Restart now** or when you close the app.
+- **Its own data folder,** `%USERPROFILE%\.brewandbuild`, with a one-time copy of your T3 Code data on first start. `%USERPROFILE%\.t3` is only read.
+- **Its own name, icons and command** (`brewandbuild`).
+
+### Removed
+- Usage analytics. The app sends none.
+- T3 Connect, WSL and SSH remote environments.
+- The patch installer and the `t3-mod` command.
 
 ## v0.1.16-mod.5 (2026-12-16)
 

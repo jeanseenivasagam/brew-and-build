@@ -1,6 +1,6 @@
 # Features
 
-What Brew & Build adds on top of [T3 Code](https://github.com/pingdotgg/t3code). Pictures use sample data.
+What Brew & Build adds to the [T3 Code](https://github.com/pingdotgg/t3code) app it is built from. Pictures use sample data.
 
 ## All features in one place
 
@@ -139,7 +139,7 @@ Open **Usage**, choose **Cost** or **Tokens**, then set **Breakdown** to **Proje
 
 <img src="images/usage-projects.png" alt="Cost by project and thread" width="640">
 
-It counts work run in T3 Code threads only, so it can total less than your provider reports. A **+** after a cost means the real figure is higher: subagent work, some providers, and older turns have no token counts, and a model with no known price is not counted. Costs are estimates, not a bill.
+It counts work run in Brew & Build threads only, so it can total less than your provider reports. A **+** after a cost means the real figure is higher: subagent work, some providers, and older turns have no token counts, and a model with no known price is not counted. Costs are estimates, not a bill.
 
 ## More accounts and models
 
@@ -155,12 +155,12 @@ It counts work run in T3 Code threads only, so it can total less than your provi
 
 ## Draft & Malt theme
 
-A warm light and dark theme. The sun or moon button in a thread's header switches between them. **Settings → Appearance** has the themes and the paper grain strength (Off, Subtle, Medium).
+A warm light and dark theme. Choose **Draft & Malt** in **Settings → Appearance**, where you also set the paper grain strength (Off, Subtle, Medium). The sun or moon button in a thread's header switches between light and dark.
 
 ![Draft & Malt in light mode](images/app-light.png)
 
-![Theme settings](images/themes.png)
+<img src="images/theme-card.png" alt="The Draft &amp; Malt theme card" width="320">
 
 ## Updates in the app
 
-The mod updates itself and follows T3 Code releases. See [Updates](updates.md).
+Brew & Build updates itself. A new version downloads in the background and installs when you close the app, or right away with **Restart now**. **Settings → About** shows your version and the T3 Code release it is built from. See [Updates](updates.md).

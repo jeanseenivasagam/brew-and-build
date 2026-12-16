@@ -1,76 +1,40 @@
 # Troubleshooting
 
-Start with:
-
-```powershell
-t3-mod status
-t3-mod preflight
-```
-
-`status` shows what is installed and whether the mod is current. `preflight` checks the prerequisites and says what to run for anything missing. Neither changes anything.
-
-## The log
-
-```text
-%LOCALAPPDATA%\t3code-telemetry-mod\update.log
-```
-
-Paste that line into File Explorer's address bar. Each build writes its steps there with how long they took. Read it before sharing it: it contains your Windows user name in file paths.
-
 ## Installing
 
-**Windows protected your PC.** The setup program is not code-signed. Choose **More info → Run anyway**. To check the file first, compare `Get-FileHash .\BrewAndBuild-Setup.exe` with `SHA256SUMS.txt` on the release page.
+**Windows protected your PC.** The installer is not code-signed yet. Choose **More info**, then **Run anyway**. To check the file first, compare `Get-FileHash .\BrewAndBuild-win-Setup.exe` with `SHA256SUMS.txt` on the release page.
 
-**Git or Vite+ is "required" but I just installed it.** Open a new terminal, or close and reopen setup. Programs that were already open do not see new PATH entries.
+**The installer stays on the Brew & Build picture for several minutes.** If part of the install failed, the message about it can be hidden behind that picture. End `BrewAndBuild-win-Setup.exe` in Task Manager, then run it again.
 
-**T3 Code was not found.** Install the official app first. If it is in an unusual folder, pass it with `--app` or `-App` ([details](installation.md#t3-code-in-an-unusual-folder)).
+**It did not offer to copy my T3 Code data.** It asks only on first start, when `%USERPROFILE%\.t3` holds data and Brew & Build has none yet.
 
-**"This release is made for 0.1.16, 0.1.15: update T3 Code first."** Update the official app, then run setup again.
+## Updates
 
-**Setup could not finish.** Your T3 Code is unchanged. The window shows the last lines of the log; the full log is at the path above. Common causes are no internet connection, too little disk space, or antivirus holding a file. Run setup again after fixing the cause.
+**No update arrives.** Check that you can open the [latest release](https://github.com/jeanseenivasagam/brew-and-build/releases/latest), and that `T3CODE_DISABLE_AUTO_UPDATE` is not set. The app looks again every hour.
 
-<img src="images/setup-error.png" alt="Setup reporting a failure" width="440">
-
-**A silent install did nothing.** Check the exit code and the log.
-
-## Opening
-
-**"T3 Code is already open."** Quit the official app, including its tray icon, then open the mod again.
-
-**"T3 Code was updated to ..."** The official app updated itself. Run `t3-mod update`.
-
-**"The files of your installed T3 Code changed since the mod was built."** A repair, a reinstall, or another add-on that edits the app does this. Run `t3-mod update`. If you use other add-ons that change T3 Code, apply them first and rebuild the mod afterwards.
-
-**Windows says t3-mod is not recognized.** Open a new terminal after installing.
-
-## Updating
-
-**On hold** or **Build failed** are explained in [Updates](updates.md#on-hold-and-build-failed).
-
-**Build stalled** or **Build did not start.** The build printed nothing for two minutes (90 seconds before its first line), so the app stopped it. [The log](#the-log) names the step. Check your connection, then choose the button again or run `t3-mod update`.
-
-**The update button says Waiting.** Another update task holds the build. It starts when that one ends. After a few minutes it gives up and says what held it.
-
-**"Another update is still being prepared."** A background build is running. Wait for it to finish. If the message keeps coming back long after, a stuck build process is holding on: restart Windows and try again.
-
-**"failed its SHA-256 check".** The download was damaged or does not match what was published. It was thrown away. It will be tried again later; if it keeps happening, open an issue.
+**The mod never offers version 1.1.** The legacy mod does not update to the standalone app. [Move once](../README.md#coming-from-the-mod).
 
 ## Features
 
-**No telemetry bar.** Turn on **Settings → Threads → Token telemetry**. It is not on mobile.
+**No telemetry bar.** Turn on **Settings → Threads → Token telemetry**.
 
-**The countdown shows `--:--`.** No reply in this thread has reported its token use yet, so there is nothing to count from. It appears after a reply that does. Some providers never report it, and setting 5m or 60m does not change that.
+**The countdown shows `--:--`.** No reply in this thread has reported its token use yet. Some providers never report it.
 
-**No quota shown.** Sign in with `claude auth login` or `agy`, then reopen the mod. Some organization plans have no personal limit to show.
+**No quota shown.** Sign in with `claude auth login` or `agy`, then reopen the app. Some organization plans have no personal limit to show.
 
 **Background work stopped by itself.** That is probably [Auto-Guard](features.md#auto-guard). Click **Resume** in the composer.
 
-## Starting over
+## Logs
 
-```powershell
-t3-mod uninstall
-```
+| What | Where |
+| --- | --- |
+| The app and its agents | `%USERPROFILE%\.brewandbuild\userdata\logs` |
+| Installing and updating | `%LOCALAPPDATA%\velopack` |
 
-Then run setup again. Your official app and your threads are not touched.
+Logs contain your Windows user name in file paths. Read them before you share them.
 
-Report problems with the mod in this repository, not to the T3 Code project. If the problem also happens in the official app, report it [upstream](https://github.com/pingdotgg/t3code).
+## Removing it
+
+Uninstall **Brew & Build** in **Windows Settings → Apps**. Your data in `%USERPROFILE%\.brewandbuild` stays; delete that folder too if you want it gone.
+
+Report problems in this repository, not to the T3 Code project. If the problem also happens in T3 Code, report it [upstream](https://github.com/pingdotgg/t3code).
