@@ -2,7 +2,7 @@
 // usage: node pack.mjs <win-unpacked dir> <version> <out dir> <repo root> [extra vpk options...]
 // vpk is taken from $VPK, or from PATH.
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,12 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const [appDir, version, outDir, repo, ...extra] = process.argv.slice(2).map((arg, i) => (i === 1 || i > 3 ? arg : resolve(arg)));
 
-for (const required of ["BrewAndBuild.exe", "resources/app.asar", "resources/app-update.yml"]) {
+for (const required of [
+  "BrewAndBuild.exe",
+  "resources/app.asar",
+  "resources/app-update.yml",
+  "resources/resource-monitor/t3-resource-monitor.exe",
+]) {
   if (!existsSync(join(appDir, required))) throw new Error(`pack: ${required} is missing from ${appDir}`);
 }
 // The licence of the code we build on, and who we are not, ship inside the app.
@@ -25,16 +30,62 @@ writeFileSync(
 const store = join(repo, "node_modules", ".pnpm");
 const resedit = readdirSync(store).find((name) => name.startsWith("resedit@"));
 const ResEdit = createRequire(join(store, resedit, "node_modules", "resedit", "package.json"))("resedit");
-const exe = join(appDir, "BrewAndBuild.exe");
-const image = ResEdit.NtExecutable.from(readFileSync(exe), { ignoreCert: true });
-const resources = ResEdit.NtExecutableResource.from(image);
-const [versionInfo] = ResEdit.Resource.VersionInfo.fromEntries(resources.entries);
-for (const language of versionInfo.getAllLanguagesForStringValues()) {
-  versionInfo.setStringValues(language, { ProductName: "Brew & Build" });
+
+/** Writes the "Details" tab of an exe. An exe with no version resource gets a new one. */
+function stampExe(file, values) {
+  const image = ResEdit.NtExecutable.from(readFileSync(file), { ignoreCert: true });
+  const resources = ResEdit.NtExecutableResource.from(image);
+  const [existing] = ResEdit.Resource.VersionInfo.fromEntries(resources.entries);
+  const versionInfo = existing ?? ResEdit.Resource.VersionInfo.createEmpty();
+  const languages = versionInfo.getAllLanguagesForStringValues();
+  if (languages.length === 0) languages.push({ lang: 1033, codepage: 1200 });
+  const { FileVersion, ProductVersion, ...strings } = values;
+  for (const language of languages) {
+    // These two set the numbers and write x.x.x.0 into the strings; the strings are then
+    // overwritten with the plain version so both show the same text as the installer.
+    versionInfo.setFileVersion(`${version}.0`, language.lang);
+    versionInfo.setProductVersion(`${version}.0`, language.lang);
+    versionInfo.setStringValues(language, { ...strings, FileVersion, ProductVersion });
+  }
+  versionInfo.outputToResourceEntries(resources.entries);
+  resources.outputResource(image);
+  writeFileSync(file, Buffer.from(image.generate()));
+  return versionInfo.getStringValues(languages[0]);
 }
-versionInfo.outputToResourceEntries(resources.entries);
-resources.outputResource(image);
-writeFileSync(exe, Buffer.from(image.generate()));
+
+const exe = join(appDir, "BrewAndBuild.exe");
+const mainDetails = stampExe(exe, {
+  ProductName: "Brew & Build",
+  FileDescription: "Brew & Build",
+  OriginalFilename: "BrewAndBuild.exe",
+  FileVersion: version,
+  ProductVersion: version,
+});
+
+// T3 Code's process monitor keeps its internal name (the app looks for that file), but it has no
+// details at all, which makes it look anonymous to scanners and in Task Manager.
+stampExe(join(appDir, "resources", "resource-monitor", "t3-resource-monitor.exe"), {
+  ProductName: "Brew & Build",
+  FileDescription: "Brew & Build resource monitor",
+  CompanyName: "Brew & Build",
+  InternalName: "t3-resource-monitor",
+  OriginalFilename: "t3-resource-monitor.exe",
+  LegalCopyright: mainDetails.LegalCopyright,
+  FileVersion: version,
+  ProductVersion: version,
+});
+
+// Left-overs that nothing runs in this app:
+// - elevate.exe is only called by electron-updater's Windows installer path; Velopack replaces it.
+// - The two copies of the process monitor inside app.asar.unpacked are build staging; the app
+//   starts the one in resources/resource-monitor.
+rmSync(join(appDir, "resources", "elevate.exe"), { force: true });
+for (const staging of ["resources", "prod-resources"]) {
+  rmSync(join(appDir, "resources", "app.asar.unpacked", "apps", "desktop", staging, "resource-monitor"), {
+    recursive: true,
+    force: true,
+  });
+}
 
 const result = spawnSync(
   process.env.VPK ?? "vpk",

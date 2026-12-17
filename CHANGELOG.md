@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.1.1 (2026-12-17)
+
+A small maintenance release. It is also the first update that arrives inside the app from 1.1.0.
+
+### Changed
+- **Clearer file details.** `BrewAndBuild.exe` and the process monitor now show **Brew & Build** and the version in Properties, Details and Task Manager.
+- **A slightly smaller install.** Removed `elevate.exe`, a leftover helper nothing in the app calls, and two unused copies of the process monitor.
+- **First install note.** The README, the troubleshooting page and the Starter Guide now say to click the installer once and wait up to 15 seconds while Windows scans it.
+
 ## 1.1.0 (2026-12-16)
 
 The first standalone release, and the official version of Brew & Build. Built from T3 Code 0.1.16.
