@@ -29,8 +29,13 @@
 **You need:** Windows 11 and at least one AI tool you are signed in to, such as Claude Code. [Git for Windows](https://git-scm.com/download/win) is recommended. You do **not** need T3 Code or any build tools.
 
 1. Download [`BrewAndBuild-win-Setup.exe`](https://github.com/jeanseenivasagam/brew-and-build/releases/latest/download/BrewAndBuild-win-Setup.exe).
-2. Run it. The installer is not code-signed yet, so Windows may show **Windows protected your PC**: choose **More info**, then **Run anyway**.
-3. It installs for your user only and opens the app when it finishes.
+2. **Click it once, then wait.** The installer is large (about 330 MB) and not code-signed yet, so Windows Defender scans it first. Nothing may appear for up to 15 seconds. Do not click it a second time: two installers at once can get in each other's way.
+3. If Windows shows **Windows protected your PC**, choose **More info**, then **Run anyway**.
+4. It installs for your user only and opens the app when it finishes.
+
+**Want to check the file first?** In PowerShell, in the folder you saved it to, run `Get-FileHash .\BrewAndBuild-win-Setup.exe`. The result must match the `BrewAndBuild-win-Setup.exe` line in `SHA256SUMS.txt` on the [release page](https://github.com/jeanseenivasagam/brew-and-build/releases/latest).
+
+**You only do this once.** After that, updates download and install inside the app. You never need to run the `.exe` again.
 
 If you use T3 Code, Brew & Build offers to copy your threads and settings on first start. See [Your data](#your-data).
 

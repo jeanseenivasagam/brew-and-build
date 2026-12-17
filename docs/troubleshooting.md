@@ -2,6 +2,8 @@
 
 ## Installing
 
+**Nothing happens after I double-click the installer.** Windows Defender is scanning the large, unsigned file first. This can take up to 15 seconds. Click it once and wait. If you click it again, a second installer starts, and it may show a message that Brew & Build is already installed. Close that message without choosing **Repair** and let the first installer finish.
+
 **Windows protected your PC.** The installer is not code-signed yet. Choose **More info**, then **Run anyway**. To check the file first, compare `Get-FileHash .\BrewAndBuild-win-Setup.exe` with `SHA256SUMS.txt` on the release page.
 
 **The installer stays on the Brew & Build picture for several minutes.** If part of the install failed, the message about it can be hidden behind that picture. End `BrewAndBuild-win-Setup.exe` in Task Manager, then run it again.
