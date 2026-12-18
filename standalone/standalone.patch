@@ -841,7 +841,7 @@ index 3cee374667..ac3dfc1422 100644
    DesktopIpc.layer(Electron.ipcMain).pipe(Layer.provide(ElectronWindow.layer)),
  );
 diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
-index ce16eaa63f..f0d40affd5 100644
+index ce16eaa63f..42ead092ad 100644
 --- a/apps/desktop/src/preview/Manager.test.ts
 +++ b/apps/desktop/src/preview/Manager.test.ts
 @@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -924,7 +924,7 @@ index ce16eaa63f..f0d40affd5 100644
  const {
    browserWindowConstructor,
    clipboardItemConstructor,
-@@ -1060,6 +1110,85 @@ describe("PreviewManager", () => {
+@@ -1060,6 +1110,168 @@ describe("PreviewManager", () => {
      ),
    );
  
@@ -1007,11 +1007,94 @@ index ce16eaa63f..f0d40affd5 100644
 +      ),
 +  );
 +
++  effectIt.effect(
++    "closes a popup that moves on to a blocked sign-in page and opens the page from before the click",
++    () =>
++      withManager((manager) =>
++        Effect.gen(function* () {
++          const preview = makeFaviconWebContents({ url: "https://www.virustotal.com/gui/sso" });
++          fromId.mockReturnValue(preview.webContents);
++          const opened = yield* Queue.unbounded<DesktopPreviewOpenLinkEvent>();
++          yield* manager.subscribeOpenLinks((event) =>
++            Queue.offer(opened, event).pipe(Effect.asVoid),
++          );
++          yield* manager.createTab("tab_popup_sign_in");
++          yield* manager.registerWebview("tab_popup_sign_in", 42);
++
++          // The person clicks on the sign-in page, which switches to a "signing in" route first.
++          (
++            preview.listeners.get("before-mouse-event") as unknown as (
++              event: object,
++              mouse: object,
++            ) => void
++          )({ preventDefault: vi.fn() }, { type: "mouseDown", button: "left", x: 1, y: 1 });
++          preview.setUrl("https://www.virustotal.com/gui/sso/google");
++
++          // Step 1: the page opens a popup on its own sign-in helper, which the handler allows.
++          const popupListeners = new Map<string, (event: object) => void>();
++          let popupDestroyed = false;
++          const destroyedSignal = yield* Deferred.make<void>();
++          const destroy = vi.fn(() => {
++            popupDestroyed = true;
++            Deferred.doneUnsafe(destroyedSignal, Effect.void);
++          });
++          const popup = {
++            isDestroyed: () => popupDestroyed,
++            destroy,
++            webContents: {
++              setIgnoreMenuShortcuts: vi.fn(),
++              setWindowOpenHandler: vi.fn(),
++              on: vi.fn((event: string, listener: (event: object) => void) => {
++                popupListeners.set(event, listener);
++              }),
++            },
++          };
++          (preview.listeners.get("did-create-window") as unknown as (window: object) => void)(
++            popup,
++          );
++          // The tab moving on afterwards does not change which page asked.
++          preview.setUrl("https://www.virustotal.com/gui/home");
++
++          const navigate = (
++            event: "will-navigate" | "will-redirect",
++            url: string,
++            isMainFrame = true,
++          ) => {
++            const preventDefault = vi.fn();
++            popupListeners.get(event)!({ url, isMainFrame, initiator: {}, preventDefault });
++            return preventDefault;
++          };
++          // Ordinary hops inside the popup, and Google frames inside it, stay where they are.
++          expect(
++            navigate("will-navigate", "https://example.firebaseapp.com/__/auth/handler"),
++          ).not.toHaveBeenCalled();
++          expect(
++            navigate("will-navigate", "https://accounts.google.com/o/oauth2/auth", false),
++          ).not.toHaveBeenCalled();
++          yield* Effect.yieldNow;
++          expect(yield* Queue.size(opened)).toBe(0);
++
++          // Step 2: the popup heads for Google.
++          expect(
++            navigate("will-redirect", "https://accounts.google.com/o/oauth2/auth?state=abc"),
++          ).toHaveBeenCalled();
++          expect(yield* Queue.take(opened)).toEqual({
++            tabId: "tab_popup_sign_in",
++            url: "https://www.virustotal.com/gui/sso",
++            background: false,
++            external: true,
++          });
++          yield* Deferred.await(destroyedSignal);
++          expect(destroy).toHaveBeenCalledOnce();
++        }),
++      ),
++  );
++
    effectIt.effect("preserves postBody on in-place window-open navigations", () =>
      withManager((manager) =>
        Effect.gen(function* () {
 diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
-index 1c6222f15b..e17ffff90c 100644
+index 1c6222f15b..caf9846f41 100644
 --- a/apps/desktop/src/preview/Manager.ts
 +++ b/apps/desktop/src/preview/Manager.ts
 @@ -501,6 +501,7 @@ const IN_PLACE_DENIED_PROTOCOLS = new Set([
@@ -1068,7 +1151,26 @@ index 1c6222f15b..e17ffff90c 100644
    const protocol = URL.parse(details.url)?.protocol;
    // MSAL redirects on a denied blank popup; navigating the tab would destroy that fallback.
    if (protocol === undefined || IN_PLACE_DENIED_PROTOCOLS.has(protocol)) return "deny";
-@@ -1333,6 +1364,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1316,7 +1347,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+       if (Option.isSome(next)) yield* emitIfCurrent(tabId, next.value);
+     });
+     const sync = () => runFork(syncState(true));
+-    const syncNavigation = () => runFork(syncState(false, true));
++    // Sites often switch to a "signing in" route between the click and the sign-in hop, so the
++    // system browser restarts from the page the person last pressed on. A full page load clears it.
++    let pageAtLastInput: string | undefined;
++    const notePageAtInput = (): void => {
++      pageAtLastInput = wc.getURL();
++    };
++    const askingPage = (): string => pageAtLastInput ?? wc.getURL();
++    const syncNavigation = () => {
++      pageAtLastInput = undefined;
++      runFork(syncState(false, true));
++    };
+     const syncInPageNavigation = () => runFork(syncState(false));
+     const restoreRecordingCursor = () =>
+       runFork(
+@@ -1333,6 +1374,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
            }
          }),
        );
@@ -1085,12 +1187,55 @@ index 1c6222f15b..e17ffff90c 100644
 +      if (!event.isMainFrame || !isEmbeddedSignInBlocked(event.url)) return;
 +      event.preventDefault();
 +      // An address typed in the toolbar has no initiating frame, so no page asked for the sign-in.
-+      openSignInExternally(event.url, event.initiator ? wc.getURL() : undefined);
++      openSignInExternally(event.url, event.initiator ? askingPage() : undefined);
 +    };
      const navigationStarted = (
        event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
      ) => {
-@@ -1742,6 +1788,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1610,6 +1666,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     };
+     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
+     const beforeMouse = (event: Electron.Event, mouse: Electron.MouseInputEvent): void => {
++      if (mouse.type === "mouseDown") notePageAtInput();
+       // Electron reports thumb buttons as "back" and "forward", which its typings omit.
+       const button: string | undefined = mouse.button;
+       if (button !== "back" && button !== "forward") return;
+@@ -1647,8 +1704,26 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     };
+     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
+     const windowCreated = (window: Electron.BrowserWindow): void => {
++      const openerUrl = askingPage();
++      // Sign-in helpers (e.g. Firebase's auth handler) open on their own site, then move the
++      // popup to Google, so the open handler never sees the blocked address.
++      const popupSignIn = (
++        event: Electron.Event<
++          Electron.WebContentsWillNavigateEventParams | Electron.WebContentsWillRedirectEventParams
++        >,
++      ): void => {
++        if (!event.isMainFrame || !isEmbeddedSignInBlocked(event.url)) return;
++        event.preventDefault();
++        openSignInExternally(event.url, openerUrl);
++        // Destroying a window inside its own navigation callback is unsafe.
++        setImmediate(() => {
++          if (!window.isDestroyed()) window.destroy();
++        });
++      };
+       window.webContents.setIgnoreMenuShortcuts(true);
+       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
++      window.webContents.on("will-navigate", popupSignIn);
++      window.webContents.on("will-redirect", popupSignIn);
+       window.webContents.on("before-input-event", (_event, input) => {
+         syncMenuShortcuts(window.webContents, input);
+       });
+@@ -1676,6 +1751,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+       matchForwardedShortcut(keys, false) ??
+       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
+     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
++      if (input.type === "keyDown") notePageAtInput();
+       syncMenuShortcuts(wc, input);
+       const host = wc.hostWebContents;
+       const forwarded =
+@@ -1742,6 +1818,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          cancelFaviconCapture();
          leavingGuests.delete(wc.id);
          wc.off("did-start-navigation", navigationStarted);
@@ -1099,7 +1244,7 @@ index 1c6222f15b..e17ffff90c 100644
          wc.off("will-prevent-unload", unloadBlocked);
          wc.off("did-navigate", syncNavigation);
          wc.off("did-navigate-in-page", syncInPageNavigation);
-@@ -1766,6 +1814,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1766,6 +1844,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
        yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
          wc.setIgnoreMenuShortcuts(true);
          wc.on("did-start-navigation", navigationStarted);
@@ -1108,12 +1253,12 @@ index 1c6222f15b..e17ffff90c 100644
          wc.on("will-prevent-unload", unloadBlocked);
          wc.on("did-navigate", syncNavigation);
          wc.on("did-navigate-in-page", syncInPageNavigation);
-@@ -1783,6 +1833,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1783,6 +1863,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          detachPasskeys = passkeys.attachGuest(wc);
          wc.setWindowOpenHandler((details) => {
            const action = previewWindowOpenAction(details);
 +          if (action === "external") {
-+            openSignInExternally(details.url, wc.getURL());
++            openSignInExternally(details.url, askingPage());
 +            return { action: "deny" };
 +          }
            if (action === "popup") {
@@ -3290,7 +3435,7 @@ index cfee31019a..bb10c7daa7 100644
  export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
  // Redirects to the App Store or Google Play to match the phone that opens it.
 diff --git a/apps/web/src/browser/ElectronBrowserHost.tsx b/apps/web/src/browser/ElectronBrowserHost.tsx
-index e818b4b400..cfd0baf9b8 100644
+index e818b4b400..5277dc8048 100644
 --- a/apps/web/src/browser/ElectronBrowserHost.tsx
 +++ b/apps/web/src/browser/ElectronBrowserHost.tsx
 @@ -7,10 +7,14 @@ import {
@@ -3316,7 +3461,7 @@ index e818b4b400..cfd0baf9b8 100644
  import { HostedBrowserWebview } from "./HostedBrowserWebview";
  import { openUrlInPreview } from "./openFileInPreview";
  import { rendersServerTabNatively } from "./previewRuntime";
-@@ -95,12 +100,33 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
+@@ -95,12 +100,35 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
    };
  }
  
@@ -3340,6 +3485,8 @@ index e818b4b400..cfd0baf9b8 100644
 +      .catch(() => undefined);
 +    toastManager.add({
 +      type: "info",
++      // The system browser comes to the front, so the default few seconds often pass unseen.
++      timeout: 12_000,
 +      title: m(
 +        msg(
 +          "Google doesn't allow sign-in inside apps, so this page was opened in your default browser. Sign in there to continue.",
@@ -3787,6 +3934,42 @@ index 1b039e6b76..8014143acb 100644
        (!item.macOnly || isMacPlatform(platform)) &&
        (!item.windowsOnly || isWindowsPlatform(platform)),
    );
+diff --git a/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx b/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
+index 35a6f78069..4f67f4c592 100644
+--- a/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
++++ b/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
+@@ -57,7 +57,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
+   const progressOffset = DOWNLOAD_PROGRESS_CIRCUMFERENCE * (1 - normalizedPercent / 100);
+ 
+   return (
+-    <span className="relative grid size-8 place-items-center">
++    <span className="relative grid size-6 place-items-center">
+       <svg
+         aria-hidden="true"
+         className="pointer-events-none absolute inset-0 size-full -rotate-90"
+@@ -69,7 +69,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
+           r={DOWNLOAD_PROGRESS_RADIUS}
+           fill="none"
+           className="stroke-current/22"
+-          strokeWidth="1.5"
++          strokeWidth="2"
+         />
+         <circle
+           cx="16"
+@@ -80,11 +80,11 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
+           strokeDasharray={DOWNLOAD_PROGRESS_CIRCUMFERENCE}
+           strokeDashoffset={progressOffset}
+           strokeLinecap="round"
+-          strokeWidth="1.5"
++          strokeWidth="2"
+           className="transition-[stroke-dashoffset] duration-300 ease-out motion-reduce:transition-none"
+         />
+       </svg>
+-      <DownloadIcon className="size-4" />
++      <DownloadIcon className="size-3.5" />
+     </span>
+   );
+ }
 diff --git a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
 index e3b2df64d6..2d57b7cba2 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
@@ -3801,7 +3984,7 @@ index e3b2df64d6..2d57b7cba2 100644
              </div>
            ) : null}
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index 1d60d9efe3..b9ad5b4ae3 100644
+index 1d60d9efe3..33ce7050bd 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 @@ -46,6 +46,7 @@ import {
@@ -3827,6 +4010,15 @@ index 1d60d9efe3..b9ad5b4ae3 100644
    const hasRealUpdate =
      state?.status === "available" || state?.status === "downloaded" || state?.mod !== undefined;
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop process finishes the mod's rebuild; the pop-up announces it once per version.
+@@ -635,7 +644,7 @@ function SidebarUpdateControl() {
+                   <span className="pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs tabular-nums @min-[7rem]/sidebar-update:block">
+                     {updateProgress.shortLabel}
+                   </span>
+-                  <span className="pointer-events-none relative grid size-8 shrink-0 place-items-center text-brew">
++                  <span className="pointer-events-none relative grid size-8 shrink-0 place-items-center pb-0.75 text-brew">
+                     {statusIcon}
+                   </span>
+                 </div>
 diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
 index 8ca8431ee0..632485cae1 100644
 --- a/apps/web/src/components/usage/UsagePage.tsx

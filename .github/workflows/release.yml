@@ -170,7 +170,8 @@ jobs:
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
         run: |
-          say() { echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          # The log copy can be read with gh run view --log; GitHub's API cannot return summaries.
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           if [ -z "$VT_API_KEY" ]; then
             say "VirusTotal scan skipped: this repository has no VT_API_KEY secret."
             exit 0
