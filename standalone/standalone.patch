@@ -840,6 +840,285 @@ index 3cee374667..ac3dfc1422 100644
    ElectronWindow.layer,
    DesktopIpc.layer(Electron.ipcMain).pipe(Layer.provide(ElectronWindow.layer)),
  );
+diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
+index ce16eaa63f..f0d40affd5 100644
+--- a/apps/desktop/src/preview/Manager.test.ts
++++ b/apps/desktop/src/preview/Manager.test.ts
+@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import type {
+   DesktopPreviewFindResultEvent,
++  DesktopPreviewOpenLinkEvent,
+   DesktopPreviewRecordingInputEvent,
+   PreviewAnnotationPayload,
+   PreviewAnnotationRect,
+@@ -41,7 +42,7 @@ describe("previewWindowOpenAction", () => {
+     readonly url?: string;
+     readonly disposition?: Electron.HandlerDetails["disposition"];
+   }) => ({
+-    url: "https://accounts.google.com/o/oauth2/auth",
++    url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
+     disposition: "new-window" as Electron.HandlerDetails["disposition"],
+     ...overrides,
+   });
+@@ -53,6 +54,19 @@ describe("previewWindowOpenAction", () => {
+     ).toBe("popup");
+   });
+ 
++  it("sends sign-in pages that refuse embedded browsers outside, in every disposition", () => {
++    for (const disposition of ["new-window", "foreground-tab", "background-tab"] as const) {
++      expect(
++        PreviewManager.previewWindowOpenAction(
++          details({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=x", disposition }),
++        ),
++      ).toBe("external");
++    }
++    expect(
++      PreviewManager.previewWindowOpenAction(details({ url: "http://accounts.google.com/" })),
++    ).toBe("popup");
++  });
++
+   it("does not hand a window to schemes that cannot be hardened", () => {
+     for (const url of [
+       "vscode://vscode-remote/ssh-remote+box/tmp",
+@@ -82,6 +96,42 @@ describe("previewWindowOpenAction", () => {
+   });
+ });
+ 
++describe("externalSignInUrl", () => {
++  const google = "https://accounts.google.com/o/oauth2/v2/auth?state=abc";
++
++  it("restarts a third-party sign-in from the page that asked for it", () => {
++    expect(PreviewManager.externalSignInUrl(google, "https://www.virustotal.com/gui/sso")).toBe(
++      "https://www.virustotal.com/gui/sso",
++    );
++    expect(PreviewManager.externalSignInUrl(google, "http://localhost:5173/login")).toBe(
++      "http://localhost:5173/login",
++    );
++  });
++
++  it("opens the sign-in page itself when no real page asked for it", () => {
++    for (const source of [
++      undefined,
++      "about:blank",
++      "",
++      "https://mail.google.com/mail/u/0/",
++      "https://google.com/",
++    ]) {
++      expect(PreviewManager.externalSignInUrl(google, source)).toBe(google);
++    }
++  });
++
++  it("leaves other pages alone", () => {
++    for (const target of [
++      "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
++      "https://www.google.com/search?q=x",
++      "https://accounts.google.com.example.com/",
++      "not a url",
++    ]) {
++      expect(PreviewManager.externalSignInUrl(target, "https://example.com/")).toBeUndefined();
++    }
++  });
++});
++
+ const {
+   browserWindowConstructor,
+   clipboardItemConstructor,
+@@ -1060,6 +1110,85 @@ describe("PreviewManager", () => {
+     ),
+   );
+ 
++  effectIt.effect(
++    "opens blocked sign-in popups and navigations outside, from the asking page",
++    () =>
++      withManager((manager) =>
++        Effect.gen(function* () {
++          const preview = makeFaviconWebContents({ url: "https://www.virustotal.com/gui/sso" });
++          const setWindowOpenHandler = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
++          Object.assign(preview.webContents, { setWindowOpenHandler });
++          fromId.mockReturnValue(preview.webContents);
++          const opened = yield* Queue.unbounded<DesktopPreviewOpenLinkEvent>();
++          yield* manager.subscribeOpenLinks((event) =>
++            Queue.offer(opened, event).pipe(Effect.asVoid),
++          );
++
++          yield* manager.createTab("tab_sign_in");
++          yield* manager.registerWebview("tab_sign_in", 42);
++
++          const google = "https://accounts.google.com/o/oauth2/v2/auth?state=abc";
++          const openWindow = setWindowOpenHandler.mock.calls[0]![0];
++          expect(
++            openWindow({
++              url: google,
++              disposition: "new-window",
++              frameName: "",
++              features: "",
++              referrer: { url: "", policy: "default" },
++            }),
++          ).toEqual({ action: "deny" });
++          expect(yield* Queue.take(opened)).toEqual({
++            tabId: "tab_sign_in",
++            url: "https://www.virustotal.com/gui/sso",
++            background: false,
++            external: true,
++          });
++
++          const navigate = (
++            event: "will-navigate" | "will-redirect",
++            details: {
++              readonly url: string;
++              readonly isMainFrame: boolean;
++              readonly initiator: object | null;
++            },
++          ) => {
++            const preventDefault = vi.fn();
++            (preview.listeners.get(event) as unknown as (event: object) => void)({
++              ...details,
++              preventDefault,
++            });
++            return preventDefault;
++          };
++
++          expect(
++            navigate("will-redirect", { url: google, isMainFrame: true, initiator: {} }),
++          ).toHaveBeenCalled();
++          expect((yield* Queue.take(opened)).url).toBe("https://www.virustotal.com/gui/sso");
++
++          // Typed in the toolbar: no page asked, so the sign-in page itself opens.
++          expect(
++            navigate("will-navigate", { url: google, isMainFrame: true, initiator: null }),
++          ).toHaveBeenCalled();
++          expect((yield* Queue.take(opened)).url).toBe(google);
++
++          // A sign-in frame inside the page, and other sites, stay where they are.
++          expect(
++            navigate("will-navigate", { url: google, isMainFrame: false, initiator: {} }),
++          ).not.toHaveBeenCalled();
++          expect(
++            navigate("will-navigate", {
++              url: "https://example.com/",
++              isMainFrame: true,
++              initiator: {},
++            }),
++          ).not.toHaveBeenCalled();
++          yield* Effect.yieldNow;
++          expect(yield* Queue.size(opened)).toBe(0);
++        }),
++      ),
++  );
++
+   effectIt.effect("preserves postBody on in-place window-open navigations", () =>
+     withManager((manager) =>
+       Effect.gen(function* () {
+diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
+index 1c6222f15b..e17ffff90c 100644
+--- a/apps/desktop/src/preview/Manager.ts
++++ b/apps/desktop/src/preview/Manager.ts
+@@ -501,6 +501,7 @@ const IN_PLACE_DENIED_PROTOCOLS = new Set([
+ 
+ /** Popups bypass will-attach-webview hardening, so they are isolated and sandboxed here. */
+ const POPUP_WINDOW_OPTIONS = {
++  autoHideMenuBar: true,
+   webPreferences: {
+     contextIsolation: true,
+     nodeIntegration: false,
+@@ -508,6 +509,35 @@ const POPUP_WINDOW_OPTIONS = {
+   },
+ } satisfies Electron.BrowserWindowConstructorOptions;
+ 
++// Sign-in pages that refuse to run in an embedded browser. Tabs never open them; the system
++// browser does.
++const EMBEDDED_SIGN_IN_BLOCKED_HOSTS: ReadonlySet<string> = new Set(["accounts.google.com"]);
++
++const isEmbeddedSignInBlocked = (rawUrl: string): boolean => {
++  const url = URL.parse(rawUrl);
++  return url?.protocol === "https:" && EMBEDDED_SIGN_IN_BLOCKED_HOSTS.has(url.hostname);
++};
++
++const isGoogleHost = (host: string): boolean =>
++  host === "google.com" || host.endsWith(".google.com");
++
++/**
++ * The address to open in the system browser when a tab heads for a blocked sign-in page. The flow's
++ * state cookie and opener live in this tab's session, so a mid-flight sign-in URL would fail its
++ * callback elsewhere: restart from the page that asked, unless there is none or it is Google's own.
++ */
++export const externalSignInUrl = (
++  targetUrl: string,
++  sourceUrl: string | undefined,
++): string | undefined => {
++  if (!isEmbeddedSignInBlocked(targetUrl)) return undefined;
++  const source = sourceUrl === undefined ? null : URL.parse(sourceUrl);
++  if (source && POPUP_PROTOCOLS.has(source.protocol) && !isGoogleHost(source.hostname)) {
++    return source.href;
++  }
++  return targetUrl;
++};
++
+ /**
+  * OAuth needs a surviving popup opener. `blob:`, app links (behind the session's `openExternal`
+  * prompt) and form POSTs stay in place.
+@@ -516,7 +546,8 @@ export const previewWindowOpenAction = (details: {
+   readonly url: string;
+   readonly disposition: Electron.HandlerDetails["disposition"];
+   readonly postBody?: Electron.PostBody;
+-}): "popup" | "new-tab" | "navigate" | "deny" => {
++}): "popup" | "new-tab" | "navigate" | "deny" | "external" => {
++  if (isEmbeddedSignInBlocked(details.url)) return "external";
+   const protocol = URL.parse(details.url)?.protocol;
+   // MSAL redirects on a denied blank popup; navigating the tab would destroy that fallback.
+   if (protocol === undefined || IN_PLACE_DENIED_PROTOCOLS.has(protocol)) return "deny";
+@@ -1333,6 +1364,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+           }
+         }),
+       );
++    const openSignInExternally = (targetUrl: string, sourceUrl: string | undefined): void => {
++      const url = externalSignInUrl(targetUrl, sourceUrl);
++      if (url !== undefined)
++        runFork(emitOpenLink({ tabId, url, background: false, external: true }));
++    };
++    const signInNavigation = (
++      event: Electron.Event<
++        Electron.WebContentsWillNavigateEventParams | Electron.WebContentsWillRedirectEventParams
++      >,
++    ): void => {
++      if (!event.isMainFrame || !isEmbeddedSignInBlocked(event.url)) return;
++      event.preventDefault();
++      // An address typed in the toolbar has no initiating frame, so no page asked for the sign-in.
++      openSignInExternally(event.url, event.initiator ? wc.getURL() : undefined);
++    };
+     const navigationStarted = (
+       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
+     ) => {
+@@ -1742,6 +1788,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+         cancelFaviconCapture();
+         leavingGuests.delete(wc.id);
+         wc.off("did-start-navigation", navigationStarted);
++        wc.off("will-navigate", signInNavigation);
++        wc.off("will-redirect", signInNavigation);
+         wc.off("will-prevent-unload", unloadBlocked);
+         wc.off("did-navigate", syncNavigation);
+         wc.off("did-navigate-in-page", syncInPageNavigation);
+@@ -1766,6 +1814,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
+         wc.setIgnoreMenuShortcuts(true);
+         wc.on("did-start-navigation", navigationStarted);
++        wc.on("will-navigate", signInNavigation);
++        wc.on("will-redirect", signInNavigation);
+         wc.on("will-prevent-unload", unloadBlocked);
+         wc.on("did-navigate", syncNavigation);
+         wc.on("did-navigate-in-page", syncInPageNavigation);
+@@ -1783,6 +1833,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+         detachPasskeys = passkeys.attachGuest(wc);
+         wc.setWindowOpenHandler((details) => {
+           const action = previewWindowOpenAction(details);
++          if (action === "external") {
++            openSignInExternally(details.url, wc.getURL());
++            return { action: "deny" };
++          }
+           if (action === "popup") {
+             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
+           }
 diff --git a/apps/desktop/src/standaloneImport.ts b/apps/desktop/src/standaloneImport.ts
 new file mode 100644
 index 0000000000..ffe5124fc4
@@ -3010,6 +3289,68 @@ index cfee31019a..bb10c7daa7 100644
  export const APP_VERSION = import.meta.env.APP_VERSION || "0.0.0";
  export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
  // Redirects to the App Store or Google Play to match the phone that opens it.
+diff --git a/apps/web/src/browser/ElectronBrowserHost.tsx b/apps/web/src/browser/ElectronBrowserHost.tsx
+index e818b4b400..cfd0baf9b8 100644
+--- a/apps/web/src/browser/ElectronBrowserHost.tsx
++++ b/apps/web/src/browser/ElectronBrowserHost.tsx
+@@ -7,10 +7,14 @@ import {
+   FILL_PREVIEW_VIEWPORT,
+ } from "@t3tools/contracts";
+ import { useAtomValue } from "@effect/atom-react";
++import { msg } from "gt-react";
+ import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+ import { type ComponentProps, useState } from "react";
+ 
+ import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
++import { toastManager } from "~/components/ui/toast";
++import { m } from "~/i18n/messages";
++import { ensureLocalApi } from "~/localApi";
+ 
+ import { isElectron } from "~/env";
+ import { useClientSettingsHydrated } from "~/hooks/useSettings";
+@@ -28,6 +32,7 @@ import { useEnvironmentScope } from "~/state/session";
+ import { readPreviewAnnotationTheme } from "./annotationTheme";
+ import { useBrowserDefaults } from "./browserDefaults";
+ import { useBrowserPointerStore } from "./browserPointerStore";
++import { resolveExternalServerUrl } from "./browserTargetResolver";
+ import { HostedBrowserWebview } from "./HostedBrowserWebview";
+ import { openUrlInPreview } from "./openFileInPreview";
+ import { rendersServerTabNatively } from "./previewRuntime";
+@@ -95,12 +100,33 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
+   };
+ }
+ 
+-function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
++function openLinkInPreview({
++  tabId,
++  url,
++  background,
++  external,
++}: DesktopPreviewOpenLinkEvent): void {
+   const source = hostedBrowserSessions(
+     readActivePreviewSessions(),
+     appAtomRegistry.get(primaryEnvironmentIdAtom),
+   ).find((session) => session.runtimeTabId === tabId);
+   if (!source) return;
++  if (external) {
++    // A tab's localhost is its environment's; the system browser needs its own route there.
++    const externalUrl = resolveExternalServerUrl(source.threadRef.environmentId, url);
++    void ensureLocalApi()
++      .shell.openExternal(externalUrl)
++      .catch(() => undefined);
++    toastManager.add({
++      type: "info",
++      title: m(
++        msg(
++          "Google doesn't allow sign-in inside apps, so this page was opened in your default browser. Sign in there to continue.",
++        ),
++      ),
++    });
++    return;
++  }
+   void openUrlInPreview({
+     threadRef: source.threadRef,
+     url,
 diff --git a/apps/web/src/claudeProfiles.test.ts b/apps/web/src/claudeProfiles.test.ts
 index d56228dd6c..4c3700d2c0 100644
 --- a/apps/web/src/claudeProfiles.test.ts
@@ -4068,6 +4409,19 @@ index b0ee446e94..ffe6d99c97 100644
  - A **+** after a cost means part of it is missing: turns from before T3 Code recorded token counts, turns the agent reported only partly, or a model with no known price. Set one in **Model prices**.
  
  ## Subscription quota in a thread
+diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
+index 25e2a4bf4c..4efd3a32ce 100644
+--- a/packages/contracts/src/ipc.ts
++++ b/packages/contracts/src/ipc.ts
+@@ -697,6 +697,8 @@ export interface DesktopPreviewOpenLinkEvent {
+   tabId: string;
+   url: string;
+   background: boolean;
++  /** A sign-in page refused the embedded browser: open `url` in the system browser and say why. */
++  external?: boolean;
+ }
+ 
+ export interface DesktopPreviewFindResultEvent {
 diff --git a/packages/contracts/src/usage.ts b/packages/contracts/src/usage.ts
 index a1c3c0ba47..b60db7bcad 100644
 --- a/packages/contracts/src/usage.ts

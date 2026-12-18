@@ -4,6 +4,14 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.2.1 (2026-12-18)
+
+### Fixed
+- **Google sign-in from the Browser panel.** Google refuses sign-in inside apps, so a page in the Browser panel that asks for a Google sign-in now opens in your default browser, with a short notice. Sign in there to continue. Pop-up windows from the Browser panel also no longer show a menu bar.
+
+### Changed
+- **Every release is scanned on VirusTotal before it is published.** The installer of each new release is uploaded to VirusTotal automatically, and the release is held back if Microsoft or another major engine flags it.
+
 ## 1.2.0 (2026-12-18)
 
 The first release that arrives as a small delta update.
