@@ -2001,6 +2001,938 @@ index fda1e240e5..c2ceb4d197 100644
 +);
  
  export const layer = Layer.effect(AnalyticsService, make);
+diff --git a/apps/server/src/usage/WorkUsage.test.ts b/apps/server/src/usage/WorkUsage.test.ts
+index 0fce98254b..c367e61b87 100644
+--- a/apps/server/src/usage/WorkUsage.test.ts
++++ b/apps/server/src/usage/WorkUsage.test.ts
+@@ -1,7 +1,7 @@
+ import { describe, expect, it } from "@effect/vitest";
+ 
+ import { createOverrideRateTable, parseRateTable } from "./usagePricing.ts";
+-import { aggregateWorkUsage, type WorkUsageTurn } from "./WorkUsage.ts";
++import { aggregateWorkUsage, buildWorkTime, type WorkUsageTurn } from "./WorkUsage.ts";
+ 
+ const rates = parseRateTable({
+   "anthropic/claude-opus-5-5": {
+@@ -192,3 +192,79 @@ describe("aggregateWorkUsage", () => {
+     ]);
+   });
+ });
++
++describe("buildWorkTime", () => {
++  const window = [Date.parse("2026-12-01T00:00:00Z"), Date.parse("2026-12-02T00:00:00Z")] as const;
++  const build = (overrides: Partial<Parameters<typeof buildWorkTime>[0]> = {}) =>
++    buildWorkTime({
++      groupBy: "project",
++      threads,
++      turns: [
++        {
++          providerTurnId: "turn-1",
++          threadId: "t1",
++          runId: "run-1",
++          driver: "claudeAgent",
++          startedAt: "2026-12-01T10:00:00Z",
++          completedAt: "2026-12-01T10:10:00Z",
++        },
++      ],
++      requests: [],
++      messages: [],
++      stops: [],
++      window,
++      nowMs: window[1],
++      ...overrides,
++    });
++  const message = (
++    createdAt: string,
++    extra: { createdBy?: string; scheduledTaskId?: string } = {},
++  ) => ({
++    threadId: "t2",
++    runId: "run-1",
++    createdAt,
++    createdBy: extra.createdBy ?? "user",
++    scheduledTaskId: extra.scheduledTaskId ?? null,
++  });
++
++  it("counts only prompts a person sent, approvals and default stops as user events", () => {
++    const time = build({
++      messages: [
++        message("2026-12-01T09:00:00Z"),
++        message("2026-12-01T09:30:00Z", { createdBy: "agent" }),
++        message("2026-12-01T09:40:00Z", { scheduledTaskId: "task-1" }),
++      ],
++      requests: [
++        {
++          threadId: "t1",
++          providerTurnId: "turn-1",
++          status: "resolved",
++          createdAt: "2026-12-01T10:02:00Z",
++          resolvedAt: "2026-12-01T10:05:00Z",
++        },
++      ],
++      stops: [
++        { threadId: "t1", runId: "run-1", at: "2026-12-01T11:00:00Z", message: "Stopped by user" },
++        {
++          threadId: "t1",
++          runId: "run-1",
++          at: "2026-12-01T12:00:00Z",
++          message: "Stopped by an agent: restarting",
++        },
++      ],
++    });
++    // Both threads are in p1. Three lone events get a minute each; the agent ran 10 min minus a
++    // 3 min approval wait; t1 spans 10:00 to the 11:00 stop.
++    expect(time.groups.get("p1")).toEqual({
++      activeSeconds: 3 * 60,
++      agentRuntimeSeconds: 7 * 60,
++      spanSeconds: 3600,
++    });
++    expect(time.groups.has("p2")).toBe(false);
++  });
++
++  it("leaves out turns and prompts of providers the filter hides", () => {
++    const time = build({ drivers: ["antigravity"], messages: [message("2026-12-01T09:00:00Z")] });
++    expect(time.total).toEqual({ activeSeconds: 0, agentRuntimeSeconds: 0, spanSeconds: 0 });
++  });
++});
+diff --git a/apps/server/src/usage/WorkUsage.ts b/apps/server/src/usage/WorkUsage.ts
+index de33cb7b86..7794ad35a2 100644
+--- a/apps/server/src/usage/WorkUsage.ts
++++ b/apps/server/src/usage/WorkUsage.ts
+@@ -1,4 +1,5 @@
+ import {
++  RUN_STOPPED_BY_USER_REASON,
+   type TurnTokenUsage,
+   type UsageCostSource,
+   UsageReadError,
+@@ -7,6 +8,7 @@ import {
+   type WorkUsageInput,
+   type WorkUsageModel,
+   type WorkUsageReport,
++  type WorkTimeTotals,
+ } from "@t3tools/contracts";
+ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+ import * as Context from "effect/Context";
+@@ -17,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
+ 
+ import { lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
+ import { UsageService } from "./UsageService.ts";
++import { computeWorkTime, WORK_TIME_LOOKBACK_MS, type Interval } from "./workTime.ts";
+ 
+ export interface WorkUsageTurn {
+   readonly threadId: string;
+@@ -247,6 +250,134 @@ export function aggregateWorkUsage(args: {
+     );
+ }
+ 
++export interface WorkTimeTurnRow {
++  readonly providerTurnId: string;
++  readonly threadId: string;
++  readonly runId: string | null;
++  readonly driver: string | null;
++  readonly startedAt: string;
++  readonly completedAt: string | null;
++}
++
++export interface WorkTimeRequestRow {
++  readonly threadId: string;
++  readonly providerTurnId: string | null;
++  readonly status: string;
++  readonly createdAt: string;
++  readonly resolvedAt: string | null;
++}
++
++export interface WorkTimeMessageRow {
++  readonly threadId: string;
++  readonly runId: string | null;
++  readonly createdAt: string;
++  readonly createdBy: string | null;
++  readonly scheduledTaskId: string | null;
++}
++
++export interface WorkTimeStopRow {
++  readonly threadId: string;
++  readonly runId: string | null;
++  readonly at: string;
++  readonly message: string | null;
++}
++
++const EMPTY_TIME: WorkTimeTotals = { activeSeconds: 0, agentRuntimeSeconds: 0, spanSeconds: 0 };
++
++/**
++ * Work time per group from T3's own records. User events are prompts a person sent, approvals
++ * and questions they answered, and runs they stopped. Agent runtime is every provider turn,
++ * including subagents and scheduled runs, minus time blocked on an approval or question.
++ */
++export function buildWorkTime(args: {
++  readonly groupBy: WorkUsageInput["groupBy"];
++  readonly threads: ReadonlyMap<string, WorkUsageThread>;
++  readonly turns: readonly WorkTimeTurnRow[];
++  readonly requests: readonly WorkTimeRequestRow[];
++  readonly messages: readonly WorkTimeMessageRow[];
++  readonly stops: readonly WorkTimeStopRow[];
++  readonly drivers?: ReadonlyArray<string> | undefined;
++  readonly window: Interval;
++  readonly nowMs: number;
++}): { readonly groups: ReadonlyMap<string, WorkTimeTotals>; readonly total: WorkTimeTotals } {
++  const groupOf = (threadId: string): string | null => {
++    const thread = args.threads.get(threadId);
++    if (thread === undefined) return null;
++    return args.groupBy === "thread" ? thread.id : thread.projectId;
++  };
++  const counted = (driver: string | null | undefined) =>
++    args.drivers === undefined || args.drivers.includes(driver ?? "unknown");
++  const driverByRun = new Map<string, string | null>();
++  const driverByTurn = new Map<string, string | null>();
++  for (const turn of args.turns) {
++    driverByTurn.set(turn.providerTurnId, turn.driver);
++    if (turn.runId !== null) driverByRun.set(turn.runId, turn.driver);
++  }
++  // Without a filter every event counts; with one, an event counts when its run's driver does.
++  const countedRun = (runId: string | null) =>
++    args.drivers === undefined || (runId !== null && counted(driverByRun.get(runId)));
++  const ms = (iso: string) => Date.parse(iso);
++
++  const turns = args.turns.flatMap((turn) => {
++    const groupId = groupOf(turn.threadId);
++    if (groupId === null || !counted(turn.driver)) return [];
++    return [
++      {
++        groupId,
++        threadId: turn.threadId,
++        startMs: ms(turn.startedAt),
++        endMs: turn.completedAt === null ? null : ms(turn.completedAt),
++      },
++    ];
++  });
++  const waits = args.requests.flatMap((request) => {
++    const endMs =
++      request.resolvedAt !== null
++        ? ms(request.resolvedAt)
++        : request.status === "pending"
++          ? null
++          : undefined;
++    return endMs === undefined
++      ? []
++      : [{ threadId: request.threadId, startMs: ms(request.createdAt), endMs }];
++  });
++  const userEvent = (threadId: string, at: string) => {
++    const groupId = groupOf(threadId);
++    return groupId === null ? [] : [{ groupId, threadId, atMs: ms(at) }];
++  };
++  const userEvents = [
++    ...args.messages.flatMap((message) =>
++      (message.createdBy ?? "user") === "user" &&
++      message.scheduledTaskId === null &&
++      countedRun(message.runId)
++        ? userEvent(message.threadId, message.createdAt)
++        : [],
++    ),
++    ...args.requests.flatMap((request) =>
++      request.status === "resolved" &&
++      request.resolvedAt !== null &&
++      (args.drivers === undefined ||
++        (request.providerTurnId !== null && counted(driverByTurn.get(request.providerTurnId))))
++        ? userEvent(request.threadId, request.resolvedAt)
++        : [],
++    ),
++    // Agents and the server always give a reason; the default one means a person pressed Stop.
++    ...args.stops.flatMap((stop) =>
++      stop.message === RUN_STOPPED_BY_USER_REASON && countedRun(stop.runId)
++        ? userEvent(stop.threadId, stop.at)
++        : [],
++    ),
++  ];
++  const result = computeWorkTime({
++    turns,
++    waits,
++    userEvents,
++    window: args.window,
++    nowMs: args.nowMs,
++  });
++  return { groups: result.groups, total: result.total };
++}
++
+ function parseJson<T>(value: string | null): T | null {
+   if (value === null) return null;
+   try {
+@@ -332,6 +463,92 @@ const make = Effect.gen(function* () {
+     const projects = new Map(
+       projectRows.map((row) => [row.project_id, { id: row.project_id, title: row.title ?? "" }]),
+     );
++    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
++    const untilMs = input.untilTime === undefined ? nowMs : Date.parse(input.untilTime);
++    const sinceMs = since === null ? 0 : Date.parse(since);
++    if (Number.isNaN(untilMs) || Number.isNaN(sinceMs)) {
++      return yield* new UsageReadError({
++        reason: "invalidWindow",
++        detail: "Bad work usage window.",
++      });
++    }
++    const timeFrom = DateTime.formatIso(
++      DateTime.makeUnsafe(Math.max(0, sinceMs - WORK_TIME_LOOKBACK_MS)),
++    );
++    const timeUntil = DateTime.formatIso(DateTime.makeUnsafe(untilMs));
++
++    const timeTurnRows = yield* sql<{
++      readonly provider_turn_id: string;
++      readonly thread_id: string;
++      readonly run_id: string | null;
++      readonly driver: string | null;
++      readonly started_at: string;
++      readonly completed_at: string | null;
++    }>`
++      SELECT turn.provider_turn_id, turn.thread_id, attempt.run_id, turn.started_at,
++        turn.completed_at,
++        json_extract(turn.payload_json, '$.nativeTurnRef.driver') AS driver
++      FROM orchestration_v2_projection_provider_turns AS turn
++      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = turn.thread_id
++      LEFT JOIN orchestration_v2_projection_run_attempts AS attempt
++        ON attempt.attempt_id = turn.run_attempt_id
++      WHERE turn.started_at IS NOT NULL
++        AND turn.started_at >= ${timeFrom} AND turn.started_at < ${timeUntil}
++        AND (${threadId} IS NULL OR turn.thread_id = ${threadId})
++        AND (${projectId} IS NULL OR thread.project_id = ${projectId})
++    `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Turns could not be read.")));
++
++    const requestRows = yield* sql<{
++      readonly thread_id: string;
++      readonly provider_turn_id: string | null;
++      readonly status: string;
++      readonly created_at: string;
++      readonly resolved_at: string | null;
++    }>`
++      SELECT request.thread_id, request.provider_turn_id, request.status, request.created_at,
++        request.resolved_at
++      FROM orchestration_v2_projection_runtime_requests AS request
++      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = request.thread_id
++      WHERE request.created_at >= ${timeFrom} AND request.created_at < ${timeUntil}
++        AND (${threadId} IS NULL OR request.thread_id = ${threadId})
++        AND (${projectId} IS NULL OR thread.project_id = ${projectId})
++    `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Requests could not be read.")));
++
++    const messageRows = yield* sql<{
++      readonly thread_id: string;
++      readonly run_id: string | null;
++      readonly created_at: string;
++      readonly created_by: string | null;
++      readonly scheduled_task_id: string | null;
++    }>`
++      SELECT message.thread_id, message.run_id, message.created_at,
++        json_extract(message.payload_json, '$.createdBy') AS created_by,
++        json_extract(message.payload_json, '$.scheduledTaskId') AS scheduled_task_id
++      FROM orchestration_v2_projection_messages AS message
++      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = message.thread_id
++      WHERE message.role = 'user'
++        AND message.created_at >= ${timeFrom} AND message.created_at < ${timeUntil}
++        AND (${threadId} IS NULL OR message.thread_id = ${threadId})
++        AND (${projectId} IS NULL OR thread.project_id = ${projectId})
++    `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Messages could not be read.")));
++
++    const stopRows = yield* sql<{
++      readonly thread_id: string;
++      readonly run_id: string | null;
++      readonly at: string | null;
++      readonly message: string | null;
++    }>`
++      SELECT item.thread_id, item.run_id,
++        json_extract(item.payload_json, '$.startedAt') AS at,
++        json_extract(item.payload_json, '$.message') AS message
++      FROM orchestration_v2_projection_turn_items AS item
++      JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = item.thread_id
++      WHERE item.type = 'run_interrupt_request'
++        AND item.updated_at >= ${timeFrom}
++        AND (${threadId} IS NULL OR item.thread_id = ${threadId})
++        AND (${projectId} IS NULL OR thread.project_id = ${projectId})
++    `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Stops could not be read.")));
++
+     const tables = yield* usage.readPriceTables;
+     const groups = aggregateWorkUsage({
+       groupBy: input.groupBy,
+@@ -351,10 +568,45 @@ const make = Effect.gen(function* () {
+       aliases: tables.aliases,
+       drivers: input.drivers,
+     });
++    const time = buildWorkTime({
++      groupBy: input.groupBy,
++      threads,
++      turns: timeTurnRows.map((row) => ({
++        providerTurnId: row.provider_turn_id,
++        threadId: row.thread_id,
++        runId: row.run_id,
++        driver: row.driver,
++        startedAt: row.started_at,
++        completedAt: row.completed_at,
++      })),
++      requests: requestRows.map((row) => ({
++        threadId: row.thread_id,
++        providerTurnId: row.provider_turn_id,
++        status: row.status,
++        createdAt: row.created_at,
++        resolvedAt: row.resolved_at,
++      })),
++      messages: messageRows.map((row) => ({
++        threadId: row.thread_id,
++        runId: row.run_id,
++        createdAt: row.created_at,
++        createdBy: row.created_by,
++        scheduledTaskId: row.scheduled_task_id,
++      })),
++      stops: stopRows.flatMap((row) =>
++        row.at === null
++          ? []
++          : [{ threadId: row.thread_id, runId: row.run_id, at: row.at, message: row.message }],
++      ),
++      drivers: input.drivers,
++      window: [sinceMs, untilMs],
++      nowMs,
++    });
+     return {
+       readAt: DateTime.formatIso(yield* DateTime.now),
+-      groups,
++      groups: groups.map((group) => ({ ...group, time: time.groups.get(group.id) ?? EMPTY_TIME })),
+       pricing: tables.pricing,
++      time: time.total,
+     } satisfies WorkUsageReport;
+   });
+ 
+diff --git a/apps/server/src/usage/workTime.test.ts b/apps/server/src/usage/workTime.test.ts
+new file mode 100644
+index 0000000000..51862b9c3e
+--- /dev/null
++++ b/apps/server/src/usage/workTime.test.ts
+@@ -0,0 +1,251 @@
++import { describe, expect, it } from "@effect/vitest";
++
++import {
++  computeWorkTime,
++  secondsByLocalDay,
++  type Interval,
++  type WorkTimeAgentTurn,
++  type WorkTimeUserEvent,
++  type WorkTimeWait,
++} from "./workTime.ts";
++
++const at = (iso: string) => Date.parse(iso);
++const MIN = 60;
++const HOUR = 3600;
++const LEAD_IN = 60;
++
++const user = (time: string, groupId = "p1", threadId = "t1"): WorkTimeUserEvent => ({
++  groupId,
++  threadId,
++  atMs: at(time),
++});
++const turn = (
++  start: string,
++  end: string | null,
++  groupId = "p1",
++  threadId = "t1",
++): WorkTimeAgentTurn => ({
++  groupId,
++  threadId,
++  startMs: at(start),
++  endMs: end === null ? null : at(end),
++});
++
++const wideWindow: Interval = [at("2026-11-01T00:00:00Z"), at("2027-01-01T00:00:00Z")];
++
++const compute = (input: {
++  readonly turns?: readonly WorkTimeAgentTurn[];
++  readonly waits?: readonly WorkTimeWait[];
++  readonly userEvents?: readonly WorkTimeUserEvent[];
++  readonly window?: Interval;
++  readonly now?: string;
++}) =>
++  computeWorkTime({
++    turns: input.turns ?? [],
++    waits: input.waits ?? [],
++    userEvents: input.userEvents ?? [],
++    window: input.window ?? wideWindow,
++    nowMs: at(input.now ?? "2026-12-31T00:00:00Z"),
++  });
++
++describe("computeWorkTime", () => {
++  it("joins user events under the idle timeout into one block", () => {
++    const result = compute({
++      userEvents: [
++        user("2026-12-01T10:00:00Z"),
++        user("2026-12-01T10:05:00Z"),
++        user("2026-12-01T10:19:00Z"),
++      ],
++    });
++    expect(result.groups.get("p1")).toEqual({
++      activeSeconds: 19 * MIN + LEAD_IN,
++      agentRuntimeSeconds: 0,
++      spanSeconds: 19 * MIN,
++    });
++  });
++
++  it("starts a new block after a gap over the idle timeout, so overnight idle is excluded", () => {
++    const result = compute({
++      userEvents: [
++        user("2026-12-01T22:00:00Z"),
++        user("2026-12-01T22:10:00Z"),
++        user("2026-12-02T08:00:00Z"),
++        user("2026-12-02T08:16:00Z"),
++      ],
++    });
++    // 10 min block, then two single events 16 min apart: each gets only its lead-in.
++    expect(result.groups.get("p1")?.activeSeconds).toBe(10 * MIN + 3 * LEAD_IN);
++  });
++
++  it("unions interleaved sessions from two providers on one project", () => {
++    const result = compute({
++      userEvents: [
++        user("2026-12-01T10:00:00Z", "p1", "claude-thread"),
++        user("2026-12-01T10:04:00Z", "p1", "antigravity-thread"),
++        user("2026-12-01T10:08:00Z", "p1", "claude-thread"),
++        user("2026-12-01T10:12:00Z", "p1", "antigravity-thread"),
++      ],
++      turns: [
++        turn("2026-12-01T10:00:10Z", "2026-12-01T10:03:00Z", "p1", "claude-thread"),
++        turn("2026-12-01T10:02:00Z", "2026-12-01T10:06:00Z", "p1", "antigravity-thread"),
++      ],
++    });
++    const time = result.groups.get("p1");
++    // Agents ran 10:00:10 to 10:06 as one unioned stretch.
++    expect(time?.agentRuntimeSeconds).toBe(5 * MIN + 50);
++    // 10:00 to 10:12 plus lead-in, minus the agent stretch.
++    expect(time?.activeSeconds).toBe(12 * MIN + LEAD_IN - (5 * MIN + 50));
++    expect(time?.spanSeconds).toBe(12 * MIN);
++  });
++
++  it("clips multi-day work to the window and splits it at local midnight", () => {
++    const window: Interval = [at("2026-12-01T00:00:00Z"), at("2026-12-03T00:00:00Z")];
++    const result = compute({
++      window,
++      userEvents: [
++        // Before the window: the block reaches into it and is clipped at its start.
++        user("2026-11-30T23:55:00Z"),
++        user("2026-12-01T00:05:00Z"),
++        // Crosses midnight UTC.
++        user("2026-12-01T23:50:00Z"),
++        user("2026-12-02T00:00:00Z"),
++        user("2026-12-02T00:10:00Z"),
++        // After the window.
++        user("2026-12-04T10:00:00Z"),
++      ],
++    });
++    expect(result.groups.get("p1")?.activeSeconds).toBe(5 * MIN + 20 * MIN + LEAD_IN);
++    const days = secondsByLocalDay(result.active.get("p1") ?? [], "UTC");
++    expect(Object.fromEntries(days)).toEqual({
++      "2026-12-01": 5 * MIN + 10 * MIN + LEAD_IN,
++      "2026-12-02": 10 * MIN,
++    });
++  });
++
++  it("counts user events only as active time with no agent runtime", () => {
++    const result = compute({ userEvents: [user("2026-12-01T10:00:00Z")] });
++    expect(result.groups.get("p1")).toEqual({
++      activeSeconds: LEAD_IN,
++      agentRuntimeSeconds: 0,
++      spanSeconds: 0,
++    });
++  });
++
++  it("counts agent-only turns as agent runtime with no active time", () => {
++    const result = compute({
++      turns: [
++        turn("2026-12-01T03:00:00Z", "2026-12-01T03:40:00Z"),
++        turn("2026-12-01T05:00:00Z", "2026-12-01T05:05:00Z"),
++      ],
++    });
++    expect(result.groups.get("p1")).toEqual({
++      activeSeconds: 0,
++      agentRuntimeSeconds: 45 * MIN,
++      spanSeconds: 2 * HOUR + 5 * MIN,
++    });
++  });
++
++  it("keeps agent runs and the waits around them out of active time", () => {
++    const result = compute({
++      userEvents: [
++        user("2026-12-01T10:00:00Z"),
++        // A 20 min agent turn, then 5 min of review before the next prompt.
++        user("2026-12-01T10:25:00Z"),
++      ],
++      turns: [turn("2026-12-01T10:00:00Z", "2026-12-01T10:20:00Z")],
++    });
++    const time = result.groups.get("p1");
++    expect(time?.agentRuntimeSeconds).toBe(20 * MIN);
++    expect(time?.activeSeconds).toBe(LEAD_IN + 5 * MIN);
++  });
++
++  it("does not bridge an overnight gap before an unattended morning run", () => {
++    const result = compute({
++      userEvents: [user("2026-12-01T22:00:00Z"), user("2026-12-02T08:35:00Z")],
++      // A scheduled task runs the agent at 08:00; the user replies 5 min after it ends.
++      turns: [turn("2026-12-02T08:00:00Z", "2026-12-02T08:30:00Z")],
++    });
++    const time = result.groups.get("p1");
++    expect(time?.agentRuntimeSeconds).toBe(30 * MIN);
++    expect(time?.activeSeconds).toBe(2 * LEAD_IN);
++  });
++
++  it("caps an agent run at 24 hours and splits it across calendar days", () => {
++    const result = compute({
++      turns: [turn("2026-12-01T20:00:00Z", "2026-12-03T20:00:00Z")],
++    });
++    const agent = result.agent.get("p1") ?? [];
++    expect(result.groups.get("p1")?.agentRuntimeSeconds).toBe(24 * HOUR);
++    expect(Object.fromEntries(secondsByLocalDay(agent, "UTC"))).toEqual({
++      "2026-12-01": 4 * HOUR,
++      "2026-12-02": 20 * HOUR,
++    });
++  });
++
++  it("unions parallel agents on one project instead of adding them", () => {
++    const result = compute({
++      turns: [
++        turn("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z", "p1", "t1"),
++        turn("2026-12-01T10:30:00Z", "2026-12-01T11:30:00Z", "p1", "t2"),
++        turn("2026-12-01T10:40:00Z", "2026-12-01T10:50:00Z", "p1", "subagent"),
++      ],
++    });
++    expect(result.groups.get("p1")?.agentRuntimeSeconds).toBe(90 * MIN);
++  });
++
++  it("subtracts approval waits from agent runtime, and the approval counts as a user event", () => {
++    const result = compute({
++      turns: [turn("2026-12-01T10:00:00Z", "2026-12-01T12:00:00Z")],
++      // The agent waited overnight-style for 1h 40m, then the user approved at 11:50.
++      waits: [
++        { threadId: "t1", startMs: at("2026-12-01T10:10:00Z"), endMs: at("2026-12-01T11:50:00Z") },
++      ],
++      userEvents: [user("2026-12-01T09:59:00Z"), user("2026-12-01T11:50:00Z")],
++    });
++    const time = result.groups.get("p1");
++    expect(time?.agentRuntimeSeconds).toBe(20 * MIN);
++    // The 100 min wait is not active either: the user was away until approving.
++    expect(time?.activeSeconds).toBe(2 * LEAD_IN);
++  });
++
++  it("does not let a parallel agent's wait cut another agent's runtime", () => {
++    const result = compute({
++      turns: [
++        turn("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z", "p1", "t1"),
++        turn("2026-12-01T10:00:00Z", "2026-12-01T11:00:00Z", "p1", "t2"),
++      ],
++      waits: [
++        { threadId: "t1", startMs: at("2026-12-01T10:00:00Z"), endMs: at("2026-12-01T11:00:00Z") },
++      ],
++    });
++    expect(result.groups.get("p1")?.agentRuntimeSeconds).toBe(HOUR);
++  });
++
++  it("runs a turn still in progress until now and totals across projects as a union", () => {
++    const result = compute({
++      now: "2026-12-01T10:30:00Z",
++      turns: [
++        turn("2026-12-01T10:00:00Z", null, "p1"),
++        turn("2026-12-01T10:15:00Z", "2026-12-01T10:45:00Z", "p2", "t2"),
++      ],
++    });
++    expect(result.groups.get("p1")?.agentRuntimeSeconds).toBe(30 * MIN);
++    expect(result.groups.get("p2")?.agentRuntimeSeconds).toBe(30 * MIN);
++    expect(result.total.agentRuntimeSeconds).toBe(45 * MIN);
++  });
++});
++
++describe("secondsByLocalDay", () => {
++  it("splits at local midnight, including a 23 hour daylight saving day", () => {
++    // 2026-03-08 in New York is 23 hours long.
++    const days = secondsByLocalDay(
++      [[at("2026-03-07T23:00:00-05:00"), at("2026-03-09T01:00:00-04:00")]],
++      "America/New_York",
++    );
++    expect(Object.fromEntries(days)).toEqual({
++      "2026-03-07": HOUR,
++      "2026-03-08": 23 * HOUR,
++      "2026-03-09": HOUR,
++    });
++  });
++});
+diff --git a/apps/server/src/usage/workTime.ts b/apps/server/src/usage/workTime.ts
+new file mode 100644
+index 0000000000..4701a9c57b
+--- /dev/null
++++ b/apps/server/src/usage/workTime.ts
+@@ -0,0 +1,275 @@
++export const IDLE_TIMEOUT_MINUTES = 15;
++export const MAX_AGENT_RUN_HOURS = 24;
++/** Each active block starts this long before its first user event, for reading and typing. */
++export const MIN_ACTIVE_BLOCK_SECONDS = 60;
++
++const IDLE_MS = IDLE_TIMEOUT_MINUTES * 60_000;
++const MAX_RUN_MS = MAX_AGENT_RUN_HOURS * 3_600_000;
++const LEAD_IN_MS = MIN_ACTIVE_BLOCK_SECONDS * 1000;
++/** How far before a window to read, so runs and blocks that cross its start are clipped, not cut. */
++export const WORK_TIME_LOOKBACK_MS = MAX_RUN_MS + IDLE_MS;
++
++/** Half-open [start, end) in epoch milliseconds. */
++export type Interval = readonly [number, number];
++
++export interface WorkTimeAgentTurn {
++  readonly groupId: string;
++  readonly threadId: string;
++  readonly startMs: number;
++  /** Null while the turn is still running. */
++  readonly endMs: number | null;
++}
++
++/** Time a turn spent blocked on the user, such as an approval or question. */
++export interface WorkTimeWait {
++  readonly threadId: string;
++  readonly startMs: number;
++  readonly endMs: number | null;
++}
++
++export interface WorkTimeUserEvent {
++  readonly groupId: string;
++  readonly threadId: string;
++  readonly atMs: number;
++}
++
++export interface WorkTime {
++  readonly activeSeconds: number;
++  readonly agentRuntimeSeconds: number;
++  readonly spanSeconds: number;
++}
++
++export interface WorkTimeResult {
++  readonly groups: ReadonlyMap<string, WorkTime>;
++  readonly total: WorkTime;
++  /** Final intervals per group, already clipped to the window. */
++  readonly active: ReadonlyMap<string, readonly Interval[]>;
++  readonly agent: ReadonlyMap<string, readonly Interval[]>;
++}
++
++/** Sorted, non-overlapping intervals covering the same time. */
++export function unionIntervals(intervals: readonly Interval[]): Interval[] {
++  const sorted = intervals.filter(([start, end]) => end > start).toSorted((a, b) => a[0] - b[0]);
++  const merged: Array<[number, number]> = [];
++  for (const [start, end] of sorted) {
++    const last = merged.at(-1);
++    if (last !== undefined && start <= last[1]) last[1] = Math.max(last[1], end);
++    else merged.push([start, end]);
++  }
++  return merged;
++}
++
++/** Parts of `from` not covered by `remove`. Both must be unioned. */
++export function subtractIntervals(
++  from: readonly Interval[],
++  remove: readonly Interval[],
++): Interval[] {
++  const result: Interval[] = [];
++  let index = 0;
++  for (const [start, end] of from) {
++    let cursor = start;
++    while (index < remove.length && remove[index]![1] <= cursor) index += 1;
++    for (let next = index; next < remove.length && remove[next]![0] < end; next += 1) {
++      const [removeStart, removeEnd] = remove[next]!;
++      if (removeStart > cursor) result.push([cursor, removeStart]);
++      cursor = Math.max(cursor, removeEnd);
++      if (cursor >= end) break;
++    }
++    if (cursor < end) result.push([cursor, end]);
++  }
++  return result;
++}
++
++export function clipIntervals(intervals: readonly Interval[], window: Interval): Interval[] {
++  return intervals.flatMap(([start, end]): Interval[] => {
++    const clippedStart = Math.max(start, window[0]);
++    const clippedEnd = Math.min(end, window[1]);
++    return clippedEnd > clippedStart ? [[clippedStart, clippedEnd]] : [];
++  });
++}
++
++const totalSeconds = (intervals: readonly Interval[]) =>
++  Math.round(intervals.reduce((sum, [start, end]) => sum + (end - start), 0) / 1000);
++
++function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
++  const groups = new Map<string, T[]>();
++  for (const item of items) {
++    const id = key(item);
++    const list = groups.get(id);
++    if (list === undefined) groups.set(id, [item]);
++    else list.push(item);
++  }
++  return groups;
++}
++
++/** Agent runtime: each turn capped at 24h, minus its thread's waits, unioned per group. */
++function agentIntervals(
++  turns: readonly WorkTimeAgentTurn[],
++  waits: ReadonlyMap<string, readonly Interval[]>,
++  nowMs: number,
++): Interval[] {
++  const pieces = turns.flatMap((turn) => {
++    const end = Math.min(turn.endMs ?? nowMs, turn.startMs + MAX_RUN_MS);
++    return subtractIntervals([[turn.startMs, end]], waits.get(turn.threadId) ?? []);
++  });
++  return unionIntervals(pieces);
++}
++
++/**
++ * Two user events join one block when every stretch between them that no agent was running
++ * is within the idle timeout, so review after a long agent turn counts, but an overnight gap
++ * before an unattended morning run does not.
++ */
++function activeBlocks(eventsMs: readonly number[], agent: readonly Interval[]): Interval[] {
++  const sorted = [...new Set(eventsMs)].toSorted((a, b) => a - b);
++  const blocks: Interval[] = [];
++  let blockStart: number | null = null;
++  let previous = 0;
++  for (const at of sorted) {
++    if (blockStart !== null) {
++      const idle = subtractIntervals([[previous, at]], agent);
++      if (idle.every(([start, end]) => end - start <= IDLE_MS)) {
++        previous = at;
++        continue;
++      }
++      blocks.push([blockStart - LEAD_IN_MS, previous]);
++    }
++    blockStart = at;
++    previous = at;
++  }
++  if (blockStart !== null) blocks.push([blockStart - LEAD_IN_MS, previous]);
++  return blocks;
++}
++
++/**
++ * Active work time, agent runtime and session span per group (project or thread), clipped to
++ * `window`. Totals union the groups, so time spent on two projects at once counts once.
++ */
++export function computeWorkTime(args: {
++  readonly turns: readonly WorkTimeAgentTurn[];
++  readonly waits: readonly WorkTimeWait[];
++  readonly userEvents: readonly WorkTimeUserEvent[];
++  readonly window: Interval;
++  readonly nowMs: number;
++}): WorkTimeResult {
++  const waitsByThread = new Map(
++    [...groupBy(args.waits, (wait) => wait.threadId)].map(([threadId, waits]) => [
++      threadId,
++      unionIntervals(waits.map((wait): Interval => [wait.startMs, wait.endMs ?? args.nowMs])),
++    ]),
++  );
++  const turnsByGroup = groupBy(args.turns, (turn) => turn.groupId);
++  const eventsByGroup = groupBy(args.userEvents, (event) => event.groupId);
++  const groupIds = new Set([...turnsByGroup.keys(), ...eventsByGroup.keys()]);
++
++  const groups = new Map<string, WorkTime>();
++  const active = new Map<string, readonly Interval[]>();
++  const agent = new Map<string, readonly Interval[]>();
++  const spans: Interval[] = [];
++  for (const groupId of groupIds) {
++    const turns = turnsByGroup.get(groupId) ?? [];
++    const events = eventsByGroup.get(groupId) ?? [];
++    const agentAll = agentIntervals(turns, waitsByThread, args.nowMs);
++    const blocks = unionIntervals(
++      activeBlocks(
++        events.map((event) => event.atMs),
++        agentAll,
++      ),
++    );
++    const groupActive = clipIntervals(subtractIntervals(blocks, agentAll), args.window);
++    const groupAgent = clipIntervals(agentAll, args.window);
++
++    // Span: first to last activity of each thread, with no idle cutoff.
++    const threadBounds = new Map<string, [number, number]>();
++    const touch = (threadId: string, start: number, end: number) => {
++      const bounds = threadBounds.get(threadId);
++      if (bounds === undefined) threadBounds.set(threadId, [start, end]);
++      else {
++        bounds[0] = Math.min(bounds[0], start);
++        bounds[1] = Math.max(bounds[1], end);
++      }
++    };
++    for (const event of events) touch(event.threadId, event.atMs, event.atMs);
++    for (const turn of turns) {
++      touch(
++        turn.threadId,
++        turn.startMs,
++        Math.min(turn.endMs ?? args.nowMs, turn.startMs + MAX_RUN_MS),
++      );
++    }
++    const groupSpan = clipIntervals(unionIntervals([...threadBounds.values()]), args.window);
++
++    active.set(groupId, groupActive);
++    agent.set(groupId, groupAgent);
++    spans.push(...groupSpan);
++    groups.set(groupId, {
++      activeSeconds: totalSeconds(groupActive),
++      agentRuntimeSeconds: totalSeconds(groupAgent),
++      spanSeconds: totalSeconds(groupSpan),
++    });
++  }
++
++  return {
++    groups,
++    active,
++    agent,
++    total: {
++      activeSeconds: totalSeconds(unionIntervals([...active.values()].flat())),
++      agentRuntimeSeconds: totalSeconds(unionIntervals([...agent.values()].flat())),
++      spanSeconds: totalSeconds(unionIntervals(spans)),
++    },
++  };
++}
++
++const dayFormatters = new Map<string, Intl.DateTimeFormat>();
++
++function localDay(ms: number, timeZone: string): string {
++  let formatter = dayFormatters.get(timeZone);
++  if (formatter === undefined) {
++    formatter = new Intl.DateTimeFormat("en-CA", {
++      timeZone,
++      year: "numeric",
++      month: "2-digit",
++      day: "2-digit",
++    });
++    dayFormatters.set(timeZone, formatter);
++  }
++  return formatter.format(ms);
++}
++
++/** The first instant after `ms` that falls on a different local day. */
++function nextLocalMidnight(ms: number, timeZone: string): number {
++  const day = localDay(ms, timeZone);
++  // Local midnights fall on whole UTC minutes. Step by hours (a day can be 23 to 25 hours
++  // long), then search the minutes of the last hour.
++  let low = Math.floor(ms / 60_000);
++  let high = low + 60;
++  while (localDay(high * 60_000, timeZone) === day) {
++    low = high;
++    high += 60;
++  }
++  while (high - low > 1) {
++    const mid = Math.floor((low + high) / 2);
++    if (localDay(mid * 60_000, timeZone) === day) low = mid;
++    else high = mid;
++  }
++  return high * 60_000;
++}
++
++/** Seconds per local calendar day (`YYYY-MM-DD`), splitting intervals at local midnight. */
++export function secondsByLocalDay(
++  intervals: readonly Interval[],
++  timeZone: string,
++): Map<string, number> {
++  const days = new Map<string, number>();
++  for (const [start, end] of intervals) {
++    let cursor = start;
++    while (cursor < end) {
++      const cut = Math.min(end, nextLocalMidnight(cursor, timeZone));
++      const day = localDay(cursor, timeZone);
++      days.set(day, (days.get(day) ?? 0) + (cut - cursor) / 1000);
++      cursor = cut;
++    }
++  }
++  return days;
++}
 diff --git a/apps/web/index.html b/apps/web/index.html
 index 822c283026..7b7fc451b1 100644
 --- a/apps/web/index.html
@@ -2554,6 +3486,393 @@ index 1d60d9efe3..b9ad5b4ae3 100644
    const hasRealUpdate =
      state?.status === "available" || state?.status === "downloaded" || state?.mod !== undefined;
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop process finishes the mod's rebuild; the pop-up announces it once per version.
+diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
+index 8ca8431ee0..632485cae1 100644
+--- a/apps/web/src/components/usage/UsagePage.tsx
++++ b/apps/web/src/components/usage/UsagePage.tsx
+@@ -47,7 +47,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
+ import { isModelPickerOpen } from "../../modelPickerVisibility";
+ import { shortcutLabelForCommand } from "../../keybindings";
+ import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
+-import { UsageProjectBreakdown } from "./UsageProjectBreakdown";
++import { UsageProjectBreakdown, UsageWorkTimeMetrics } from "./UsageProjectBreakdown";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import {
+   enumerateDays,
+@@ -691,6 +691,17 @@ function UsageOverview({
+     ),
+     m,
+   );
++  const workWindow = {
++    environments: selectedEnvironments.filter((environment) => environment.canReadDiagnostics),
++    sinceTime: shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString(),
++    untilTime: shownWindow.untilTime,
++    drivers:
++      hiddenProviders.size === 0
++        ? undefined
++        : PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider)).map(
++            (provider) => PROVIDER_PRESENTATION[provider].driverKind,
++          ),
++  };
+   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
+     shownHourly ? merged.hourly : merged.daily
+   ).toReversed();
+@@ -866,7 +877,7 @@ function UsageOverview({
+         <h2 className="text-sm font-medium text-foreground">
+           <T>Totals</T>
+         </h2>
+-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-3 lg:grid-cols-6">
++        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4">
+           <Metric
+             loading={loadingPartial}
+             label={gt`Processed tokens`}
+@@ -897,6 +908,7 @@ function UsageOverview({
+             label={gt`Cache savings`}
+             value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+           />
++          <UsageWorkTimeMetrics {...workWindow} />
+         </dl>
+       </section>
+ 
+@@ -959,21 +971,7 @@ function UsageOverview({
+         </div>
+ 
+         {breakdown === "project" ? (
+-          <UsageProjectBreakdown
+-            drivers={
+-              hiddenProviders.size === 0
+-                ? undefined
+-                : PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider)).map(
+-                    (provider) => PROVIDER_PRESENTATION[provider].driverKind,
+-                  )
+-            }
+-            environments={selectedEnvironments.filter(
+-              (environment) => environment.canReadDiagnostics,
+-            )}
+-            sinceTime={
+-              shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString()
+-            }
+-          />
++          <UsageProjectBreakdown {...workWindow} />
+         ) : breakdown === "model" ? (
+           <table className="w-full text-sm">
+             <thead>
+diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
+index bff887ea02..87b6523249 100644
+--- a/apps/web/src/components/usage/UsageProjectBreakdown.tsx
++++ b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
+@@ -1,14 +1,17 @@
+ import { useAtomValue } from "@effect/atom-react";
+-import type { EnvironmentId, WorkUsageGroup } from "@t3tools/contracts";
++import type { EnvironmentId, WorkUsageGroup, WorkUsageInput } from "@t3tools/contracts";
+ import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
+-import { AsyncResult } from "effect/reactivity";
++import { AsyncResult, Atom } from "effect/reactivity";
+ import { T, useGT, useLocale } from "gt-react";
+-import { ChevronRightIcon } from "lucide-react";
+-import { useState } from "react";
++import { ChevronRightIcon, InfoIcon } from "lucide-react";
++import { type ReactNode, useState } from "react";
+ 
+ import { cn } from "~/lib/utils";
+ import { serverEnvironment } from "../../state/server";
++import { InlineButton } from "../ui/button";
++import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+ import { Skeleton } from "../ui/skeleton";
++import { formatWorkTime } from "./workTimeFormat";
+ import { isWorkUsageUnpriced, WorkUsageModels, workUsageTokens } from "./WorkUsageModels";
+ 
+ const groupTokens = (group: WorkUsageGroup) =>
+@@ -24,6 +27,7 @@ export function UsageProjectBreakdown(props: {
+     readonly label: string;
+   }>;
+   readonly sinceTime: string;
++  readonly untilTime?: string | undefined;
+   /** Provider driver kinds to count. Absent counts every provider. */
+   readonly drivers?: ReadonlyArray<string> | undefined;
+ }) {
+@@ -35,6 +39,7 @@ export function UsageProjectBreakdown(props: {
+           environmentId={environment.environmentId}
+           label={props.environments.length > 1 ? environment.label : null}
+           sinceTime={props.sinceTime}
++          untilTime={props.untilTime}
+           drivers={props.drivers}
+         />
+       ))}
+@@ -48,17 +53,133 @@ export function UsageProjectBreakdown(props: {
+   );
+ }
+ 
++function projectInput(props: {
++  readonly sinceTime: string;
++  readonly untilTime?: string | undefined;
++  readonly drivers?: ReadonlyArray<string> | undefined;
++}): WorkUsageInput {
++  return {
++    groupBy: "project",
++    sinceTime: props.sinceTime,
++    ...(props.untilTime === undefined ? {} : { untilTime: props.untilTime }),
++    drivers: props.drivers,
++  };
++}
++
++interface WorkWindowProps {
++  readonly environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>;
++  readonly sinceTime: string;
++  readonly untilTime?: string | undefined;
++  readonly drivers?: ReadonlyArray<string> | undefined;
++}
++
++const workTimeTotalsAtom = Atom.family((key: string) =>
++  Atom.make((get) => {
++    const { environmentIds, input } = JSON.parse(key) as {
++      readonly environmentIds: readonly EnvironmentId[];
++      readonly input: WorkUsageInput;
++    };
++    let pending = false;
++    let read = false;
++    let activeSeconds = 0;
++    let agentRuntimeSeconds = 0;
++    for (const environmentId of environmentIds) {
++      const result = get(serverEnvironment.workUsage({ environmentId, input }));
++      const report = AsyncResult.getOrElse(result, () => null);
++      if (report === null) {
++        if (result._tag !== "Failure") pending = true;
++        continue;
++      }
++      read = true;
++      activeSeconds += report.time?.activeSeconds ?? 0;
++      agentRuntimeSeconds += report.time?.agentRuntimeSeconds ?? 0;
++    }
++    return { pending, read, activeSeconds, agentRuntimeSeconds };
++  }),
++);
++
++/**
++ * Active time and agent runtime cards for the Totals grid, summed over environments; they read
++ * the project table's query.
++ */
++export function UsageWorkTimeMetrics(props: WorkWindowProps) {
++  const gt = useGT();
++  const locale = useLocale();
++  const totals = useAtomValue(
++    workTimeTotalsAtom(
++      JSON.stringify({
++        environmentIds: props.environments.map((environment) => environment.environmentId),
++        input: projectInput(props),
++      }),
++    ),
++  );
++  const loading = totals.pending && !totals.read;
++  const format = (seconds: number) => (totals.read ? formatWorkTime(seconds, locale) : "?");
++  return (
++    <>
++      <WorkTimeCard loading={loading} value={format(totals.activeSeconds)}>
++        <T>Active time</T>
++        <Popover>
++          <PopoverTrigger
++            openOnHover
++            render={<InlineButton tone="muted" />}
++            aria-label={gt`About active time`}
++          >
++            <InfoIcon className="size-3" aria-hidden />
++          </PopoverTrigger>
++          <PopoverPopup side="top" tooltipStyle width="md">
++            <T>
++              Active time counts your prompts, approvals, and review time (idle gaps over 15 min
++              excluded). Agent turn runtime is tracked separately.
++            </T>
++          </PopoverPopup>
++        </Popover>
++      </WorkTimeCard>
++      <WorkTimeCard loading={loading} value={format(totals.agentRuntimeSeconds)}>
++        <T>Agent runtime</T>
++      </WorkTimeCard>
++    </>
++  );
++}
++
++function WorkTimeCard(props: {
++  readonly loading: boolean;
++  readonly value: string;
++  readonly children: ReactNode;
++}) {
++  return (
++    <div className="flex min-w-0 flex-col gap-0.5">
++      <dt className="inline-flex items-center gap-1 text-xs text-muted-foreground">
++        {props.children}
++      </dt>
++      {props.loading ? (
++        <dd>
++          <Skeleton className="h-6 w-16" />
++        </dd>
++      ) : (
++        <dd className="flex flex-col gap-0.5 tabular-nums">
++          <span className="text-base font-medium text-foreground">{props.value}</span>
++          <span className="text-xs text-muted-foreground">
++            <T>T3 Code threads only</T>
++          </span>
++        </dd>
++      )}
++    </div>
++  );
++}
++
+ function EnvironmentProjects(props: {
+   readonly environmentId: EnvironmentId;
+   readonly label: string | null;
+   readonly sinceTime: string;
++  readonly untilTime?: string | undefined;
+   readonly drivers?: ReadonlyArray<string> | undefined;
+ }) {
+   const gt = useGT();
+   const result = useAtomValue(
+     serverEnvironment.workUsage({
+       environmentId: props.environmentId,
+-      input: { groupBy: "project", sinceTime: props.sinceTime, drivers: props.drivers },
++      input: projectInput(props),
+     }),
+   );
+   const report = AsyncResult.getOrElse(result, () => null);
+@@ -95,6 +216,7 @@ function EnvironmentProjects(props: {
+                   environmentId={props.environmentId}
+                   project={project}
+                   sinceTime={props.sinceTime}
++                  untilTime={props.untilTime}
+                   drivers={props.drivers}
+                 />
+               ) : null}
+@@ -136,6 +258,11 @@ function GroupRow(props: {
+       <span className="w-24 shrink-0 text-right text-muted-foreground">
+         {formatTokens(groupTokens(props.group))}
+       </span>
++      <span className="w-20 shrink-0 text-right text-muted-foreground">
++        {props.group.time === undefined
++          ? null
++          : formatWorkTime(props.group.time.activeSeconds, locale)}
++      </span>
+       <span className="w-20 shrink-0 text-right text-foreground">
+         {formatUsd(props.group.costUsd, locale)}
+         {atLeast ? "+" : null}
+@@ -148,25 +275,22 @@ function ProjectThreads(props: {
+   readonly environmentId: EnvironmentId;
+   readonly project: WorkUsageGroup;
+   readonly sinceTime: string;
++  readonly untilTime?: string | undefined;
+   readonly drivers?: ReadonlyArray<string> | undefined;
+ }) {
+   const gt = useGT();
+   const result = useAtomValue(
+     serverEnvironment.workUsage({
+       environmentId: props.environmentId,
+-      input: {
+-        groupBy: "thread",
+-        projectId: props.project.id,
+-        sinceTime: props.sinceTime,
+-        drivers: props.drivers,
+-      },
++      input: { ...projectInput(props), groupBy: "thread", projectId: props.project.id },
+     }),
+   );
+   const report = AsyncResult.getOrElse(result, () => null);
+   const [expanded, setExpanded] = useState<string | null>(null);
+   return (
+     <div className="flex flex-col gap-3 pb-3">
+-      <div className="ps-8 pe-2">
++      <div className="flex flex-col gap-2 ps-8 pe-2">
++        <WorkTimeDetail group={props.project} />
+         <WorkUsageModels group={props.project} />
+       </div>
+       {report === null ? (
+@@ -183,7 +307,8 @@ function ProjectThreads(props: {
+                 onToggle={() => setExpanded(expanded === thread.id ? null : thread.id)}
+               />
+               {expanded === thread.id ? (
+-                <div className="ps-12 pe-2 pb-2">
++                <div className="flex flex-col gap-2 ps-12 pe-2 pb-2">
++                  <WorkTimeDetail group={thread} />
+                   <WorkUsageModels group={thread} />
+                 </div>
+               ) : null}
+@@ -194,3 +319,31 @@ function ProjectThreads(props: {
+     </div>
+   );
+ }
++
++function WorkTimeDetail(props: { readonly group: WorkUsageGroup }) {
++  const locale = useLocale();
++  const time = props.group.time;
++  if (time === undefined) return null;
++  return (
++    <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs tabular-nums">
++      <div className="flex gap-1.5">
++        <dt className="text-muted-foreground">
++          <T>Active time</T>
++        </dt>
++        <dd className="text-foreground">{formatWorkTime(time.activeSeconds, locale)}</dd>
++      </div>
++      <div className="flex gap-1.5">
++        <dt className="text-muted-foreground">
++          <T>Agent runtime</T>
++        </dt>
++        <dd className="text-foreground">{formatWorkTime(time.agentRuntimeSeconds, locale)}</dd>
++      </div>
++      <div className="flex gap-1.5">
++        <dt className="text-muted-foreground">
++          <T>Session span</T>
++        </dt>
++        <dd className="text-foreground">{formatWorkTime(time.spanSeconds, locale)}</dd>
++      </div>
++    </dl>
++  );
++}
+diff --git a/apps/web/src/components/usage/WorkUsageModels.tsx b/apps/web/src/components/usage/WorkUsageModels.tsx
+index 6e21e42ea4..23b4194e32 100644
+--- a/apps/web/src/components/usage/WorkUsageModels.tsx
++++ b/apps/web/src/components/usage/WorkUsageModels.tsx
+@@ -47,7 +47,9 @@ export function WorkUsageModels(props: { readonly group: WorkUsageGroup }) {
+                       model.provider}
+                   </span>
+                 </td>
+-                <td className="w-24 py-1 pe-2">{formatTokens(workUsageTokens(model))}</td>
++                <td className="w-24 py-1">{formatTokens(workUsageTokens(model))}</td>
++                {/* Keeps token counts under the Tokens column, past the rows' Time column. */}
++                <td aria-hidden className="w-24" />
+                 <td className="w-20 py-1 text-foreground">
+                   {model.costSource === "unpriced" ? (
+                     <span className="text-muted-foreground">
+diff --git a/apps/web/src/components/usage/workTimeFormat.ts b/apps/web/src/components/usage/workTimeFormat.ts
+new file mode 100644
+index 0000000000..b9842823ad
+--- /dev/null
++++ b/apps/web/src/components/usage/workTimeFormat.ts
+@@ -0,0 +1,26 @@
++const formatters = new Map<string, readonly [Intl.NumberFormat, Intl.NumberFormat]>();
++
++function unitFormatters(locale: string) {
++  const key = locale === "en" ? "en-US" : locale;
++  let pair = formatters.get(key);
++  if (pair === undefined) {
++    const unit = (name: "hour" | "minute") =>
++      new Intl.NumberFormat(key, { style: "unit", unit: name, unitDisplay: "narrow" });
++    pair = [unit("hour"), unit("minute")];
++    formatters.set(key, pair);
++  }
++  return pair;
++}
++
++/** Whole hours and minutes, such as `42h 15m`; under a minute but above zero reads `<1m`. */
++export function formatWorkTime(seconds: number, locale: string): string {
++  const [hours, minutes] = unitFormatters(locale);
++  if (seconds > 0 && seconds < 60) return `<${minutes.format(1)}`;
++  const totalMinutes = Math.round(seconds / 60);
++  const wholeHours = Math.floor(totalMinutes / 60);
++  const rest = totalMinutes % 60;
++  if (wholeHours === 0) return minutes.format(rest);
++  return rest === 0
++    ? hours.format(wholeHours)
++    : `${hours.format(wholeHours)} ${minutes.format(rest)}`;
++}
 diff --git a/apps/web/src/hooks/useCopyToClipboard.test.ts b/apps/web/src/hooks/useCopyToClipboard.test.ts
 index 87d61c6aa6..08fa3c70f3 100644
 --- a/apps/web/src/hooks/useCopyToClipboard.test.ts
@@ -2737,6 +4056,68 @@ index 304e4f6728..b2a5fca9b5 100644
    "58340a699c9ec941": "侧聊",
    "80b5e637e4e2b99b": "评论必须锚定到差异中的某一行。",
    "ee478f4526b4ca8f": "会话",
+diff --git a/docs/user/usage.md b/docs/user/usage.md
+index b0ee446e94..ffe6d99c97 100644
+--- a/docs/user/usage.md
++++ b/docs/user/usage.md
+@@ -20,6 +20,7 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
+ Pick **Project** in the **Breakdown** toggle to see cost per project for the selected period; open a project for its models and threads. Costs are priced at API rates, so on a subscription they are not what you pay.
+ 
+ - These totals cover only turns run in T3 Code threads, so they can be lower than the model breakdown, which also reads agent history from outside T3 Code.
++- The time column is your active time: prompts, approvals and stops, plus the reading in between, while no idle gap is over 15 minutes. Time the agent spends running is left out and shown as **Agent runtime** when you open a project, with **Session span**, the first to last activity of its threads. **Active time** under **Totals** adds up all projects, counting time spent on two projects at once only once.
+ - A **+** after a cost means part of it is missing: turns from before T3 Code recorded token counts, turns the agent reported only partly, or a model with no known price. Set one in **Model prices**.
+ 
+ ## Subscription quota in a thread
+diff --git a/packages/contracts/src/usage.ts b/packages/contracts/src/usage.ts
+index a1c3c0ba47..b60db7bcad 100644
+--- a/packages/contracts/src/usage.ts
++++ b/packages/contracts/src/usage.ts
+@@ -200,6 +200,8 @@ export const WorkUsageInput = Schema.Struct({
+   threadId: Schema.optional(TrimmedNonEmptyString),
+   /** ISO time; turns that started earlier are left out. */
+   sinceTime: Schema.optional(TrimmedNonEmptyString),
++  /** ISO time that ends the window for work time. Absent means now. */
++  untilTime: Schema.optional(TrimmedNonEmptyString),
+   /** Provider driver kinds to count. Absent counts every provider. */
+   drivers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+ });
+@@ -216,6 +218,18 @@ export const WorkUsageModel = Schema.Struct({
+ });
+ export type WorkUsageModel = typeof WorkUsageModel.Type;
+ 
++/**
++ * Active time counts the user's prompts, approvals and stops, joined while idle gaps stay
++ * under 15 minutes, minus agent runtime. Agent runtime unions agent turns, minus time spent
++ * waiting on the user. Span is first to last activity per thread, with no idle cutoff.
++ */
++export const WorkTimeTotals = Schema.Struct({
++  activeSeconds: NonNegativeInt,
++  agentRuntimeSeconds: NonNegativeInt,
++  spanSeconds: NonNegativeInt,
++});
++export type WorkTimeTotals = typeof WorkTimeTotals.Type;
++
+ export const WorkUsageGroup = Schema.Struct({
+   id: TrimmedNonEmptyString,
+   title: Schema.String,
+@@ -227,6 +241,8 @@ export const WorkUsageGroup = Schema.Struct({
+   partialTurns: NonNegativeInt,
+   /** Turns with no token counts at all. */
+   unrecordedTurns: NonNegativeInt,
++  /** Absent from older servers. */
++  time: Schema.optional(WorkTimeTotals),
+ });
+ export type WorkUsageGroup = typeof WorkUsageGroup.Type;
+ 
+@@ -234,6 +250,8 @@ export const WorkUsageReport = Schema.Struct({
+   readAt: Schema.String,
+   groups: ForwardCompatibleArray(WorkUsageGroup),
+   pricing: UsagePricing,
++  /** Absent from older servers. Unions the groups, so it can be less than their sum. */
++  time: Schema.optional(WorkTimeTotals),
+ });
+ export type WorkUsageReport = typeof WorkUsageReport.Type;
+ 
 diff --git a/packages/shared/package.json b/packages/shared/package.json
 index fd11909a11..5f9f691370 100644
 --- a/packages/shared/package.json

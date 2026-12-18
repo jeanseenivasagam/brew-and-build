@@ -4,6 +4,16 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.2.0 (2026-12-18)
+
+The first release that arrives as a small delta update.
+
+### Added
+- **Active time and Agent runtime on the Usage page.** **Totals** now shows **Active time**: your prompts, approvals and stops, plus the reading in between, while no idle gap is over 15 minutes. **Agent runtime** is the time agents spent working, counted separately. The projects table has a **Time** column, and opening a project or thread shows its Active time, Agent runtime and **Session span**. Covers Brew & Build threads only.
+
+### Changed
+- **Much smaller updates.** Updating from 1.1.1 to 1.2.0 downloads only what changed instead of the full package of about 325 MB. Anyone on an older version, such as 1.1.0, gets the full package automatically.
+
 ## 1.1.1 (2026-12-17)
 
 A small maintenance release. It is also the first update that arrives inside the app from 1.1.0.

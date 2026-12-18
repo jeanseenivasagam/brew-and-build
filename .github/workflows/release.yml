@@ -83,11 +83,26 @@ jobs:
 
       - name: Check for leftover branding, then package
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           app=$(cygpath -m "$(ls -d "$TEMP"/t3code-desktop-win-stage-*/app/dist/win-unpacked)")
           node standalone/brandcheck.mjs "$app" upstream upstream/scripts/node_modules
           dotnet tool install --global vpk --version "$VPK_VERSION"
+          # vpk makes a delta update from the last published version's full package, if it finds one
+          # in packages. "Latest" here is the release the app updates from: no drafts, no pre-releases.
+          if latest=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>err.txt); then
+            [ "$latest" != "v$VERSION" ] || { echo "$latest is already published"; exit 1; }
+            gh release download "$latest" --repo "$GITHUB_REPOSITORY" --pattern 'BrewAndBuild-*-full.nupkg' --dir packages
+          elif grep -q "release not found" err.txt; then
+            echo "No published release yet, so this one has no delta package"
+          else
+            cat err.txt; exit 1
+          fi
           node standalone/pack.mjs "$app" "$VERSION" packages upstream
+          # The previous full package was only the base for the delta. It stays listed in
+          # releases.win.json, which is harmless: no client downloads an older full package.
+          find packages -name 'BrewAndBuild-*-full.nupkg' ! -name "BrewAndBuild-$VERSION-full.nupkg" -delete
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -126,6 +141,8 @@ jobs:
             packages/releases.win.json
             packages/BrewAndBuild-win-Portable.zip
           )
+          delta="packages/BrewAndBuild-$VERSION-delta.nupkg"
+          [ ! -f "$delta" ] || files+=("$delta")
           guide=docs/Brew-and-Build-Starter-Guide.pdf
           [ ! -f "$guide" ] || files+=("$guide")
           for file in "${files[@]}"; do (cd "$(dirname "$file")" && sha256sum "$(basename "$file")"); done > SHA256SUMS.txt
