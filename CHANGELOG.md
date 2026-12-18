@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.2.3 (2026-12-19)
+
+### Fixed
+- **Google sign-in works inside the Browser panel again.** Gmail, other Google services and "Continue with Google" windows on other sites (such as VirusTotal) now sign in right in the panel instead of sending you to your default browser. WhatsApp Web and Cloudflare checks keep working.
+- Opening Gmail in the Browser panel no longer shows a `PreviewOperationError`.
+
+### Added
+- If Google ever refuses a sign-in inside the Browser panel, a notice offers an **Open in browser** button. Nothing opens unless you click it.
+
 ## 1.2.2 (2026-12-19)
 
 ### Fixed

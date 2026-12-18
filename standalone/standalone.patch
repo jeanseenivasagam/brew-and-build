@@ -840,211 +840,181 @@ index 3cee374667..ac3dfc1422 100644
    ElectronWindow.layer,
    DesktopIpc.layer(Electron.ipcMain).pipe(Layer.provide(ElectronWindow.layer)),
  );
+diff --git a/apps/desktop/src/preview/BrowserSession.test.ts b/apps/desktop/src/preview/BrowserSession.test.ts
+index 7bfdcc1887..2bd8596661 100644
+--- a/apps/desktop/src/preview/BrowserSession.test.ts
++++ b/apps/desktop/src/preview/BrowserSession.test.ts
+@@ -282,6 +282,29 @@ describe("BrowserSession", () => {
+           },
+         );
+         assert.deepStrictEqual(response, {});
++        // Google's sign-in host alone gets Electron's own User-Agent: it rejects the Chrome-shaped one.
++        listener(
++          {
++            url: "https://accounts.google.com/v3/signin/identifier",
++            resourceType: "xhr",
++            requestHeaders: { "User-Agent": chromeUserAgent },
++          },
++          (next: unknown) => {
++            response = next;
++          },
++        );
++        assert.deepStrictEqual(response, { requestHeaders: { "User-Agent": nativeUserAgent } });
++        listener(
++          {
++            url: "https://mail.google.com/mail/u/0/",
++            resourceType: "xhr",
++            requestHeaders: { "User-Agent": chromeUserAgent },
++          },
++          (next: unknown) => {
++            response = next;
++          },
++        );
++        assert.deepStrictEqual(response, {});
+       }
+     }).pipe(Effect.provide(layer)),
+   );
+diff --git a/apps/desktop/src/preview/BrowserSession.ts b/apps/desktop/src/preview/BrowserSession.ts
+index a5d87e5d69..e8705990d0 100644
+--- a/apps/desktop/src/preview/BrowserSession.ts
++++ b/apps/desktop/src/preview/BrowserSession.ts
+@@ -92,6 +92,14 @@ export const chromeUserAgent = (nativeUserAgent: string, chromeVersion: string):
+     `(KHTML, like Gecko) Chrome/${Number.parseInt(chromeVersion, 10)}.0.0.0 Safari/537.36`,
+   );
+ 
++/**
++ * Google turns away sign-in from a browser shaped exactly like stock Chrome ("This browser or app may
++ * not be secure") but accepts Electron's own User-Agent, so only its sign-in host is sent that one.
++ * Every other site keeps Chrome's, which WhatsApp Web and Cloudflare Turnstile need.
++ */
++export const signInUserAgent = (url: string, electronUserAgent: string): string | undefined =>
++  URL.parse(url)?.hostname === "accounts.google.com" ? electronUserAgent : undefined;
++
+ const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
+   try {
+     const { protocol, hostname } = new URL(rawUrl);
+@@ -698,6 +706,7 @@ ${{ url: truncateForPrompt(url) }}`),
+     return `${prefix}${namespace === "profile" ? PROFILE_PARTITION_MARKER : ""}${Hex.encode(digest).slice(0, 20)}`;
+   });
+ 
++  let electronUserAgent: string | undefined;
+   const getSession = Effect.fn("BrowserSession.getSession")(function* (
+     scope = "shared",
+     persistent = true,
+@@ -714,6 +723,8 @@ ${{ url: truncateForPrompt(url) }}`),
+           // page whose workers disagree with it fails Turnstile (600010), so a session override can't
+           // do this. The app window's session follows the fallback too, so it is pinned first.
+           const nativeUserAgent = app.userAgentFallback;
++          electronUserAgent ??= nativeUserAgent;
++          const ownUserAgent = electronUserAgent;
+           const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
+           if (previewUserAgent !== nativeUserAgent) {
+             session.defaultSession.setUserAgent(nativeUserAgent);
+@@ -931,11 +942,22 @@ ${{ url: truncateForPrompt(url) }}`),
+           browserSession.webRequest.onBeforeSendHeaders(
+             { urls: ["http://*/*", "https://*/*"] },
+             ({ url, resourceType, requestHeaders }, callback) => {
+-              callback(
++              const hints =
+                 (resourceType === "mainFrame" || resourceType === "subFrame") &&
+-                  !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
+-                  isPotentiallyTrustworthy(url)
+-                  ? { requestHeaders: { ...requestHeaders, ...clientHints } }
++                !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
++                isPotentiallyTrustworthy(url)
++                  ? clientHints
++                  : undefined;
++              const userAgent = signInUserAgent(url, ownUserAgent);
++              callback(
++                hints || userAgent
++                  ? {
++                      requestHeaders: {
++                        ...requestHeaders,
++                        ...hints,
++                        ...(userAgent ? { "User-Agent": userAgent } : {}),
++                      },
++                    }
+                   : {},
+               );
+             },
 diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
-index ce16eaa63f..42ead092ad 100644
+index ce16eaa63f..270d57514e 100644
 --- a/apps/desktop/src/preview/Manager.test.ts
 +++ b/apps/desktop/src/preview/Manager.test.ts
-@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
- import * as NodeServices from "@effect/platform-node/NodeServices";
- import type {
-   DesktopPreviewFindResultEvent,
-+  DesktopPreviewOpenLinkEvent,
+@@ -8,6 +8,7 @@ import type {
    DesktopPreviewRecordingInputEvent,
    PreviewAnnotationPayload,
    PreviewAnnotationRect,
-@@ -41,7 +42,7 @@ describe("previewWindowOpenAction", () => {
-     readonly url?: string;
-     readonly disposition?: Electron.HandlerDetails["disposition"];
-   }) => ({
--    url: "https://accounts.google.com/o/oauth2/auth",
-+    url: "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-     disposition: "new-window" as Electron.HandlerDetails["disposition"],
-     ...overrides,
-   });
-@@ -53,6 +54,19 @@ describe("previewWindowOpenAction", () => {
-     ).toBe("popup");
-   });
++  DesktopPreviewOpenLinkEvent,
+ } from "@t3tools/contracts";
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+@@ -1160,6 +1161,12 @@ describe("PreviewManager", () => {
+         expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
+         expect(stayEvent.preventDefault).not.toHaveBeenCalled();
  
-+  it("sends sign-in pages that refuse embedded browsers outside, in every disposition", () => {
-+    for (const disposition of ["new-window", "foreground-tab", "background-tab"] as const) {
-+      expect(
-+        PreviewManager.previewWindowOpenAction(
-+          details({ url: "https://accounts.google.com/o/oauth2/v2/auth?state=x", disposition }),
-+        ),
-+      ).toBe("external");
-+    }
-+    expect(
-+      PreviewManager.previewWindowOpenAction(details({ url: "http://accounts.google.com/" })),
-+    ).toBe("popup");
-+  });
++        // A redirect cancelled by a navigation handler rejects with ERR_FAILED instead.
++        preview.loadURL.mockRejectedValueOnce(
++          loadError(-2, "ERR_FAILED", "https://example.com/cancelled"),
++        );
++        yield* manager.navigate("tab_redirect", "https://example.com/cancelled");
 +
-   it("does not hand a window to schemes that cannot be hardened", () => {
-     for (const url of [
-       "vscode://vscode-remote/ssh-remote+box/tmp",
-@@ -82,6 +96,42 @@ describe("previewWindowOpenAction", () => {
-   });
- });
- 
-+describe("externalSignInUrl", () => {
-+  const google = "https://accounts.google.com/o/oauth2/v2/auth?state=abc";
-+
-+  it("restarts a third-party sign-in from the page that asked for it", () => {
-+    expect(PreviewManager.externalSignInUrl(google, "https://www.virustotal.com/gui/sso")).toBe(
-+      "https://www.virustotal.com/gui/sso",
-+    );
-+    expect(PreviewManager.externalSignInUrl(google, "http://localhost:5173/login")).toBe(
-+      "http://localhost:5173/login",
-+    );
-+  });
-+
-+  it("opens the sign-in page itself when no real page asked for it", () => {
-+    for (const source of [
-+      undefined,
-+      "about:blank",
-+      "",
-+      "https://mail.google.com/mail/u/0/",
-+      "https://google.com/",
-+    ]) {
-+      expect(PreviewManager.externalSignInUrl(google, source)).toBe(google);
-+    }
-+  });
-+
-+  it("leaves other pages alone", () => {
-+    for (const target of [
-+      "https://login.microsoftonline.com/common/oauth2/v2.0/authorize",
-+      "https://www.google.com/search?q=x",
-+      "https://accounts.google.com.example.com/",
-+      "not a url",
-+    ]) {
-+      expect(PreviewManager.externalSignInUrl(target, "https://example.com/")).toBeUndefined();
-+    }
-+  });
-+});
-+
- const {
-   browserWindowConstructor,
-   clipboardItemConstructor,
-@@ -1060,6 +1110,168 @@ describe("PreviewManager", () => {
+         preview.loadURL.mockRejectedValueOnce(
+           loadError(-105, "ERR_NAME_NOT_RESOLVED", "https://missing.invalid/"),
+         );
+@@ -1177,6 +1184,73 @@ describe("PreviewManager", () => {
      ),
    );
  
 +  effectIt.effect(
-+    "opens blocked sign-in popups and navigations outside, from the asking page",
++    "offers the system browser when Google refuses sign-in in a tab or a popup, without leaving",
 +    () =>
 +      withManager((manager) =>
 +        Effect.gen(function* () {
 +          const preview = makeFaviconWebContents({ url: "https://www.virustotal.com/gui/sso" });
-+          const setWindowOpenHandler = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
-+          Object.assign(preview.webContents, { setWindowOpenHandler });
 +          fromId.mockReturnValue(preview.webContents);
-+          const opened = yield* Queue.unbounded<DesktopPreviewOpenLinkEvent>();
++          const offered = yield* Queue.unbounded<DesktopPreviewOpenLinkEvent>();
 +          yield* manager.subscribeOpenLinks((event) =>
-+            Queue.offer(opened, event).pipe(Effect.asVoid),
++            Queue.offer(offered, event).pipe(Effect.asVoid),
 +          );
++          yield* manager.createTab("tab_google");
++          yield* manager.registerWebview("tab_google", 42);
++          const navigated = (url: string) =>
++            (
++              preview.listeners.get("did-navigate") as unknown as (
++                event: object,
++                url: string,
++              ) => void
++            )({}, url);
++          const rejected = "https://accounts.google.com/v3/signin/rejected";
 +
-+          yield* manager.createTab("tab_sign_in");
-+          yield* manager.registerWebview("tab_sign_in", 42);
-+
-+          const google = "https://accounts.google.com/o/oauth2/v2/auth?state=abc";
-+          const openWindow = setWindowOpenHandler.mock.calls[0]![0];
-+          expect(
-+            openWindow({
-+              url: google,
-+              disposition: "new-window",
-+              frameName: "",
-+              features: "",
-+              referrer: { url: "", policy: "default" },
-+            }),
-+          ).toEqual({ action: "deny" });
-+          expect(yield* Queue.take(opened)).toEqual({
-+            tabId: "tab_sign_in",
-+            url: "https://www.virustotal.com/gui/sso",
-+            background: false,
-+            external: true,
-+          });
-+
-+          const navigate = (
-+            event: "will-navigate" | "will-redirect",
-+            details: {
-+              readonly url: string;
-+              readonly isMainFrame: boolean;
-+              readonly initiator: object | null;
-+            },
-+          ) => {
-+            const preventDefault = vi.fn();
-+            (preview.listeners.get(event) as unknown as (event: object) => void)({
-+              ...details,
-+              preventDefault,
-+            });
-+            return preventDefault;
-+          };
-+
-+          expect(
-+            navigate("will-redirect", { url: google, isMainFrame: true, initiator: {} }),
-+          ).toHaveBeenCalled();
-+          expect((yield* Queue.take(opened)).url).toBe("https://www.virustotal.com/gui/sso");
-+
-+          // Typed in the toolbar: no page asked, so the sign-in page itself opens.
-+          expect(
-+            navigate("will-navigate", { url: google, isMainFrame: true, initiator: null }),
-+          ).toHaveBeenCalled();
-+          expect((yield* Queue.take(opened)).url).toBe(google);
-+
-+          // A sign-in frame inside the page, and other sites, stay where they are.
-+          expect(
-+            navigate("will-navigate", { url: google, isMainFrame: false, initiator: {} }),
-+          ).not.toHaveBeenCalled();
-+          expect(
-+            navigate("will-navigate", {
-+              url: "https://example.com/",
-+              isMainFrame: true,
-+              initiator: {},
-+            }),
-+          ).not.toHaveBeenCalled();
++          // Google's own pages and ordinary sign-in steps offer nothing.
++          navigated("https://www.virustotal.com/gui/sso");
++          navigated("https://accounts.google.com/v3/signin/identifier");
 +          yield* Effect.yieldNow;
-+          expect(yield* Queue.size(opened)).toBe(0);
-+        }),
-+      ),
-+  );
++          expect(yield* Queue.size(offered)).toBe(0);
 +
-+  effectIt.effect(
-+    "closes a popup that moves on to a blocked sign-in page and opens the page from before the click",
-+    () =>
-+      withManager((manager) =>
-+        Effect.gen(function* () {
-+          const preview = makeFaviconWebContents({ url: "https://www.virustotal.com/gui/sso" });
-+          fromId.mockReturnValue(preview.webContents);
-+          const opened = yield* Queue.unbounded<DesktopPreviewOpenLinkEvent>();
-+          yield* manager.subscribeOpenLinks((event) =>
-+            Queue.offer(opened, event).pipe(Effect.asVoid),
++          // A tab offers the page the sign-in was for.
++          navigated(
++            `${rejected}?continue=${encodeURIComponent("https://mail.google.com/mail/u/0/")}`,
 +          );
-+          yield* manager.createTab("tab_popup_sign_in");
-+          yield* manager.registerWebview("tab_popup_sign_in", 42);
-+
-+          // The person clicks on the sign-in page, which switches to a "signing in" route first.
-+          (
-+            preview.listeners.get("before-mouse-event") as unknown as (
-+              event: object,
-+              mouse: object,
-+            ) => void
-+          )({ preventDefault: vi.fn() }, { type: "mouseDown", button: "left", x: 1, y: 1 });
-+          preview.setUrl("https://www.virustotal.com/gui/sso/google");
-+
-+          // Step 1: the page opens a popup on its own sign-in helper, which the handler allows.
-+          const popupListeners = new Map<string, (event: object) => void>();
-+          let popupDestroyed = false;
-+          const destroyedSignal = yield* Deferred.make<void>();
-+          const destroy = vi.fn(() => {
-+            popupDestroyed = true;
-+            Deferred.doneUnsafe(destroyedSignal, Effect.void);
++          expect(yield* Queue.take(offered)).toEqual({
++            tabId: "tab_google",
++            url: "https://mail.google.com/mail/u/0/",
++            background: false,
++            signInRejected: true,
 +          });
++          // Without one, the last page the tab showed before Google.
++          navigated(rejected);
++          expect((yield* Queue.take(offered)).url).toBe("https://www.virustotal.com/gui/sso");
++
++          // A popup offers the page that opened it, not its own mid-flow address.
++          const popupListeners = new Map<string, (event: object, url: string) => void>();
 +          const popup = {
-+            isDestroyed: () => popupDestroyed,
-+            destroy,
 +            webContents: {
 +              setIgnoreMenuShortcuts: vi.fn(),
 +              setWindowOpenHandler: vi.fn(),
-+              on: vi.fn((event: string, listener: (event: object) => void) => {
++              on: vi.fn((event: string, listener: (event: object, url: string) => void) => {
 +                popupListeners.set(event, listener);
 +              }),
 +            },
@@ -1052,49 +1022,22 @@ index ce16eaa63f..42ead092ad 100644
 +          (preview.listeners.get("did-create-window") as unknown as (window: object) => void)(
 +            popup,
 +          );
-+          // The tab moving on afterwards does not change which page asked.
-+          preview.setUrl("https://www.virustotal.com/gui/home");
-+
-+          const navigate = (
-+            event: "will-navigate" | "will-redirect",
-+            url: string,
-+            isMainFrame = true,
-+          ) => {
-+            const preventDefault = vi.fn();
-+            popupListeners.get(event)!({ url, isMainFrame, initiator: {}, preventDefault });
-+            return preventDefault;
-+          };
-+          // Ordinary hops inside the popup, and Google frames inside it, stay where they are.
-+          expect(
-+            navigate("will-navigate", "https://example.firebaseapp.com/__/auth/handler"),
-+          ).not.toHaveBeenCalled();
-+          expect(
-+            navigate("will-navigate", "https://accounts.google.com/o/oauth2/auth", false),
-+          ).not.toHaveBeenCalled();
-+          yield* Effect.yieldNow;
-+          expect(yield* Queue.size(opened)).toBe(0);
-+
-+          // Step 2: the popup heads for Google.
-+          expect(
-+            navigate("will-redirect", "https://accounts.google.com/o/oauth2/auth?state=abc"),
-+          ).toHaveBeenCalled();
-+          expect(yield* Queue.take(opened)).toEqual({
-+            tabId: "tab_popup_sign_in",
-+            url: "https://www.virustotal.com/gui/sso",
-+            background: false,
-+            external: true,
-+          });
-+          yield* Deferred.await(destroyedSignal);
-+          expect(destroy).toHaveBeenCalledOnce();
++          popupListeners.get("did-navigate")!(
++            {},
++            `${rejected}?continue=${encodeURIComponent("https://example.firebaseapp.com/__/auth/handler")}`,
++          );
++          expect((yield* Queue.take(offered)).url).toBe("https://www.virustotal.com/gui/sso");
++          // Nothing is cancelled or opened on the person's behalf.
++          expect(preview.loadURL).not.toHaveBeenCalled();
 +        }),
 +      ),
 +  );
 +
-   effectIt.effect("preserves postBody on in-place window-open navigations", () =>
+   effectIt.effect("does not silently drop a Refresh that the page's beforeunload blocks", () =>
      withManager((manager) =>
        Effect.gen(function* () {
 diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
-index 1c6222f15b..caf9846f41 100644
+index 1c6222f15b..95741fb3ad 100644
 --- a/apps/desktop/src/preview/Manager.ts
 +++ b/apps/desktop/src/preview/Manager.ts
 @@ -501,6 +501,7 @@ const IN_PLACE_DENIED_PROTOCOLS = new Set([
@@ -1105,165 +1048,100 @@ index 1c6222f15b..caf9846f41 100644
    webPreferences: {
      contextIsolation: true,
      nodeIntegration: false,
-@@ -508,6 +509,35 @@ const POPUP_WINDOW_OPTIONS = {
+@@ -508,6 +509,29 @@ const POPUP_WINDOW_OPTIONS = {
    },
  } satisfies Electron.BrowserWindowConstructorOptions;
  
-+// Sign-in pages that refuse to run in an embedded browser. Tabs never open them; the system
-+// browser does.
-+const EMBEDDED_SIGN_IN_BLOCKED_HOSTS: ReadonlySet<string> = new Set(["accounts.google.com"]);
++const GOOGLE_SIGN_IN_HOST = "accounts.google.com";
 +
-+const isEmbeddedSignInBlocked = (rawUrl: string): boolean => {
++/** Google's "This browser or app may not be secure" page. */
++const isGoogleSignInRejected = (rawUrl: string): boolean => {
 +  const url = URL.parse(rawUrl);
-+  return url?.protocol === "https:" && EMBEDDED_SIGN_IN_BLOCKED_HOSTS.has(url.hostname);
++  return url?.hostname === GOOGLE_SIGN_IN_HOST && url.pathname.startsWith("/v3/signin/rejected");
 +};
 +
-+const isGoogleHost = (host: string): boolean =>
-+  host === "google.com" || host.endsWith(".google.com");
-+
 +/**
-+ * The address to open in the system browser when a tab heads for a blocked sign-in page. The flow's
-+ * state cookie and opener live in this tab's session, so a mid-flight sign-in URL would fail its
-+ * callback elsewhere: restart from the page that asked, unless there is none or it is Google's own.
++ * What a tab offers in the system browser after Google refused sign-in in it: the page the sign-in
++ * was for, else the last page the tab showed before Google, else Google's sign-in itself.
 + */
-+export const externalSignInUrl = (
-+  targetUrl: string,
-+  sourceUrl: string | undefined,
-+): string | undefined => {
-+  if (!isEmbeddedSignInBlocked(targetUrl)) return undefined;
-+  const source = sourceUrl === undefined ? null : URL.parse(sourceUrl);
-+  if (source && POPUP_PROTOCOLS.has(source.protocol) && !isGoogleHost(source.hostname)) {
-+    return source.href;
++export const signInRejectedFallbackUrl = (
++  rejectedUrl: string,
++  pageBeforeSignIn: string | undefined,
++): string => {
++  const next = URL.parse(URL.parse(rejectedUrl)?.searchParams.get("continue") ?? "");
++  if (next && POPUP_PROTOCOLS.has(next.protocol) && next.hostname !== GOOGLE_SIGN_IN_HOST) {
++    return next.href;
 +  }
-+  return targetUrl;
++  return pageBeforeSignIn ?? `https://${GOOGLE_SIGN_IN_HOST}/`;
 +};
 +
  /**
   * OAuth needs a surviving popup opener. `blob:`, app links (behind the session's `openExternal`
   * prompt) and form POSTs stay in place.
-@@ -516,7 +546,8 @@ export const previewWindowOpenAction = (details: {
-   readonly url: string;
-   readonly disposition: Electron.HandlerDetails["disposition"];
-   readonly postBody?: Electron.PostBody;
--}): "popup" | "new-tab" | "navigate" | "deny" => {
-+}): "popup" | "new-tab" | "navigate" | "deny" | "external" => {
-+  if (isEmbeddedSignInBlocked(details.url)) return "external";
-   const protocol = URL.parse(details.url)?.protocol;
-   // MSAL redirects on a denied blank popup; navigating the tab would destroy that fallback.
-   if (protocol === undefined || IN_PLACE_DENIED_PROTOCOLS.has(protocol)) return "deny";
-@@ -1316,7 +1347,17 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-       if (Option.isSome(next)) yield* emitIfCurrent(tabId, next.value);
+@@ -1317,6 +1341,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      });
      const sync = () => runFork(syncState(true));
--    const syncNavigation = () => runFork(syncState(false, true));
-+    // Sites often switch to a "signing in" route between the click and the sign-in hop, so the
-+    // system browser restarts from the page the person last pressed on. A full page load clears it.
-+    let pageAtLastInput: string | undefined;
-+    const notePageAtInput = (): void => {
-+      pageAtLastInput = wc.getURL();
+     const syncNavigation = () => runFork(syncState(false, true));
++    let pageBeforeSignIn: string | undefined;
++    const offerSignInElsewhere = (url: string): void => {
++      runFork(emitOpenLink({ tabId, url, background: false, signInRejected: true }));
 +    };
-+    const askingPage = (): string => pageAtLastInput ?? wc.getURL();
-+    const syncNavigation = () => {
-+      pageAtLastInput = undefined;
-+      runFork(syncState(false, true));
++    const signInNavigation = (_event: Electron.Event, url: string): void => {
++      if (isGoogleSignInRejected(url)) {
++        offerSignInElsewhere(signInRejectedFallbackUrl(url, pageBeforeSignIn));
++        return;
++      }
++      const page = URL.parse(url);
++      if (page && POPUP_PROTOCOLS.has(page.protocol) && page.hostname !== GOOGLE_SIGN_IN_HOST) {
++        pageBeforeSignIn = page.href;
++      }
 +    };
      const syncInPageNavigation = () => runFork(syncState(false));
      const restoreRecordingCursor = () =>
        runFork(
-@@ -1333,6 +1374,21 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-           }
-         }),
-       );
-+    const openSignInExternally = (targetUrl: string, sourceUrl: string | undefined): void => {
-+      const url = externalSignInUrl(targetUrl, sourceUrl);
-+      if (url !== undefined)
-+        runFork(emitOpenLink({ tabId, url, background: false, external: true }));
-+    };
-+    const signInNavigation = (
-+      event: Electron.Event<
-+        Electron.WebContentsWillNavigateEventParams | Electron.WebContentsWillRedirectEventParams
-+      >,
-+    ): void => {
-+      if (!event.isMainFrame || !isEmbeddedSignInBlocked(event.url)) return;
-+      event.preventDefault();
-+      // An address typed in the toolbar has no initiating frame, so no page asked for the sign-in.
-+      openSignInExternally(event.url, event.initiator ? askingPage() : undefined);
-+    };
-     const navigationStarted = (
-       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
-     ) => {
-@@ -1610,6 +1666,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-     };
-     // Chromium navigates the outermost WebContents (the host app) on thumb buttons, even from guest iframes.
-     const beforeMouse = (event: Electron.Event, mouse: Electron.MouseInputEvent): void => {
-+      if (mouse.type === "mouseDown") notePageAtInput();
-       // Electron reports thumb buttons as "back" and "forward", which its typings omit.
-       const button: string | undefined = mouse.button;
-       if (button !== "back" && button !== "forward") return;
-@@ -1647,8 +1704,26 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1647,6 +1685,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      };
      // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
      const windowCreated = (window: Electron.BrowserWindow): void => {
-+      const openerUrl = askingPage();
-+      // Sign-in helpers (e.g. Firebase's auth handler) open on their own site, then move the
-+      // popup to Google, so the open handler never sees the blocked address.
-+      const popupSignIn = (
-+        event: Electron.Event<
-+          Electron.WebContentsWillNavigateEventParams | Electron.WebContentsWillRedirectEventParams
-+        >,
-+      ): void => {
-+        if (!event.isMainFrame || !isEmbeddedSignInBlocked(event.url)) return;
-+        event.preventDefault();
-+        openSignInExternally(event.url, openerUrl);
-+        // Destroying a window inside its own navigation callback is unsafe.
-+        setImmediate(() => {
-+          if (!window.isDestroyed()) window.destroy();
-+        });
-+      };
++      // A popup's sign-in belongs to the page that opened it; its own addresses are mid-flow.
++      const openerPage = pageBeforeSignIn ?? wc.getURL();
++      window.webContents.on("did-navigate", (_event, url) => {
++        if (isGoogleSignInRejected(url)) offerSignInElsewhere(openerPage);
++      });
        window.webContents.setIgnoreMenuShortcuts(true);
        window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
-+      window.webContents.on("will-navigate", popupSignIn);
-+      window.webContents.on("will-redirect", popupSignIn);
        window.webContents.on("before-input-event", (_event, input) => {
-         syncMenuShortcuts(window.webContents, input);
-       });
-@@ -1676,6 +1751,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-       matchForwardedShortcut(keys, false) ??
-       (keys.key.toLowerCase() === "i\u0307" ? matchForwardedShortcut(keys, true) : undefined);
-     const beforeInput = (event: Electron.Event, input: Electron.Input): void => {
-+      if (input.type === "keyDown") notePageAtInput();
-       syncMenuShortcuts(wc, input);
-       const host = wc.hostWebContents;
-       const forwarded =
-@@ -1742,6 +1818,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-         cancelFaviconCapture();
-         leavingGuests.delete(wc.id);
+@@ -1744,6 +1787,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          wc.off("did-start-navigation", navigationStarted);
-+        wc.off("will-navigate", signInNavigation);
-+        wc.off("will-redirect", signInNavigation);
          wc.off("will-prevent-unload", unloadBlocked);
          wc.off("did-navigate", syncNavigation);
++        wc.off("did-navigate", signInNavigation);
          wc.off("did-navigate-in-page", syncInPageNavigation);
-@@ -1766,6 +1844,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
-         wc.setIgnoreMenuShortcuts(true);
+         wc.off("page-title-updated", sync);
+         wc.off("page-favicon-updated", faviconUpdated as never);
+@@ -1768,6 +1812,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          wc.on("did-start-navigation", navigationStarted);
-+        wc.on("will-navigate", signInNavigation);
-+        wc.on("will-redirect", signInNavigation);
          wc.on("will-prevent-unload", unloadBlocked);
          wc.on("did-navigate", syncNavigation);
++        wc.on("did-navigate", signInNavigation);
          wc.on("did-navigate-in-page", syncInPageNavigation);
-@@ -1783,6 +1863,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
-         detachPasskeys = passkeys.attachGuest(wc);
-         wc.setWindowOpenHandler((details) => {
-           const action = previewWindowOpenAction(details);
-+          if (action === "external") {
-+            openSignInExternally(details.url, askingPage());
-+            return { action: "deny" };
-+          }
-           if (action === "popup") {
-             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
-           }
+         wc.on("page-title-updated", sync);
+         wc.on("page-favicon-updated", faviconUpdated as never);
+@@ -2319,9 +2364,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () =>
+       wc.loadURL(url),
+     ).pipe(
+-      // Choosing to stay and superseding navigations both reject with ERR_ABORTED.
++      // Choosing to stay and superseding navigations reject with ERR_ABORTED, and a redirect a
++      // handler cancels with ERR_FAILED. Real load failures still reach the tab via did-fail-load.
+       Effect.catchIf(
+-        (error) => Predicate.hasProperty(error.cause, "errno") && error.cause.errno === -3,
++        (error) =>
++          Predicate.hasProperty(error.cause, "errno") &&
++          (error.cause.errno === -3 || error.cause.errno === -2),
+         () => Effect.void,
+       ),
+     );
 diff --git a/apps/desktop/src/standaloneImport.ts b/apps/desktop/src/standaloneImport.ts
 new file mode 100644
 index 0000000000..ffe5124fc4
@@ -3435,33 +3313,34 @@ index cfee31019a..bb10c7daa7 100644
  export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
  // Redirects to the App Store or Google Play to match the phone that opens it.
 diff --git a/apps/web/src/browser/ElectronBrowserHost.tsx b/apps/web/src/browser/ElectronBrowserHost.tsx
-index e818b4b400..5277dc8048 100644
+index e818b4b400..d1546946e8 100644
 --- a/apps/web/src/browser/ElectronBrowserHost.tsx
 +++ b/apps/web/src/browser/ElectronBrowserHost.tsx
-@@ -7,10 +7,14 @@ import {
-   FILL_PREVIEW_VIEWPORT,
+@@ -8,11 +8,15 @@ import {
  } from "@t3tools/contracts";
  import { useAtomValue } from "@effect/atom-react";
-+import { msg } from "gt-react";
  import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
++import { msg } from "gt-react";
  import { type ComponentProps, useState } from "react";
  
  import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
+ 
 +import { toastManager } from "~/components/ui/toast";
+ import { isElectron } from "~/env";
 +import { m } from "~/i18n/messages";
 +import { ensureLocalApi } from "~/localApi";
- 
- import { isElectron } from "~/env";
  import { useClientSettingsHydrated } from "~/hooks/useSettings";
-@@ -28,6 +32,7 @@ import { useEnvironmentScope } from "~/state/session";
+ import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
+ import {
+@@ -26,6 +30,7 @@ import { readPreviewTunnelUrl } from "~/state/previewTunnel";
+ import { useEnvironmentScope } from "~/state/session";
+ 
  import { readPreviewAnnotationTheme } from "./annotationTheme";
++import { resolveExternalServerUrl } from "./browserTargetResolver";
  import { useBrowserDefaults } from "./browserDefaults";
  import { useBrowserPointerStore } from "./browserPointerStore";
-+import { resolveExternalServerUrl } from "./browserTargetResolver";
  import { HostedBrowserWebview } from "./HostedBrowserWebview";
- import { openUrlInPreview } from "./openFileInPreview";
- import { rendersServerTabNatively } from "./previewRuntime";
-@@ -95,12 +100,35 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
+@@ -95,12 +100,36 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
    };
  }
  
@@ -3470,28 +3349,29 @@ index e818b4b400..5277dc8048 100644
 +  tabId,
 +  url,
 +  background,
-+  external,
++  signInRejected,
 +}: DesktopPreviewOpenLinkEvent): void {
    const source = hostedBrowserSessions(
      readActivePreviewSessions(),
      appAtomRegistry.get(primaryEnvironmentIdAtom),
    ).find((session) => session.runtimeTabId === tabId);
    if (!source) return;
-+  if (external) {
-+    // A tab's localhost is its environment's; the system browser needs its own route there.
-+    const externalUrl = resolveExternalServerUrl(source.threadRef.environmentId, url);
-+    void ensureLocalApi()
-+      .shell.openExternal(externalUrl)
-+      .catch(() => undefined);
-+    toastManager.add({
++  if (signInRejected) {
++    const id = toastManager.add({
 +      type: "info",
-+      // The system browser comes to the front, so the default few seconds often pass unseen.
++      // The person has to act on it, so it outlasts the default few seconds.
 +      timeout: 12_000,
-+      title: m(
-+        msg(
-+          "Google doesn't allow sign-in inside apps, so this page was opened in your default browser. Sign in there to continue.",
-+        ),
-+      ),
++      title: m(msg("Google didn't allow sign-in here. You can sign in from your default browser.")),
++      actionProps: {
++        children: m(msg("Open in browser")),
++        onClick: () => {
++          toastManager.close(id);
++          // A tab's localhost is its environment's; the system browser needs its own route there.
++          void ensureLocalApi()
++            .shell.openExternal(resolveExternalServerUrl(source.threadRef.environmentId, url))
++            .catch(() => undefined);
++        },
++      },
 +    });
 +    return;
 +  }
@@ -4602,15 +4482,15 @@ index b0ee446e94..ffe6d99c97 100644
  
  ## Subscription quota in a thread
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 25e2a4bf4c..4efd3a32ce 100644
+index 25e2a4bf4c..ff02a2db6a 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -697,6 +697,8 @@ export interface DesktopPreviewOpenLinkEvent {
    tabId: string;
    url: string;
    background: boolean;
-+  /** A sign-in page refused the embedded browser: open `url` in the system browser and say why. */
-+  external?: boolean;
++  /** Google refused sign-in in this tab: offer `url` in the system browser instead of opening it. */
++  signInRejected?: boolean;
  }
  
  export interface DesktopPreviewFindResultEvent {
