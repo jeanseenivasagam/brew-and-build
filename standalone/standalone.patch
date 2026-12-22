@@ -1,9 +1,9 @@
 diff --git a/apps/desktop/package.json b/apps/desktop/package.json
-index 1d86ba198b..77b98c0e05 100644
+index d063189f96..133593d10d 100644
 --- a/apps/desktop/package.json
 +++ b/apps/desktop/package.json
-@@ -31,7 +31,8 @@
-     "gt-i18n": "2.0.0-samsara.15",
+@@ -32,7 +32,8 @@
+     "koffi": "3.3.6",
      "playwright-core": "1.64.1",
      "react-grab": "^0.1.32",
 -    "tldts": "catalog:"
@@ -12,7 +12,7 @@ index 1d86ba198b..77b98c0e05 100644
    },
    "devDependencies": {
      "@effect/vitest": "catalog:",
-@@ -44,5 +45,5 @@
+@@ -45,5 +46,5 @@
      "tailwindcss": "^4.0.0",
      "vite-plus": "catalog:"
    },
@@ -36,7 +36,7 @@ index 4ff4f930b3..a8b8f13357 100644
        NodePath.join(outputDirectory, "backend.mjs"),
        `import { getCompileCacheDir } from 'node:module'; console.log(getCompileCacheDir() ? 'cached' : 'uncached');`,
 diff --git a/apps/desktop/src/app/DesktopAppIdentity.test.ts b/apps/desktop/src/app/DesktopAppIdentity.test.ts
-index 28073de5dd..7d27eac373 100644
+index f408598e9c..fad5777dd3 100644
 --- a/apps/desktop/src/app/DesktopAppIdentity.test.ts
 +++ b/apps/desktop/src/app/DesktopAppIdentity.test.ts
 @@ -154,7 +154,7 @@ describe("DesktopAppIdentity", () => {
@@ -95,10 +95,10 @@ index 5fd6983c66..a7b5c331cc 100644
      });
  
 diff --git a/apps/desktop/src/app/DesktopClerk.test.ts b/apps/desktop/src/app/DesktopClerk.test.ts
-index 24c33b78ba..538f4e7f86 100644
+index 4f935b7de9..6bc9be9c36 100644
 --- a/apps/desktop/src/app/DesktopClerk.test.ts
 +++ b/apps/desktop/src/app/DesktopClerk.test.ts
-@@ -124,13 +124,13 @@ describe("DesktopClerk", () => {
+@@ -140,13 +140,13 @@ describe("DesktopClerk", () => {
        name: "packaged macOS",
        isDevelopment: false,
        platform: "darwin" as const,
@@ -114,7 +114,7 @@ index 24c33b78ba..538f4e7f86 100644
      },
      {
        name: "development",
-@@ -214,10 +214,11 @@ describe("DesktopClerk", () => {
+@@ -284,10 +284,11 @@ describe("DesktopClerk", () => {
      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
      const listeners = new Map<string, (...args: unknown[]) => void>();
      const received: string[] = [];
@@ -130,7 +130,7 @@ index 24c33b78ba..538f4e7f86 100644
      const delivered = Promise.withResolvers<void>();
      const electronApp = {
        on: (name: string, listener: (...args: unknown[]) => void) =>
-@@ -280,7 +281,7 @@ describe("DesktopClerk", () => {
+@@ -352,7 +353,7 @@ describe("DesktopClerk", () => {
  
          assert.isTrue(Exit.hasInterrupts(exit));
          assert.deepEqual(events, [
@@ -139,9 +139,18 @@ index 24c33b78ba..538f4e7f86 100644
            "requestSingleInstanceLock",
            "quit",
          ]);
-@@ -313,19 +314,19 @@ it.effect(
+@@ -405,7 +406,7 @@ describe("DesktopClerk", () => {
+       // Clerk OAuth callbacks on the app scheme never trigger a channel-switch prompt.
+       listeners.get("second-instance")!(
+         {},
+-        ["nightly", "t3code://app/?__clerk_oauth_attempt=abc"],
++        ["nightly", "brewandbuild://app/?__clerk_oauth_attempt=abc"],
+         "/tmp",
+         nightly,
+       );
+@@ -480,19 +481,19 @@ it.effect(
        const clerk = yield* DesktopClerk.DesktopClerk;
-       yield* clerk.configure;
+       yield* clerk.configure();
        const event = { preventDefault: vi.fn() };
 -      listeners.get("open-url")!(event, "t3code-dev://app/auth/callback?code=clerk-code");
 -      listeners.get("open-url")!(event, "t3code://app/welcome");
@@ -164,7 +173,7 @@ index 24c33b78ba..538f4e7f86 100644
        assert.equal(event.preventDefault.mock.calls.length, 1);
      }).pipe(
        Effect.scoped,
-@@ -437,7 +438,8 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
+@@ -608,7 +609,8 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
          }),
      } as unknown as ElectronApp.ElectronApp["Service"];
      const received: Array<string> = [];
@@ -173,8 +182,8 @@ index 24c33b78ba..538f4e7f86 100644
 +      "brewandbuild://pair?pairingUrl=https%3A%2F%2Fvps.example.com%2F%23token%3Dabc";
      yield* Effect.gen(function* () {
        const clerk = yield* DesktopClerk.DesktopClerk;
-       yield* clerk.configure;
-@@ -448,18 +450,18 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
+       yield* clerk.configure();
+@@ -619,18 +621,18 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
        };
        assert.strictEqual(open("https://example.com/page"), 1);
        assert.strictEqual(open("http://localhost:3000/"), 1);
@@ -200,10 +209,10 @@ index 24c33b78ba..538f4e7f86 100644
        ]);
      }).pipe(
 diff --git a/apps/desktop/src/app/DesktopCliCommand.test.ts b/apps/desktop/src/app/DesktopCliCommand.test.ts
-index f7979cce6a..6dda0f27e4 100644
+index f3a993bd89..8429a3a813 100644
 --- a/apps/desktop/src/app/DesktopCliCommand.test.ts
 +++ b/apps/desktop/src/app/DesktopCliCommand.test.ts
-@@ -115,7 +115,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+@@ -142,7 +142,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
        const path = yield* Path.Path;
        const home = yield* fs.makeTempDirectoryScoped();
        const command = yield* commandIn({ home, env });
@@ -212,7 +221,7 @@ index f7979cce6a..6dda0f27e4 100644
  
        expect(yield* command.state).toEqual({
          supported: true,
-@@ -127,9 +127,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+@@ -154,9 +154,9 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
        expect((yield* command.state).installedPath).toBe(link);
        const installed = yield* command.install;
        expect(installed.installedPath).toBe(link);
@@ -224,7 +233,7 @@ index f7979cce6a..6dda0f27e4 100644
        expect((yield* command.install).installedPath).toBe(link);
  
        // Add to PATH appends one line, once, and keeps a final line with no newline intact.
-@@ -148,7 +148,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+@@ -175,7 +175,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
  
        expect((yield* command.uninstall).installedPath).toBeNull();
        expect(yield* fs.exists(link)).toBe(false);
@@ -233,7 +242,7 @@ index f7979cce6a..6dda0f27e4 100644
        // Removed stays removed: first launch never installs again.
        yield* command.installOnFirstLaunch;
        expect(yield* fs.exists(link)).toBe(false);
-@@ -159,18 +159,18 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+@@ -186,18 +186,18 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
        yield* later.install;
        yield* later.uninstall;
        yield* later.installOnFirstLaunch;
@@ -255,7 +264,7 @@ index f7979cce6a..6dda0f27e4 100644
          expect(yield* fs.exists(upgradedLink)).toBe(false);
          expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
        }
-@@ -184,32 +184,34 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+@@ -211,32 +211,34 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
        const path = yield* Path.Path;
        const home = yield* fs.makeTempDirectoryScoped();
        const command = yield* commandIn({ home, env });
@@ -296,7 +305,7 @@ index f7979cce6a..6dda0f27e4 100644
        yield* fs.writeFileString(launcher, "npm's t3\n");
        env.PATH = path.dirname(launcher);
        expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: launcher });
-@@ -235,7 +237,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+@@ -262,7 +264,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
        registry.failReads = false;
        const launcherDir = DesktopCliShim.launcherPath(
          environmentFor(yield* Path.Path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
@@ -305,11 +314,10 @@ index f7979cce6a..6dda0f27e4 100644
        yield* command.install;
        expect(registry.path).toBe(`${userPath};${launcherDir}`);
        yield* command.uninstall;
-@@ -257,4 +259,30 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
-       expect(inherited.registry).toMatchObject({ path: `${userPath};${launcherDir}`, writes: 1 });
+@@ -285,6 +287,31 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
      }),
    );
-+
+ 
 +  it.effect("puts the command on PATH once for data copied from the upstream app", () =>
 +    Effect.gen(function* () {
 +      const fs = yield* FileSystem.FileSystem;
@@ -335,12 +343,41 @@ index f7979cce6a..6dda0f27e4 100644
 +      expect(registry.path).toBe(userPath);
 +    }),
 +  );
- });
+   it.effect("uses the native user PATH store and falls back to PowerShell when it fails", () =>
+     Effect.gen(function* () {
+       const fs = yield* FileSystem.FileSystem;
+@@ -292,7 +319,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+       const home = yield* fs.makeTempDirectoryScoped();
+       const launcherDir = DesktopCliShim.launcherPath(
+         environmentFor(path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
+-      ).replace(/[\\/]t3\.cmd$/, "");
++      ).replace(/[\\/]brewandbuild\.cmd$/, "");
+       const native = { path: "C:\\Tools", fail: false };
+       const store: DesktopCliCommand.WindowsUserPathStoreService = {
+         read: async () => {
+@@ -412,7 +439,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+         expect(yield* fs.exists(installed)).toBe(false);
+         expect(yield* fs.readFileString(theirs)).toBe("npm's t3\n");
+         // The launcher the Windows command uses is never written in WSL-only mode.
+-        expect(yield* fs.exists(path.join(home, ".t3", "bin", "t3.cmd"))).toBe(false);
++        expect(yield* fs.exists(path.join(home, ".t3", "bin", "brewandbuild.cmd"))).toBe(false);
+       }),
+   );
+   it.effect.skipIf(!hasPosixShell)(
+@@ -422,7 +449,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
+         const fs = yield* FileSystem.FileSystem;
+         const path = yield* Path.Path;
+         const home = yield* fs.makeTempDirectoryScoped();
+-        const launcher = path.join(home, ".t3", "bin", "t3.cmd");
++        const launcher = path.join(home, ".t3", "bin", "brewandbuild.cmd");
+         yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+         yield* fs.writeFileString(launcher, "");
+         // A distro that fails to start prints nothing.
 diff --git a/apps/desktop/src/app/DesktopCliCommand.ts b/apps/desktop/src/app/DesktopCliCommand.ts
-index 8b0408123d..94d11d88f7 100644
+index 9402543561..a988b05546 100644
 --- a/apps/desktop/src/app/DesktopCliCommand.ts
 +++ b/apps/desktop/src/app/DesktopCliCommand.ts
-@@ -91,10 +91,18 @@ export const make = Effect.gen(function* () {
+@@ -278,10 +278,18 @@ export const make = Effect.gen(function* () {
    const ownedPathMarker = path.join(environment.stateDir, "cli-command-path-entry");
    // Written before PATH changes, so a retry can claim an entry whose record failed.
    const pendingPathMarker = path.join(environment.stateDir, "cli-command-path-entry-pending");
@@ -361,7 +398,7 @@ index 8b0408123d..94d11d88f7 100644
    // Read before this launch writes either one: an app that ran before left its launcher or
    // settings. Its user may have removed t3 or chosen another, so only Settings installs there.
    const freshInstall =
-@@ -174,7 +182,7 @@ export const make = Effect.gen(function* () {
+@@ -375,7 +383,7 @@ export const make = Effect.gen(function* () {
  
    const firstOnPath = Effect.gen(function* () {
      for (const directory of pathEntries(env.PATH, ":")) {
@@ -370,7 +407,7 @@ index 8b0408123d..94d11d88f7 100644
        if (yield* isExecutableFile(candidate)) return Option.some(candidate);
      }
      return Option.none<string>();
-@@ -203,7 +211,7 @@ export const make = Effect.gen(function* () {
+@@ -404,7 +412,7 @@ export const make = Effect.gen(function* () {
          : Option.none<string>();
      }
      for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
@@ -379,7 +416,7 @@ index 8b0408123d..94d11d88f7 100644
        if (yield* isOurLink(link)) return Option.some(link);
      }
      return Option.none<string>();
-@@ -360,7 +368,7 @@ export const make = Effect.gen(function* () {
+@@ -632,7 +640,7 @@ export const make = Effect.gen(function* () {
        ...candidates.filter((candidate) => onPath.includes(candidate)),
        ...candidates.filter((candidate) => !onPath.includes(candidate)),
      ])) {
@@ -388,7 +425,7 @@ index 8b0408123d..94d11d88f7 100644
        const created = (yield* exists(directory))
          ? yield* writableDirectory(directory)
          : yield* fs.makeDirectory(directory, { recursive: true }).pipe(
-@@ -411,7 +419,7 @@ export const make = Effect.gen(function* () {
+@@ -685,7 +693,7 @@ export const make = Effect.gen(function* () {
        return yield* state;
      }
      for (const directory of knownLocations(environment.homeDirectory, environment.platform)) {
@@ -397,7 +434,7 @@ index 8b0408123d..94d11d88f7 100644
        if (yield* isOurLink(link)) {
          yield* fs.remove(link).pipe(Effect.mapError(() => fail(`Could not remove ${link}.`)));
        }
-@@ -450,7 +458,7 @@ export const make = Effect.gen(function* () {
+@@ -724,7 +732,7 @@ export const make = Effect.gen(function* () {
        if (!environment.isPackaged || (yield* exists(firstLaunchMarker))) return;
        // Mark first so a failed or removed install is never retried behind the user's back.
        yield* fs.writeFileString(firstLaunchMarker, "");
@@ -406,7 +443,7 @@ index 8b0408123d..94d11d88f7 100644
          return yield* logInfo("left the t3 command to Settings on an existing install");
        }
        // Another T3 home's app owns the existing link; only Install in Settings may take it over.
-@@ -466,7 +474,7 @@ export const make = Effect.gen(function* () {
+@@ -740,7 +748,7 @@ export const make = Effect.gen(function* () {
        // A t3 that is not ours in these folders, even off PATH, means the user has one already. On
        // Windows the app never writes there, so any t3 there is someone else's.
        for (const directory of userCandidates(environment.homeDirectory)) {
@@ -453,10 +490,10 @@ index 200745f111..a1ac2439df 100644
    );
  });
 diff --git a/apps/desktop/src/app/DesktopEnvironment.ts b/apps/desktop/src/app/DesktopEnvironment.ts
-index fa636c750a..27ca63b23c 100644
+index dd925e1b8c..febad7b273 100644
 --- a/apps/desktop/src/app/DesktopEnvironment.ts
 +++ b/apps/desktop/src/app/DesktopEnvironment.ts
-@@ -86,7 +86,7 @@ export class DesktopEnvironment extends Context.Service<
+@@ -89,7 +89,7 @@ export class DesktopEnvironment extends Context.Service<
    }
  >()("@t3tools/desktop/app/DesktopEnvironment") {}
  
@@ -465,7 +502,7 @@ index fa636c750a..27ca63b23c 100644
  
  function resolveDesktopAppStageLabel(input: {
    readonly isDevelopment: boolean;
-@@ -107,7 +107,7 @@ export function resolveDesktopAppBranding(input: {
+@@ -110,7 +110,7 @@ export function resolveDesktopAppBranding(input: {
    return {
      baseName: APP_BASE_NAME,
      stageLabel,
@@ -474,7 +511,7 @@ index fa636c750a..27ca63b23c 100644
    };
  }
  
-@@ -230,7 +230,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
+@@ -237,7 +237,8 @@ const make = Effect.fn("desktop.environment.make")(function* (
      branding,
      displayName,
      appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
@@ -518,10 +555,10 @@ index 90043d9398..236e39238b 100644
        Effect.provideService(Path.Path, path),
        Effect.tapError((error) =>
 diff --git a/apps/desktop/src/app/DesktopLifecycle.test.ts b/apps/desktop/src/app/DesktopLifecycle.test.ts
-index 53e94a0162..ee1572dd7a 100644
+index 3b6fb127cb..5581092c73 100644
 --- a/apps/desktop/src/app/DesktopLifecycle.test.ts
 +++ b/apps/desktop/src/app/DesktopLifecycle.test.ts
-@@ -267,8 +267,8 @@ describe("DesktopLifecycle", () => {
+@@ -269,8 +269,8 @@ describe("DesktopLifecycle", () => {
          Effect.provideService(HostProcess.Arguments, [
            "/opt/T3 Code/t3code",
            "--no-sandbox",
@@ -533,10 +570,10 @@ index 53e94a0162..ee1572dd7a 100644
        );
  
 diff --git a/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts b/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts
-index 4e20f39284..857859a817 100644
+index 45e851eea9..f7abf92e6c 100644
 --- a/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts
 +++ b/apps/desktop/src/app/DesktopLinuxUrlHandler.test.ts
-@@ -207,7 +207,7 @@ describe("DesktopLinuxUrlHandler", () => {
+@@ -209,7 +209,7 @@ describe("DesktopLinuxUrlHandler", () => {
        const previousEntry = DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
          displayName: "T3 Code (Beta)",
          execTarget: previous,
@@ -545,7 +582,7 @@ index 4e20f39284..857859a817 100644
        });
        assert.equal(
          DesktopLinuxUrlHandler.replacedVersionedAppImagePath({
-@@ -234,7 +234,7 @@ describe("DesktopLinuxUrlHandler", () => {
+@@ -236,7 +236,7 @@ describe("DesktopLinuxUrlHandler", () => {
            "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop",
          );
          assert.include(recorded.files[0]?.content, `Exec=${HANDLER_PATH} %U`);
@@ -554,7 +591,7 @@ index 4e20f39284..857859a817 100644
          assert.deepEqual(recorded.commands, [
            {
              command: "update-desktop-database",
-@@ -242,7 +242,7 @@ describe("DesktopLinuxUrlHandler", () => {
+@@ -244,7 +244,7 @@ describe("DesktopLinuxUrlHandler", () => {
            },
            {
              command: "xdg-mime",
@@ -563,7 +600,7 @@ index 4e20f39284..857859a817 100644
            },
          ]);
        });
-@@ -272,7 +272,7 @@ describe("DesktopLinuxUrlHandler", () => {
+@@ -286,7 +286,7 @@ describe("DesktopLinuxUrlHandler", () => {
          DesktopLinuxUrlHandler.renderUrlHandlerDesktopEntry({
            displayName: "T3 Code (Alpha)",
            execTarget: process.execPath,
@@ -573,13 +610,13 @@ index 4e20f39284..857859a817 100644
          }),
        );
 diff --git a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
-index f418a6f3fc..fb3397a8a5 100644
+index 67787f88a6..3f8632409d 100644
 --- a/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
 +++ b/apps/desktop/src/app/DesktopPreReadyPlatform.test.ts
-@@ -127,8 +127,8 @@ describe("DesktopPreReadyPlatform", () => {
-         assert.equal(identity.desktopName, "com.t3tools.T3Code.desktop");
+@@ -129,8 +129,8 @@ describe("DesktopPreReadyPlatform", () => {
          assert.include(identity.desktopEntry ?? "", "Exec=/xdg/com.t3tools.T3Code/open-url %U");
          assert.include(identity.handler ?? "", "app='/Applications/current.AppImage'");
+         assert.include(identity.handler ?? "", "T3CODE_HOME='/home/alice/.t3-desktop'");
 -        assert.include(identity.desktopEntry ?? "", "Name=T3 Code (Beta)");
 -        assert.include(identity.desktopEntry ?? "", "MimeType=x-scheme-handler/t3code;");
 +        assert.include(identity.desktopEntry ?? "", "Name=Brew & Build");
@@ -626,12 +663,12 @@ index 4190c3d866..7d4a49ac85 100644
        yield* fs.writeFileString(path.join(source, "Local State"), state);
        yield* fs.writeFileString(path.join(source, "IndexedDB", "LOCK"), "V1 owns this database");
 diff --git a/apps/desktop/src/app/DesktopUserData.ts b/apps/desktop/src/app/DesktopUserData.ts
-index 0124aa72e0..92e178cebd 100644
+index a96d98c69e..98f537c2ba 100644
 --- a/apps/desktop/src/app/DesktopUserData.ts
 +++ b/apps/desktop/src/app/DesktopUserData.ts
-@@ -40,8 +40,8 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
-     const fs = yield* FileSystem.FileSystem;
-     const path = yield* Path.Path;
+@@ -44,8 +44,8 @@ export const resolveUserDataPath = Effect.fn("desktop.userData.resolveUserDataPa
+       return path.resolve(input.userDataDirectoryOverride);
+     }
      const names = input.isDevelopment
 -      ? { current: "t3code-dev", legacy: "T3 Code (Dev)" }
 -      : { current: "t3code-v2", legacy: "T3 Code (Alpha)" };
@@ -653,7 +690,7 @@ index f2524f246c..e0eca75e85 100644
 +  require("./main.cjs");
 +}
 diff --git a/apps/desktop/src/compileCache.ts b/apps/desktop/src/compileCache.ts
-index b4f7694526..23297f9475 100644
+index 5b5822a9a7..6181ca9139 100644
 --- a/apps/desktop/src/compileCache.ts
 +++ b/apps/desktop/src/compileCache.ts
 @@ -13,7 +13,7 @@ try {
@@ -682,10 +719,10 @@ index b7e77c1aa8..2ff364690a 100644
    return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 diff --git a/apps/desktop/src/electron/VelopackUpdater.ts b/apps/desktop/src/electron/VelopackUpdater.ts
 new file mode 100644
-index 0000000000..3c02e66cdc
+index 0000000000..bf17f9a04f
 --- /dev/null
 +++ b/apps/desktop/src/electron/VelopackUpdater.ts
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,135 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- Velopack is a callback API outside Effect.
 +/**
 + * Upstream's updater interface, backed by Velopack, so its update state and screens stay as they
@@ -756,23 +793,25 @@ index 0000000000..3c02e66cdc
 +  setAllowDowngrade: () => Effect.void,
 +  setFullChangelog: () => Effect.void,
 +  setDisableDifferentialDownload: () => Effect.void,
-+  checkForUpdates: Effect.tryPromise({
-+    try: async () => {
-+      events.emit("checking-for-update");
-+      available = await manager().checkForUpdatesAsync();
-+      if (!available) {
-+        events.emit("update-not-available");
-+        return;
-+      }
-+      events.emit("update-available", {
-+        version: available.TargetFullRelease.Version,
-+        releaseDate: new Date().toISOString(),
-+        releaseNotes: null,
-+      });
-+    },
-+    catch: (cause) =>
-+      new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({ channel: null, cause }),
-+  }),
++  // Only a Linux AppImage without its own updater asks for a manual install.
++  checkForUpdates: (_manualInstall) =>
++    Effect.tryPromise({
++      try: async () => {
++        events.emit("checking-for-update");
++        available = await manager().checkForUpdatesAsync();
++        if (!available) {
++          events.emit("update-not-available");
++          return;
++        }
++        events.emit("update-available", {
++          version: available.TargetFullRelease.Version,
++          releaseDate: new Date().toISOString(),
++          releaseNotes: null,
++        });
++      },
++      catch: (cause) =>
++        new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({ channel: null, cause }),
++    }),
 +  downloadUpdate: Effect.tryPromise({
 +    try: async () => {
 +      if (!available) throw new Error("No update was found to download.");
@@ -787,6 +826,7 @@ index 0000000000..3c02e66cdc
 +    catch: (cause) =>
 +      new ElectronUpdater.ElectronUpdaterDownloadUpdateError({ channel: null, cause }),
 +  }),
++  prepareInstall: Effect.void,
 +  quitAndInstall: ({ isSilent, isForceRunAfter }) =>
 +    Effect.try({
 +      try: () => {
@@ -819,10 +859,10 @@ index 0000000000..3c02e66cdc
 +
 +export const layer = Layer.succeed(ElectronUpdater.ElectronUpdater, make);
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
-index 3cee374667..ac3dfc1422 100644
+index 2b21823d7b..5214d22dd6 100644
 --- a/apps/desktop/src/main.ts
 +++ b/apps/desktop/src/main.ts
-@@ -31,7 +31,7 @@ import * as ElectronProtocol from "./electron/ElectronProtocol.ts";
+@@ -32,7 +32,7 @@ import * as ElectronProtocol from "./electron/ElectronProtocol.ts";
  import * as ElectronSafeStorage from "./electron/ElectronSafeStorage.ts";
  import * as ElectronShell from "./electron/ElectronShell.ts";
  import * as ElectronTheme from "./electron/ElectronTheme.ts";
@@ -831,7 +871,7 @@ index 3cee374667..ac3dfc1422 100644
  import * as ElectronWindow from "./electron/ElectronWindow.ts";
  import * as DesktopApp from "./app/DesktopApp.ts";
  import * as DesktopAppActivation from "./app/DesktopAppActivation.ts";
-@@ -141,7 +141,7 @@ const layerElectron = Layer.mergeAll(
+@@ -142,7 +142,7 @@ const layerElectron = Layer.mergeAll(
    ElectronSafeStorage.layer,
    ElectronShell.layer,
    ElectronTheme.layer,
@@ -933,105 +973,8 @@ index 0000000000..a0bd397652
 +    return false;
 +  };
 +}
-diff --git a/apps/desktop/src/preview/BrowserSession.test.ts b/apps/desktop/src/preview/BrowserSession.test.ts
-index 7bfdcc1887..2bd8596661 100644
---- a/apps/desktop/src/preview/BrowserSession.test.ts
-+++ b/apps/desktop/src/preview/BrowserSession.test.ts
-@@ -282,6 +282,29 @@ describe("BrowserSession", () => {
-           },
-         );
-         assert.deepStrictEqual(response, {});
-+        // Google's sign-in host alone gets Electron's own User-Agent: it rejects the Chrome-shaped one.
-+        listener(
-+          {
-+            url: "https://accounts.google.com/v3/signin/identifier",
-+            resourceType: "xhr",
-+            requestHeaders: { "User-Agent": chromeUserAgent },
-+          },
-+          (next: unknown) => {
-+            response = next;
-+          },
-+        );
-+        assert.deepStrictEqual(response, { requestHeaders: { "User-Agent": nativeUserAgent } });
-+        listener(
-+          {
-+            url: "https://mail.google.com/mail/u/0/",
-+            resourceType: "xhr",
-+            requestHeaders: { "User-Agent": chromeUserAgent },
-+          },
-+          (next: unknown) => {
-+            response = next;
-+          },
-+        );
-+        assert.deepStrictEqual(response, {});
-       }
-     }).pipe(Effect.provide(layer)),
-   );
-diff --git a/apps/desktop/src/preview/BrowserSession.ts b/apps/desktop/src/preview/BrowserSession.ts
-index a5d87e5d69..e8705990d0 100644
---- a/apps/desktop/src/preview/BrowserSession.ts
-+++ b/apps/desktop/src/preview/BrowserSession.ts
-@@ -92,6 +92,14 @@ export const chromeUserAgent = (nativeUserAgent: string, chromeVersion: string):
-     `(KHTML, like Gecko) Chrome/${Number.parseInt(chromeVersion, 10)}.0.0.0 Safari/537.36`,
-   );
- 
-+/**
-+ * Google turns away sign-in from a browser shaped exactly like stock Chrome ("This browser or app may
-+ * not be secure") but accepts Electron's own User-Agent, so only its sign-in host is sent that one.
-+ * Every other site keeps Chrome's, which WhatsApp Web and Cloudflare Turnstile need.
-+ */
-+export const signInUserAgent = (url: string, electronUserAgent: string): string | undefined =>
-+  URL.parse(url)?.hostname === "accounts.google.com" ? electronUserAgent : undefined;
-+
- const isPotentiallyTrustworthy = (rawUrl: string): boolean => {
-   try {
-     const { protocol, hostname } = new URL(rawUrl);
-@@ -698,6 +706,7 @@ ${{ url: truncateForPrompt(url) }}`),
-     return `${prefix}${namespace === "profile" ? PROFILE_PARTITION_MARKER : ""}${Hex.encode(digest).slice(0, 20)}`;
-   });
- 
-+  let electronUserAgent: string | undefined;
-   const getSession = Effect.fn("BrowserSession.getSession")(function* (
-     scope = "shared",
-     persistent = true,
-@@ -714,6 +723,8 @@ ${{ url: truncateForPrompt(url) }}`),
-           // page whose workers disagree with it fails Turnstile (600010), so a session override can't
-           // do this. The app window's session follows the fallback too, so it is pinned first.
-           const nativeUserAgent = app.userAgentFallback;
-+          electronUserAgent ??= nativeUserAgent;
-+          const ownUserAgent = electronUserAgent;
-           const previewUserAgent = chromeUserAgent(nativeUserAgent, process.versions.chrome);
-           if (previewUserAgent !== nativeUserAgent) {
-             session.defaultSession.setUserAgent(nativeUserAgent);
-@@ -931,11 +942,22 @@ ${{ url: truncateForPrompt(url) }}`),
-           browserSession.webRequest.onBeforeSendHeaders(
-             { urls: ["http://*/*", "https://*/*"] },
-             ({ url, resourceType, requestHeaders }, callback) => {
--              callback(
-+              const hints =
-                 (resourceType === "mainFrame" || resourceType === "subFrame") &&
--                  !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
--                  isPotentiallyTrustworthy(url)
--                  ? { requestHeaders: { ...requestHeaders, ...clientHints } }
-+                !Object.keys(requestHeaders).some((name) => name.toLowerCase() === "sec-ch-ua") &&
-+                isPotentiallyTrustworthy(url)
-+                  ? clientHints
-+                  : undefined;
-+              const userAgent = signInUserAgent(url, ownUserAgent);
-+              callback(
-+                hints || userAgent
-+                  ? {
-+                      requestHeaders: {
-+                        ...requestHeaders,
-+                        ...hints,
-+                        ...(userAgent ? { "User-Agent": userAgent } : {}),
-+                      },
-+                    }
-                   : {},
-               );
-             },
 diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
-index ce16eaa63f..270d57514e 100644
+index 7ebb59e169..45991d4f4f 100644
 --- a/apps/desktop/src/preview/Manager.test.ts
 +++ b/apps/desktop/src/preview/Manager.test.ts
 @@ -8,6 +8,7 @@ import type {
@@ -1042,7 +985,7 @@ index ce16eaa63f..270d57514e 100644
  } from "@t3tools/contracts";
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
-@@ -1160,6 +1161,12 @@ describe("PreviewManager", () => {
+@@ -1168,6 +1169,12 @@ describe("PreviewManager", () => {
          expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
          expect(stayEvent.preventDefault).not.toHaveBeenCalled();
  
@@ -1055,7 +998,7 @@ index ce16eaa63f..270d57514e 100644
          preview.loadURL.mockRejectedValueOnce(
            loadError(-105, "ERR_NAME_NOT_RESOLVED", "https://missing.invalid/"),
          );
-@@ -1177,6 +1184,73 @@ describe("PreviewManager", () => {
+@@ -1185,6 +1192,73 @@ describe("PreviewManager", () => {
      ),
    );
  
@@ -1130,7 +1073,7 @@ index ce16eaa63f..270d57514e 100644
      withManager((manager) =>
        Effect.gen(function* () {
 diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
-index 1c6222f15b..95741fb3ad 100644
+index 7d57d08a56..b72779a3ff 100644
 --- a/apps/desktop/src/preview/Manager.ts
 +++ b/apps/desktop/src/preview/Manager.ts
 @@ -501,6 +501,7 @@ const IN_PLACE_DENIED_PROTOCOLS = new Set([
@@ -1171,7 +1114,7 @@ index 1c6222f15b..95741fb3ad 100644
  /**
   * OAuth needs a surviving popup opener. `blob:`, app links (behind the session's `openExternal`
   * prompt) and form POSTs stay in place.
-@@ -1317,6 +1341,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1334,6 +1358,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      });
      const sync = () => runFork(syncState(true));
      const syncNavigation = () => runFork(syncState(false, true));
@@ -1192,7 +1135,7 @@ index 1c6222f15b..95741fb3ad 100644
      const syncInPageNavigation = () => runFork(syncState(false));
      const restoreRecordingCursor = () =>
        runFork(
-@@ -1647,6 +1685,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1664,6 +1702,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      };
      // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
      const windowCreated = (window: Electron.BrowserWindow): void => {
@@ -1204,7 +1147,7 @@ index 1c6222f15b..95741fb3ad 100644
        window.webContents.setIgnoreMenuShortcuts(true);
        window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
        window.webContents.on("before-input-event", (_event, input) => {
-@@ -1744,6 +1787,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1761,6 +1804,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          wc.off("did-start-navigation", navigationStarted);
          wc.off("will-prevent-unload", unloadBlocked);
          wc.off("did-navigate", syncNavigation);
@@ -1212,7 +1155,7 @@ index 1c6222f15b..95741fb3ad 100644
          wc.off("did-navigate-in-page", syncInPageNavigation);
          wc.off("page-title-updated", sync);
          wc.off("page-favicon-updated", faviconUpdated as never);
-@@ -1768,6 +1812,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1785,6 +1829,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          wc.on("did-start-navigation", navigationStarted);
          wc.on("will-prevent-unload", unloadBlocked);
          wc.on("did-navigate", syncNavigation);
@@ -1220,7 +1163,7 @@ index 1c6222f15b..95741fb3ad 100644
          wc.on("did-navigate-in-page", syncInPageNavigation);
          wc.on("page-title-updated", sync);
          wc.on("page-favicon-updated", faviconUpdated as never);
-@@ -2319,9 +2364,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -2336,9 +2381,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () =>
        wc.loadURL(url),
      ).pipe(
@@ -1532,28 +1475,57 @@ index 0000000000..041b84134b
 +  return false;
 +}
 diff --git a/apps/desktop/src/updates/DesktopUpdates.test.ts b/apps/desktop/src/updates/DesktopUpdates.test.ts
-index d26204ff87..4c1ee31b2f 100644
+index 6d1c23d53d..a473353205 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.test.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.test.ts
-@@ -62,6 +62,29 @@ describe("DesktopUpdates", () => {
-     }),
-   );
+@@ -1,4 +1,4 @@
+-import { assert, describe, it, vi } from "@effect/vitest";
++import { assert, describe, it } from "@effect/vitest";
+ import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
+ import * as Deferred from "effect/Deferred";
+ import * as Effect from "effect/Effect";
+@@ -12,7 +12,6 @@ import * as Schema from "effect/Schema";
+ import * as Stream from "effect/Stream";
+ import * as TestClock from "effect/testing/TestClock";
  
-+  it.effect("downloads an offered update in the background, once", () => {
-+    const harness = makeHarness({ backgroundDownload: true });
+-import * as ElectronApp from "../electron/ElectronApp.ts";
+ import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
+ import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+@@ -20,7 +19,6 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+ import * as DesktopState from "../app/DesktopState.ts";
+ import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+ import * as DesktopUpdates from "./DesktopUpdates.ts";
+-import * as ModUpdates from "./ModUpdates.ts";
+ import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
+ 
+ const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
+@@ -103,6 +101,36 @@ describe("DesktopUpdates", () => {
+     ).pipe(Effect.provide(harness.layer));
+   });
+ 
++  it.effect("downloads what a requested check finds, without installing it", () => {
++    const harness = makeHarness({
++      backgroundDownload: true,
++      checkForUpdates: Effect.suspend(() => {
++        harness.emit("update-available", { version: "1.2.4" });
++        return flushCallbacks;
++      }),
++    });
 +
 +    return Effect.scoped(
 +      Effect.gen(function* () {
 +        const updates = yield* DesktopUpdates.DesktopUpdates;
 +        yield* updates.configure;
 +
-+        harness.emit("update-available", { version: "1.2.4" });
++        const result = yield* updates.check("web-ui");
++        assert.isTrue(result.checked);
 +        yield* TestClock.adjust("1 millis");
 +        assert.equal(harness.downloadCount(), 1);
-+        assert.equal((yield* updates.getState).status, "downloading");
 +
 +        harness.emit("update-downloaded", { version: "1.2.4" });
-+        harness.emit("update-available", { version: "1.2.4" });
++        yield* TestClock.adjust("1 millis");
++        yield* updates.check("web-ui");
 +        yield* TestClock.adjust("1 millis");
 +        assert.equal(harness.downloadCount(), 1);
 +        assert.equal((yield* updates.getState).status, "downloaded");
@@ -1565,7 +1537,7 @@ index d26204ff87..4c1ee31b2f 100644
    it.effect("re-checks an offered update without announcing it again", () => {
      const harness = makeHarness();
  
-@@ -685,6 +708,19 @@ describe("DesktopUpdates", () => {
+@@ -920,6 +948,19 @@ describe("DesktopUpdates", () => {
      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
    });
  
@@ -1585,95 +1557,340 @@ index d26204ff87..4c1ee31b2f 100644
    it.effect("keeps a saved Nightly track across a restart without crossing on its own", () => {
      // A Stable build whose switch to Nightly was refused before the app quit; its floor is gone.
      const harness = makeHarness({ savedChannel: "nightly" });
-diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index c1158fdcb4..77840f17a6 100644
---- a/apps/desktop/src/updates/DesktopUpdates.ts
-+++ b/apps/desktop/src/updates/DesktopUpdates.ts
-@@ -407,7 +407,21 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean
- }
- 
- /** @public */
-+/** Off only where a test drives a download by hand, which also stays the way to retry one. */
-+/** Brew & Build ships one release track, so a Nightly choice copied from T3 Code is ignored. */
-+export const SingleUpdateTrack = Context.Reference<boolean>(
-+  "@t3tools/desktop/updates/SingleUpdateTrack",
-+  { defaultValue: () => true },
-+);
-+
-+export const BackgroundDownload = Context.Reference<boolean>(
-+  "@t3tools/desktop/updates/BackgroundDownload",
-+  { defaultValue: () => true },
-+);
-+
- export const make = Effect.gen(function* () {
-+  const backgroundDownload = yield* BackgroundDownload;
-+  const singleUpdateTrack = yield* SingleUpdateTrack;
-   const config = yield* DesktopConfig.DesktopConfig;
-   const pool = yield* DesktopBackendPool.DesktopBackendPool;
-   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
-@@ -1508,6 +1522,23 @@ export const make = Effect.gen(function* () {
-     );
+@@ -1065,328 +1106,3 @@ describe("DesktopUpdates under a managed policy", () => {
+     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
    });
- 
-+  // Brew & Build downloads in the background; the user only chooses when to restart.
-+  const startAutoDownload = Effect.gen(function* () {
-+    const changes = yield* PubSub.subscribe(stateChanges);
-+    yield* Stream.fromSubscription(changes).pipe(
-+      Stream.runForEach((state) =>
-+        Effect.gen(function* () {
-+          const offered = state.availableVersion;
-+          if (state.status !== "available" || state.errorContext !== null) return;
-+          if (offered === null || autoDownloaded.has(offered)) return;
-+          autoDownloaded.add(offered);
-+          yield* downloadAvailableUpdate(false).pipe(Effect.forkScoped);
-+        }),
-+      ),
-+      Effect.forkScoped,
-+    );
-+  });
-+
-   const startModUpdates = Effect.fn("desktop.updates.startModUpdates")(function* (cli: string) {
-     const changes = yield* PubSub.subscribe(stateChanges);
-     yield* Stream.fromSubscription(changes).pipe(
-@@ -1898,13 +1929,14 @@ export const make = Effect.gen(function* () {
-       }
- 
-       const settings = yield* desktopSettings.get;
-+      const channel = singleUpdateTrack ? "latest" : settings.updateChannel;
-       const disabledReason = yield* resolveDisabledReason;
-       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-       yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
-       yield* setState(
-         yield* baseUpdateState(
--          settings.updateChannel,
--          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
-+          channel,
-+          Option.orElse(disabledReason, () => channelBlockedReason(channel)),
-         ),
-       );
-       if (Option.isSome(disabledReason)) {
-@@ -1914,7 +1946,7 @@ export const make = Effect.gen(function* () {
- 
-       yield* electronUpdater.setAutoDownload(false);
-       yield* electronUpdater.setAutoInstallOnAppQuit(false);
--      yield* applyAutoUpdaterChannel(settings.updateChannel);
-+      yield* applyAutoUpdaterChannel(channel);
-       yield* electronUpdater.setDisableDifferentialDownload(
-         isArm64HostRunningIntelBuild(environment.runtimeInfo),
-       );
-@@ -1950,6 +1982,7 @@ export const make = Effect.gen(function* () {
- 
-       yield* startUpdatePollers;
-       if (modCli !== undefined) yield* startModUpdates(modCli);
-+      else if (backgroundDownload) yield* startAutoDownload;
-     }).pipe(Effect.withSpan("desktop.updates.configure")),
-     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
-       nextChannel: DesktopUpdateChannel,
+ });
+-
+-describe("DesktopUpdates mod update channel", () => {
+-  const withModCli = <A, E, R>(cli: string, effect: Effect.Effect<A, E, R>) =>
+-    Effect.acquireUseRelease(
+-      Effect.sync(() => {
+-        vi.stubEnv("T3MOD_CLI", cli);
+-      }),
+-      () => effect,
+-      () =>
+-        Effect.sync(() => {
+-          vi.unstubAllEnvs();
+-        }),
+-    );
+-
+-  it.effect("does not restart into a mod update while a prepare holds the staged build", () => {
+-    const prepareCalls: Array<string | undefined> = [];
+-    let preparing = false;
+-    vi.spyOn(ModUpdates, "isModPrepareRunning").mockImplementation(() => preparing);
+-    const start = vi.spyOn(ModUpdates, "startModFinish").mockReturnValue(undefined);
+-    vi.spyOn(ModUpdates, "runModPrepare").mockImplementation(async (_cli, version, current) => {
+-      prepareCalls.push(version);
+-      return { phase: "ready", version: version ?? current, message: null };
+-    });
+-
+-    return withModCli(
+-      "C:\\mod\\t3-mod.ps1",
+-      Effect.scoped(
+-        Effect.gen(function* () {
+-          const harness = makeHarness({ platform: "win32" });
+-          yield* Effect.gen(function* () {
+-            const updates = yield* DesktopUpdates.DesktopUpdates;
+-            yield* updates.configure;
+-            harness.emit("update-downloaded", { version: "1.2.4" });
+-            yield* flushCallbacks;
+-            yield* flushCallbacks;
+-
+-            preparing = true;
+-            const result = yield* updates.install;
+-            assert.isFalse(result.accepted);
+-            assert.equal(start.mock.calls.length, 0);
+-            // Another prepare holds the staged build: the pill waits instead of claiming to build.
+-            assert.equal(result.state.mod?.phase, "preparing");
+-            assert.isTrue(result.state.mod?.waiting);
+-            yield* flushCallbacks;
+-            yield* flushCallbacks;
+-            assert.equal(prepareCalls.length, 2);
+-            assert.equal((yield* updates.getState).mod?.phase, "ready");
+-            assert.isUndefined((yield* updates.getState).mod?.waiting);
+-          }).pipe(Effect.provide(harness.layer));
+-        }),
+-      ),
+-    ).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks())));
+-  });
+-
+-  it.effect("offers a mod build and starts it only when asked", () => {
+-    const checkOnly: Array<boolean | undefined> = [];
+-    vi.spyOn(ModUpdates, "runModPrepare").mockImplementation(
+-      async (_cli, version, current, _onProgress, options) => {
+-        checkOnly.push(options?.checkOnly);
+-        return {
+-          phase: options?.checkOnly === true ? "available" : "ready",
+-          version: version ?? current,
+-          message: null,
+-        };
+-      },
+-    );
+-
+-    return withModCli(
+-      "C:\\mod\\t3-mod.ps1",
+-      Effect.scoped(
+-        Effect.gen(function* () {
+-          const harness = makeHarness({ platform: "win32" });
+-          yield* Effect.gen(function* () {
+-            const updates = yield* DesktopUpdates.DesktopUpdates;
+-            yield* updates.configure;
+-            harness.emit("update-downloaded", { version: "1.2.4" });
+-            yield* flushCallbacks;
+-            yield* flushCallbacks;
+-            assert.equal((yield* updates.getState).mod?.phase, "available");
+-            assert.deepEqual(checkOnly, [true]);
+-
+-            const result = yield* updates.download;
+-            assert.isTrue(result.accepted);
+-            yield* flushCallbacks;
+-            yield* flushCallbacks;
+-            assert.deepEqual(checkOnly, [true, false]);
+-            assert.equal((yield* updates.getState).mod?.phase, "ready");
+-          }).pipe(Effect.provide(harness.layer));
+-        }),
+-      ),
+-    ).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks())));
+-  });
+-
+-  it.effect("ends a mod build that crashes as blocked instead of leaving it on Building", () => {
+-    vi.spyOn(ModUpdates, "appendModUpdateLog").mockReturnValue(undefined);
+-    vi.spyOn(ModUpdates, "runModPrepare").mockImplementation(
+-      async (_cli, version, current, _onProgress, options) => {
+-        if (options?.checkOnly !== true) throw new Error("spawn exploded");
+-        return { phase: "available", version: version ?? current, message: null };
+-      },
+-    );
+-
+-    return withModCli(
+-      "C:\\mod\\t3-mod.ps1",
+-      Effect.scoped(
+-        Effect.gen(function* () {
+-          const harness = makeHarness({ platform: "win32" });
+-          yield* Effect.gen(function* () {
+-            const updates = yield* DesktopUpdates.DesktopUpdates;
+-            yield* updates.configure;
+-            harness.emit("update-downloaded", { version: "1.2.4" });
+-            yield* flushCallbacks;
+-            yield* flushCallbacks;
+-            assert.equal((yield* updates.getState).mod?.phase, "available");
+-
+-            yield* updates.download;
+-            yield* flushCallbacks;
+-            yield* flushCallbacks;
+-            const mod = (yield* updates.getState).mod;
+-            assert.equal(mod?.phase, "blocked");
+-            assert.include(mod?.message ?? "", "stopped unexpectedly");
+-          }).pipe(Effect.provide(harness.layer));
+-        }),
+-      ),
+-    ).pipe(Effect.ensuring(Effect.sync(() => vi.restoreAllMocks())));
+-  });
+-
+-  it.effect(
+-    "defaults to stable and ignores nightly updates for mod auto-download and prepare",
+-    () => {
+-      const cli = "C:\\mod\\t3-mod.ps1";
+-      const prepareCalls: Array<string | undefined> = [];
+-      const prepareSpy = vi
+-        .spyOn(ModUpdates, "runModPrepare")
+-        .mockImplementation(async (_cli, version, currentVersion) => {
+-          prepareCalls.push(version);
+-          return { phase: "ready", version: version ?? currentVersion, message: null };
+-        });
+-
+-      return withModCli(
+-        cli,
+-        Effect.scoped(
+-          Effect.gen(function* () {
+-            const harness = makeHarness({ platform: "win32" });
+-            yield* Effect.gen(function* () {
+-              const updates = yield* DesktopUpdates.DesktopUpdates;
+-              yield* updates.configure;
+-
+-              assert.equal((yield* updates.getState).channel, "latest");
+-
+-              harness.emit("update-available", { version: "1.2.4-nightly.20261202.1" });
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-              assert.equal(harness.downloadCount(), 0);
+-              assert.deepEqual(prepareCalls, []);
+-
+-              harness.emit("update-downloaded", { version: "1.2.4-nightly.20261202.1" });
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-              assert.equal(harness.downloadCount(), 0);
+-              assert.deepEqual(prepareCalls, []);
+-
+-              harness.emit("update-available", { version: "1.2.4" });
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-              assert.equal(harness.downloadCount(), 1);
+-
+-              harness.emit("update-downloaded", { version: "1.2.4" });
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-              assert.deepEqual(prepareCalls, ["1.2.4"]);
+-            }).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+-          }),
+-        ),
+-      ).pipe(Effect.ensuring(Effect.sync(() => prepareSpy.mockRestore())));
+-    },
+-  );
+-
+-  it.effect(
+-    "auto-downloads and prepares nightly updates only after switching to the nightly channel",
+-    () => {
+-      const cli = "C:\\mod\\t3-mod.ps1";
+-      const prepareCalls: Array<string | undefined> = [];
+-      const prepareSpy = vi
+-        .spyOn(ModUpdates, "runModPrepare")
+-        .mockImplementation(async (_cli, version, currentVersion) => {
+-          prepareCalls.push(version);
+-          return { phase: "ready", version: version ?? currentVersion, message: null };
+-        });
+-
+-      return withModCli(
+-        cli,
+-        Effect.scoped(
+-          Effect.gen(function* () {
+-            const harness = makeHarness({ platform: "win32" });
+-            yield* Effect.gen(function* () {
+-              const updates = yield* DesktopUpdates.DesktopUpdates;
+-              yield* updates.configure;
+-
+-              yield* updates.setChannel("nightly", { minimumVersion: "1.2.4-nightly.20261202.1" });
+-              assert.equal((yield* updates.getState).channel, "nightly");
+-
+-              harness.emit("update-available", { version: "1.2.4-nightly.20261202.1" });
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-              assert.equal(harness.downloadCount(), 1);
+-
+-              harness.emit("update-downloaded", { version: "1.2.4-nightly.20261202.1" });
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-              assert.deepEqual(prepareCalls, ["1.2.4-nightly.20261202.1"]);
+-            }).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+-          }),
+-        ),
+-      ).pipe(Effect.ensuring(Effect.sync(() => prepareSpy.mockRestore())));
+-    },
+-  );
+-
+-  it.effect(
+-    "falls back to preparing and installing a current-version mod update when an upstream release is on hold",
+-    () => {
+-      const cli = "C:\\mod\\t3-mod.ps1";
+-      const prepareCalls: Array<string | undefined> = [];
+-      let modOnlyReady = false;
+-      const startFinish = vi.spyOn(ModUpdates, "startModFinish").mockReturnValue(undefined);
+-      const prepareSpy = vi
+-        .spyOn(ModUpdates, "runModPrepare")
+-        .mockImplementation(async (_cli, version, currentVersion) => {
+-          prepareCalls.push(version);
+-          if (version === "1.2.4") {
+-            return {
+-              phase: "blocked",
+-              version: "1.2.4",
+-              message: "The patch no longer applies to T3 Code 1.2.4.",
+-            };
+-          }
+-          if (modOnlyReady) {
+-            return { phase: "ready", version: currentVersion, message: "v1.0.0-mod.2" };
+-          }
+-          return undefined;
+-        });
+-
+-      return withModCli(
+-        cli,
+-        Effect.scoped(
+-          Effect.gen(function* () {
+-            let appQuits = 0;
+-            const layerApp = Layer.succeed(ElectronApp.ElectronApp, {
+-              metadata: Effect.die("unexpected metadata read"),
+-              name: Effect.succeed("T3 Code"),
+-              systemLocale: Effect.succeed("en-US"),
+-              preferredSystemLanguages: Effect.succeed(["en-US"]),
+-              whenReady: Effect.void,
+-              requestSingleInstanceLock: Effect.succeed(true),
+-              quit: Effect.sync(() => {
+-                appQuits += 1;
+-              }),
+-              exit: () => Effect.void,
+-              relaunch: () => Effect.void,
+-              setPath: () => Effect.void,
+-              setName: () => Effect.void,
+-              setAboutPanelOptions: () => Effect.void,
+-              setAppUserModelId: () => Effect.void,
+-              getAppMetrics: Effect.succeed([]),
+-              setAsDefaultProtocolClient: () => Effect.succeed(true),
+-              setDesktopName: () => Effect.void,
+-              setDockIcon: () => Effect.void,
+-              appendCommandLineSwitch: () => Effect.void,
+-              removeCommandLineSwitch: () => Effect.void,
+-              onBeforeQuitForUpdate: () => Effect.void,
+-              on: () => Effect.void,
+-            });
+-            const harness = makeHarness({ platform: "win32" });
+-            yield* Effect.gen(function* () {
+-              const updates = yield* DesktopUpdates.DesktopUpdates;
+-              yield* updates.configure;
+-
+-              harness.emit("update-downloaded", { version: "1.2.4" });
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-
+-              assert.deepEqual(prepareCalls, ["1.2.4", undefined]);
+-              assert.deepEqual((yield* updates.getState).mod, {
+-                phase: "blocked",
+-                version: "1.2.4",
+-                message: "The patch no longer applies to T3 Code 1.2.4.",
+-              });
+-
+-              modOnlyReady = true;
+-              yield* TestClock.adjust("16 minutes");
+-              yield* flushCallbacks;
+-              yield* flushCallbacks;
+-
+-              const readyState = yield* updates.getState;
+-              assert.deepEqual(readyState.mod, {
+-                phase: "ready",
+-                version: "1.2.3",
+-                message: "v1.0.0-mod.2",
+-              });
+-
+-              const installResult = yield* updates.install;
+-              assert.isTrue(installResult.accepted);
+-              assert.equal(startFinish.mock.calls.length, 1);
+-              assert.equal(startFinish.mock.calls[0]?.[1], undefined);
+-              assert.equal(appQuits, 1);
+-              assert.equal(harness.quitAndInstalls(), 0);
+-            }).pipe(
+-              Effect.provide(
+-                Layer.merge(TestClock.layer(), harness.layer.pipe(Layer.provideMerge(layerApp))),
+-              ),
+-            );
+-          }),
+-        ),
+-      ).pipe(
+-        Effect.ensuring(
+-          Effect.sync(() => {
+-            prepareSpy.mockRestore();
+-            startFinish.mockRestore();
+-          }),
+-        ),
+-      );
+-    },
+-  );
+-});
 diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
-index 8b5a4f3a8e..34b483ebd4 100644
+index d98907a43e..5016704931 100644
 --- a/apps/desktop/src/updates/updatesTestHarness.ts
 +++ b/apps/desktop/src/updates/updatesTestHarness.ts
-@@ -22,6 +22,9 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
+@@ -23,6 +23,9 @@ import * as DesktopUpdates from "./DesktopUpdates.ts";
  export const flushCallbacks = Effect.yieldNow;
  
  export interface UpdatesHarnessOptions {
@@ -1683,7 +1900,7 @@ index 8b5a4f3a8e..34b483ebd4 100644
    readonly checkForUpdates?: Effect.Effect<
      void,
      ElectronUpdater.ElectronUpdaterCheckForUpdatesError
-@@ -304,6 +307,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -325,6 +328,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
    });
  
    const layer = DesktopUpdates.layer.pipe(
@@ -1693,14 +1910,14 @@ index 8b5a4f3a8e..34b483ebd4 100644
 +    Layer.provide(
 +      Layer.succeed(DesktopUpdates.SingleUpdateTrack, options.singleUpdateTrack ?? false),
 +    ),
+     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
      Layer.provide(layerFileSystem),
      Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
-     Layer.provideMerge(layerUpdater),
 diff --git a/apps/desktop/src/window/DesktopApplicationMenu.ts b/apps/desktop/src/window/DesktopApplicationMenu.ts
-index 272211a026..f29c1e207a 100644
+index aa8f7ccedd..4a69b2f907 100644
 --- a/apps/desktop/src/window/DesktopApplicationMenu.ts
 +++ b/apps/desktop/src/window/DesktopApplicationMenu.ts
-@@ -245,9 +245,9 @@ export const make = Effect.gen(function* () {
+@@ -268,9 +268,12 @@ export const make = Effect.gen(function* () {
  
      if (environment.platform === "darwin") {
        template.push({
@@ -1708,16 +1925,22 @@ index 272211a026..f29c1e207a 100644
 +        label: environment.displayName.replaceAll("&", "&&"),
          submenu: [
 -          { role: "about", label: m(msg`About ${{ appName: environment.displayName }}`) },
-+          { role: "about", label: m(msg`About ${{ appName: environment.displayName }}`).replaceAll("&", "&&") },
++          {
++            role: "about",
++            label: m(msg`About ${{ appName: environment.displayName }}`).replaceAll("&", "&&"),
++          },
            {
              label: m(msg("Check for Updates...")),
              click: checkForUpdatesClick,
-@@ -261,14 +261,14 @@ export const make = Effect.gen(function* () {
+@@ -284,14 +287,20 @@ export const make = Effect.gen(function* () {
            { type: "separator" },
            { role: "services", label: m(msg({ context: "macOS app menu item" })`Services`) },
            { type: "separator" },
 -          { role: "hide", label: m(msg`Hide ${{ appName: environment.displayName }}`) },
-+          { role: "hide", label: m(msg`Hide ${{ appName: environment.displayName }}`).replaceAll("&", "&&") },
++          {
++            role: "hide",
++            label: m(msg`Hide ${{ appName: environment.displayName }}`).replaceAll("&", "&&"),
++          },
            { role: "hideOthers", label: m(msg("Hide Others")) },
            {
              role: "unhide",
@@ -1725,15 +1948,18 @@ index 272211a026..f29c1e207a 100644
            },
            { type: "separator" },
 -          { role: "quit", label: m(msg`Quit ${{ appName: environment.displayName }}`) },
-+          { role: "quit", label: m(msg`Quit ${{ appName: environment.displayName }}`).replaceAll("&", "&&") },
++          {
++            role: "quit",
++            label: m(msg`Quit ${{ appName: environment.displayName }}`).replaceAll("&", "&&"),
++          },
          ],
        });
      }
 diff --git a/apps/desktop/src/window/DesktopWindow.test.ts b/apps/desktop/src/window/DesktopWindow.test.ts
-index 9f708ae481..81490c99f6 100644
+index f7a0cc1ed1..923b21e2fe 100644
 --- a/apps/desktop/src/window/DesktopWindow.test.ts
 +++ b/apps/desktop/src/window/DesktopWindow.test.ts
-@@ -84,7 +84,7 @@ function makeFakeBrowserWindow() {
+@@ -86,7 +86,7 @@ function makeFakeBrowserWindow() {
      copyImageAt: vi.fn(),
      focus: vi.fn(),
      isDestroyed: vi.fn(() => false),
@@ -1742,7 +1968,7 @@ index 9f708ae481..81490c99f6 100644
      getZoomLevel: vi.fn(() => zoomLevel),
      getZoomFactor: vi.fn(() => 1.2 ** zoomLevel),
      setZoomLevel: vi.fn((level: number) => {
-@@ -410,7 +410,7 @@ describe("DesktopWindow", () => {
+@@ -413,7 +413,7 @@ describe("DesktopWindow", () => {
    });
  
    it("rejects renderer navigations whose origin only serializes as null", () => {
@@ -1751,7 +1977,7 @@ index 9f708ae481..81490c99f6 100644
        assert.isTrue(
          DesktopWindow.isSameOriginRendererNavigation({
            applicationUrl,
-@@ -420,21 +420,21 @@ describe("DesktopWindow", () => {
+@@ -423,21 +423,21 @@ describe("DesktopWindow", () => {
        );
      }
      for (const navigationUrl of [
@@ -1780,7 +2006,7 @@ index 9f708ae481..81490c99f6 100644
            navigationUrl,
          }),
          navigationUrl,
-@@ -870,9 +870,9 @@ describe("DesktopWindow", () => {
+@@ -873,9 +873,9 @@ describe("DesktopWindow", () => {
            return yield* Effect.die("will-navigate listener was not registered");
          }
          for (const [url, expectedPrevented] of [
@@ -1793,17 +2019,38 @@ index 9f708ae481..81490c99f6 100644
          ] as const) {
            const preventDefault = vi.fn();
            willNavigate({ preventDefault }, url);
+diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
+index d6fe65efe1..dcb94c9c42 100644
+--- a/apps/desktop/src/window/DesktopWindow.ts
++++ b/apps/desktop/src/window/DesktopWindow.ts
+@@ -24,7 +24,6 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
+ import { makeComponentLogger } from "../app/DesktopObservability.ts";
+ import * as DesktopState from "../app/DesktopState.ts";
+-import * as ModUpdates from "../updates/ModUpdates.ts";
+ import * as ElectronMenu from "../electron/ElectronMenu.ts";
+ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+ import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
+@@ -1197,7 +1196,6 @@ export const make = Effect.gen(function* () {
+       )
+         return;
+       firstRevealComplete = true;
+-      ModUpdates.signalModAppReady(process.env);
+       pendingMainReveals.delete(window);
+       window.webContents.setBackgroundThrottling(true);
+       if (persistedSettings.mainWindowMaximized) window.maximize();
 diff --git a/apps/desktop/src/wsl/DesktopWslEnvironment.ts b/apps/desktop/src/wsl/DesktopWslEnvironment.ts
-index e95089bc56..f0d09591f9 100644
+index 14ed0f0c7d..d1764d8eb3 100644
 --- a/apps/desktop/src/wsl/DesktopWslEnvironment.ts
 +++ b/apps/desktop/src/wsl/DesktopWslEnvironment.ts
-@@ -1297,7 +1297,8 @@ export const layer = Layer.effect(
+@@ -1390,8 +1390,8 @@ export const layer = Layer.effect(
        ),
        Effect.withSpan("desktop.wsl.isAvailable"),
      );
--    const isAvailable = Effect.succeed(wslAvailable);
+-    // Cache availability so synchronous IPC bootstrap can read it without yielding to filesystem I/O.
+-    const isAvailable = Effect.succeed(yield* recheckAvailability);
 +    // Brew & Build ships no Linux runtime, so WSL mode is never offered.
-+    const isAvailable = Effect.succeed(wslAvailable && false);
++    const isAvailable = Effect.succeed((yield* recheckAvailability) && false);
  
      const windowsToWslPath = (distro: string | null, windowsPath: string) =>
        provideSpawner(windowsToWslPathImpl(distro, windowsPath)).pipe(
@@ -1848,10 +2095,10 @@ index e8333f114f..18baecfc8c 100644
          yield* upgrade({});
  
 diff --git a/apps/server/src/auth/McpOAuth.test.ts b/apps/server/src/auth/McpOAuth.test.ts
-index 2d7c423574..187ea0adf1 100644
+index c3b4739145..195148920d 100644
 --- a/apps/server/src/auth/McpOAuth.test.ts
 +++ b/apps/server/src/auth/McpOAuth.test.ts
-@@ -762,7 +762,7 @@ it.effect(
+@@ -750,7 +750,7 @@ it.effect(
  
        const onTunnel = yield* handoff("box.example.ts.net");
        const hosted = new URL(onTunnel.location);
@@ -1861,10 +2108,10 @@ index 2d7c423574..187ea0adf1 100644
        hosted.searchParams.delete("environment");
        expect(hosted.searchParams.toString()).toBe(onTunnel.query);
 diff --git a/apps/server/src/cli/browser.ts b/apps/server/src/cli/browser.ts
-index 0887637eed..ae0a524467 100644
+index 20862e390b..b0b4f6fc8a 100644
 --- a/apps/server/src/cli/browser.ts
 +++ b/apps/server/src/cli/browser.ts
-@@ -52,7 +52,7 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
+@@ -74,7 +74,7 @@ const setupBaseDir = Effect.fn("browserSetup.baseDir")(function* (explicit: Opti
      .pipe(Effect.orElseSucceed(() => ""));
    const home = entry.trim().split(":")[5];
    const path = yield* Path.Path;
@@ -1874,7 +2121,7 @@ index 0887637eed..ae0a524467 100644
  
  const aptOffers = Effect.fn("browserSetup.aptOffers")(function* (name: string) {
 diff --git a/apps/server/src/cliCompileCache.ts b/apps/server/src/cliCompileCache.ts
-index f57c089f41..b5d8adf0fa 100644
+index 25bb9f8557..069fb1f4f4 100644
 --- a/apps/server/src/cliCompileCache.ts
 +++ b/apps/server/src/cliCompileCache.ts
 @@ -10,7 +10,7 @@ export function enableCliCompileCache(): void {
@@ -1887,10 +2134,10 @@ index f57c089f41..b5d8adf0fa 100644
        // AppImage paths change each launch. Older shims cached anyway, filling Node's engine folders.
        for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
 diff --git a/apps/server/src/cloud/publicConfig.ts b/apps/server/src/cloud/publicConfig.ts
-index 9a114072c0..78889fbfd4 100644
+index 458453a89b..208adbb85f 100644
 --- a/apps/server/src/cloud/publicConfig.ts
 +++ b/apps/server/src/cloud/publicConfig.ts
-@@ -115,7 +115,7 @@ export const hostedAppUrlConfig = makePublicValueConfig(
+@@ -102,7 +102,7 @@ export const hostedAppUrlConfig = makePublicValueConfig(
    DEFAULT_HOSTED_APP_URL,
  ).pipe(Config.mapEffect(validateHostedAppUrl));
  
@@ -1912,11 +2159,302 @@ index fca5603d5e..8f927fd6e0 100644
  
  /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */
  export const MCP_HTTP_PATH = "/mcp";
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
+index cef04c3e76..e6b1d2e25a 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
+@@ -2156,80 +2156,71 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
+       }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 
+-  it.effect(
+-    "defaults Claude in Chrome on only with the extension, browser access, and no opt-out",
+-    () =>
+-      Effect.gen(function* () {
+-        const fileSystem = yield* FileSystem.FileSystem;
+-        const path = yield* Path.Path;
+-        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-chrome-" });
+-        const cwd = path.join(home, "project");
+-        yield* fileSystem.makeDirectory(path.join(cwd, ".claude"), { recursive: true });
+-        yield* fileSystem.writeFileString(
+-          path.join(cwd, ".claude/settings.json"),
+-          '{"env":{"CLAUDE_CODE_ENABLE_CFC":"1"}}',
+-        );
+-        const sharedEnv = { PATH: "/usr/bin" };
+-        const opened = (opts?: {
+-          readonly environment?: NodeJS.ProcessEnv;
+-          readonly launchArgs?: string;
+-          readonly browserAccess?: boolean;
+-        }) =>
+-          Effect.scoped(
+-            Effect.gen(function* () {
+-              const h = yield* makeClaudeHarness({
+-                environment: opts?.environment ?? sharedEnv,
+-                settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: opts?.launchArgs ?? "" },
+-                runtimePolicy: { cwd },
+-              }).pipe(
+-                Effect.provideService(HostProcess.HomeDirectory, home),
+-                Effect.provideService(HostProcess.Platform, "linux"),
+-                Effect.provideService(HostProcess.Environment, {}),
+-              );
+-              const browserAccess = opts?.browserAccess ?? true;
+-              yield* (yield* McpProviderSessions.McpProviderSessions).set(
+-                makeMcpSession(h.threadId, {
+-                  browserToolsAvailable: browserAccess,
+-                  capabilities: new Set(
+-                    browserAccess ? ["orchestration", "preview"] : ["orchestration"],
+-                  ),
+-                }),
+-              );
+-              yield* h.startTurn("Open my dashboard.");
+-              const openedOpts = h.claude.latestOptions();
+-              assert.notProperty(openedOpts?.extraArgs ?? {}, "chrome");
+-              return { env: openedOpts?.env, extraArgs: openedOpts?.extraArgs ?? {} };
+-            }),
+-          );
+-
+-        assert.isUndefined((yield* opened()).env?.CLAUDE_CODE_ENABLE_CFC);
+-        yield* fileSystem.makeDirectory(
+-          path.join(
+-            home,
+-            ".config/google-chrome/Profile 1/Extensions/fcoeoabgfenejglbffodgkkbkcdhcgfn",
+-          ),
+-          { recursive: true },
+-        );
+-        assert.deepStrictEqual((yield* opened()).env, {
+-          PATH: "/usr/bin",
+-          CLAUDE_CODE_ENABLE_CFC: "1",
+-        });
+-        assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
+-        assert.isUndefined((yield* opened({ browserAccess: false })).env?.CLAUDE_CODE_ENABLE_CFC);
+-        const optedOut = yield* opened({ launchArgs: "--no-chrome" });
+-        assert.isUndefined(optedOut.env?.CLAUDE_CODE_ENABLE_CFC);
+-        assert.isNull(optedOut.extraArgs["no-chrome"]);
+-        assert.strictEqual(
+-          (yield* opened({ environment: { CLAUDE_CODE_ENABLE_CFC: "0" } })).env
+-            ?.CLAUDE_CODE_ENABLE_CFC,
+-          "0",
+-        );
+-        yield* fileSystem.writeFileString(
+-          path.join(home, ".claude.json"),
+-          '{"claudeInChromeDefaultEnabled":false}',
++  it.effect("never turns on Claude in Chrome by itself, only when the user asks for it", () =>
++    Effect.gen(function* () {
++      const fileSystem = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-chrome-" });
++      const cwd = path.join(home, "project");
++      yield* fileSystem.makeDirectory(path.join(cwd, ".claude"), { recursive: true });
++      yield* fileSystem.writeFileString(
++        path.join(cwd, ".claude/settings.json"),
++        '{"env":{"CLAUDE_CODE_ENABLE_CFC":"1"}}',
++      );
++      const sharedEnv = { PATH: "/usr/bin" };
++      const opened = (opts?: {
++        readonly environment?: NodeJS.ProcessEnv;
++        readonly launchArgs?: string;
++        readonly browserAccess?: boolean;
++      }) =>
++        Effect.scoped(
++          Effect.gen(function* () {
++            const h = yield* makeClaudeHarness({
++              environment: opts?.environment ?? sharedEnv,
++              settings: { ...DEFAULT_CLAUDE_SETTINGS, launchArgs: opts?.launchArgs ?? "" },
++              runtimePolicy: { cwd },
++            }).pipe(
++              Effect.provideService(HostProcess.HomeDirectory, home),
++              Effect.provideService(HostProcess.Platform, "linux"),
++              Effect.provideService(HostProcess.Environment, {}),
++            );
++            const browserAccess = opts?.browserAccess ?? true;
++            yield* (yield* McpProviderSessions.McpProviderSessions).set(
++              makeMcpSession(h.threadId, {
++                browserToolsAvailable: browserAccess,
++                capabilities: new Set(
++                  browserAccess ? ["orchestration", "preview"] : ["orchestration"],
++                ),
++              }),
++            );
++            yield* h.startTurn("Open my dashboard.");
++            const openedOpts = h.claude.latestOptions();
++            return { env: openedOpts?.env, extraArgs: openedOpts?.extraArgs ?? {} };
++          }),
+         );
+-        assert.isUndefined((yield* opened()).env?.CLAUDE_CODE_ENABLE_CFC);
+-      }).pipe(Effect.provide(layerAdapterTest)),
++
++      // The extension is there, and the user turned Chrome on for their own terminal sessions.
++      yield* fileSystem.makeDirectory(
++        path.join(
++          home,
++          ".config/google-chrome/Profile 1/Extensions/fcoeoabgfenejglbffodgkkbkcdhcgfn",
++        ),
++        { recursive: true },
++      );
++      yield* fileSystem.writeFileString(
++        path.join(home, ".claude.json"),
++        '{"claudeInChromeDefaultEnabled":true}',
++      );
++      const byDefault = yield* opened();
++      assert.isUndefined(byDefault.env?.CLAUDE_CODE_ENABLE_CFC);
++      assert.notProperty(byDefault.extraArgs, "chrome");
++      assert.strictEqual(
++        (yield* opened({ environment: { CLAUDE_CODE_ENABLE_CFC: "1" } })).env
++          ?.CLAUDE_CODE_ENABLE_CFC,
++        "1",
++      );
++      assert.property((yield* opened({ launchArgs: "--chrome" })).extraArgs, "chrome");
++    }).pipe(Effect.provide(layerAdapterTest)),
+   );
+ 
+   it.effect.each([
+diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+index b476e92643..2e532bd016 100644
+--- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
++++ b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+@@ -201,10 +201,6 @@ import {
+   resolveClaudeSdkExecutablePath,
+ } from "../../provider/Drivers/ClaudeExecutable.ts";
+ import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+-import {
+-  hasClaudeInChromeExtension,
+-  readClaudeInChromeDefaultEnabled,
+-} from "../../provider/Drivers/ClaudeChrome.ts";
+ import {
+   hasClaudeSkillMention,
+   planClaudeSkillDispatch,
+@@ -2739,11 +2735,6 @@ export function makeClaudeQueryOptions(input: {
+   readonly appendSystemPromptFileText?: string;
+   // Flag settings, because a user's settings.json env beats the process env in Claude Code.
+   readonly toolSearchOverride?: "true";
+-  /**
+-   * The adapter found Claude in Chrome and no explicit choice, so the process starts with
+-   * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
+-   */
+-  readonly claudeInChrome?: boolean;
+ }): ClaudeAgentSdkQueryOptions {
+   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
+   const {
+@@ -2836,10 +2827,6 @@ export function makeClaudeQueryOptions(input: {
+   const browserInstructions =
+     input.mcpServers !== undefined && input.browserToolsAvailable === true;
+   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+-  const environment =
+-    input.claudeInChrome === true && browserInstructions && input.environment !== undefined
+-      ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
+-      : input.environment;
+   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+   const options: ClaudeAgentSdkQueryOptions = {
+     model: compiledSelection.apiModelId,
+@@ -2888,7 +2875,7 @@ export function makeClaudeQueryOptions(input: {
+     ...(input.settings?.binaryPath
+       ? { pathToClaudeCodeExecutable: input.settings.binaryPath }
+       : {}),
+-    ...(environment === undefined ? {} : { env: environment }),
++    ...(input.environment === undefined ? {} : { env: input.environment }),
+     ...(input.mcpServers === undefined ? {} : { mcpServers: input.mcpServers }),
+     systemPrompt: {
+       type: "preset" as const,
+@@ -6563,7 +6550,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+   ).pipe(Effect.provideService(Path.Path, path));
+   const hostEnvironment = yield* HostProcess.Environment;
+   const hostPlatform = yield* HostProcess.Platform;
+-  const hostHome = yield* HostProcess.HomeDirectory;
+   const customHome =
+     adapterOptions.settings.homePath.trim().length > 0 ||
+     adapterOptions.environment.CLAUDE_CONFIG_DIR !== hostEnvironment.CLAUDE_CONFIG_DIR;
+@@ -6668,40 +6654,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+     const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+     return claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH"));
+   });
+-  // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
+-  // and no explicit choice, offer CLAUDE_CODE_ENABLE_CFC=1 as a process default when the machine
+-  // running Claude has the extension. User and managed settings env still win over it in Claude.
+-  const resolveClaudeInChrome = Effect.fn("ClaudeAdapter.resolveClaudeInChrome")(
+-    function* (browserToolsAvailable: boolean, cwd: string | null) {
+-      // Windows env names ignore case, so an existing Claude_Code_Enable_Cfc is still a choice.
+-      // Node's Windows spawn keeps the first case-insensitive match in sorted key order.
+-      const instanceEnv = (name: string) => {
+-        const environment = adapterOptions.environment;
+-        if (hostPlatform !== "win32") return environment[name];
+-        const key = Object.keys(environment)
+-          .sort()
+-          .find((key) => key.toUpperCase() === name);
+-        return key === undefined ? undefined : environment[key];
+-      };
+-      if (!browserToolsAvailable || instanceEnv("CLAUDE_CODE_ENABLE_CFC") !== undefined)
+-        return false;
+-      const launchArgs = parseCliArgs(
+-        adapterOptions.settings.launchArgs,
+-        claudeLaunchArgParseOptions,
+-      ).flags;
+-      if (launchArgs.chrome !== undefined || launchArgs["no-chrome"] !== undefined) return false;
+-      const host = { platform: hostPlatform, home: hostHome, environment: hostEnvironment };
+-      if (!(yield* hasClaudeInChromeExtension(host))) return false;
+-      // Claude resolves a relative CLAUDE_CONFIG_DIR against its own cwd, the server cwd when null.
+-      const configDir = instanceEnv("CLAUDE_CONFIG_DIR")?.trim();
+-      const accountConfigPath = configDir
+-        ? path.resolve(cwd ?? ".", configDir, ".claude.json")
+-        : path.join(hostHome, ".claude.json");
+-      return (yield* readClaudeInChromeDefaultEnabled(accountConfigPath)) !== false;
+-    },
+-    Effect.provideService(FileSystem.FileSystem, fileSystem),
+-    Effect.provideService(Path.Path, path),
+-  );
++  // Brew & Build never turns on Claude in Chrome by itself, since it acts in the user's signed-in
++  // browser. Claude reads the explicit choices: --chrome or CLAUDE_CODE_ENABLE_CFC=1.
+ 
+   const resolveAutoCompactWindow = Effect.fn("ClaudeAdapter.resolveAutoCompactWindow")(function* (
+     cwd: string | null,
+@@ -15456,23 +15410,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+           }
+ 
+           // Read before closing the live process so a bad path leaves it running.
+-          const [appendSystemPromptFileText, toolSearchOverride, claudeInChrome] =
+-            yield* Effect.all(
+-              [
+-                readClaudeAppendSystemPromptFile({
+-                  settings: adapterOptions.settings,
+-                  cwd: turnInput.runtimePolicy.cwd,
+-                  fileSystem,
+-                  path,
+-                }),
+-                resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
+-                resolveClaudeInChrome(
+-                  mcpSession?.capabilities?.has("preview") === true,
+-                  turnInput.runtimePolicy.cwd,
+-                ),
+-              ],
+-              { concurrency: "unbounded" },
+-            );
++          const [appendSystemPromptFileText, toolSearchOverride] = yield* Effect.all(
++            [
++              readClaudeAppendSystemPromptFile({
++                settings: adapterOptions.settings,
++                cwd: turnInput.runtimePolicy.cwd,
++                fileSystem,
++                path,
++              }),
++              resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
++            ],
++            { concurrency: "unbounded" },
++          );
+           const closingExisting =
+             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
+           const closedExistingNativeThreadId =
+@@ -15569,7 +15518,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
+             supportedDialogKinds: ["resume_return"],
+             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
+             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
+-            claudeInChrome,
+           });
+           if (shouldResume) {
+             yield* adoptClaudeSessionTaskList({
 diff --git a/apps/server/src/os-jank.ts b/apps/server/src/os-jank.ts
-index 07c05f50d3..5c2f7195bd 100644
+index 9717250aee..7640e742da 100644
 --- a/apps/server/src/os-jank.ts
 +++ b/apps/server/src/os-jank.ts
-@@ -302,7 +302,7 @@ export const expandHomePath = Effect.fn(function* (input: string) {
+@@ -332,7 +332,7 @@ export const expandHomePath = Effect.fn(function* (input: string) {
  export const resolveBaseDir = Effect.fn(function* (raw: string | undefined) {
    const { join, resolve } = yield* Path.Path;
    if (!raw || raw.trim().length === 0) {
@@ -1926,10 +2464,10 @@ index 07c05f50d3..5c2f7195bd 100644
    return resolve(yield* expandHomePath(raw.trim()));
  });
 diff --git a/apps/server/src/project/AgentSessionScanner.ts b/apps/server/src/project/AgentSessionScanner.ts
-index 8a26dad24f..9b7d9efc4d 100644
+index 49b5685651..3c97d54010 100644
 --- a/apps/server/src/project/AgentSessionScanner.ts
 +++ b/apps/server/src/project/AgentSessionScanner.ts
-@@ -931,7 +931,8 @@ function isT3ManagedWorktree(
+@@ -974,7 +974,8 @@ function isT3ManagedWorktree(
    const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
    return (
      normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
@@ -1939,6 +2477,242 @@ index 8a26dad24f..9b7d9efc4d 100644
    );
  }
  
+diff --git a/apps/server/src/provider/Drivers/ClaudeChrome.ts b/apps/server/src/provider/Drivers/ClaudeChrome.ts
+deleted file mode 100644
+index 97efe088e2..0000000000
+--- a/apps/server/src/provider/Drivers/ClaudeChrome.ts
++++ /dev/null
+@@ -1,133 +0,0 @@
+-import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+-import * as Effect from "effect/Effect";
+-import * as FileSystem from "effect/FileSystem";
+-import * as Path from "effect/Path";
+-import * as Schema from "effect/Schema";
+-
+-// The Chrome Web Store id of Claude in Chrome, the extension Claude Code connects to.
+-const CLAUDE_IN_CHROME_EXTENSION_ID = "fcoeoabgfenejglbffodgkkbkcdhcgfn";
+-
+-// The Chromium-family browsers Claude Code connects to, as user data folders.
+-const browserDataRoots = (
+-  platform: NodeJS.Platform,
+-  home: string,
+-  environment: NodeJS.ProcessEnv,
+-  path: Path.Path,
+-): ReadonlyArray<string> => {
+-  if (platform === "darwin") {
+-    const support = path.join(home, "Library", "Application Support");
+-    return [
+-      "Google/Chrome",
+-      "Google/Chrome Beta",
+-      "Google/Chrome Canary",
+-      "Chromium",
+-      "Microsoft Edge",
+-      "BraveSoftware/Brave-Browser",
+-      "Arc/User Data",
+-      "Vivaldi",
+-      "com.operasoftware.Opera",
+-    ].map((folder) => path.join(support, folder));
+-  }
+-  if (platform === "win32") {
+-    const local = environment.LOCALAPPDATA ?? path.join(home, "AppData", "Local");
+-    const roaming = environment.APPDATA ?? path.join(home, "AppData", "Roaming");
+-    return [
+-      ...[
+-        "Google/Chrome/User Data",
+-        "Google/Chrome Beta/User Data",
+-        "Google/Chrome SxS/User Data",
+-        "Chromium/User Data",
+-        "Microsoft/Edge/User Data",
+-        "BraveSoftware/Brave-Browser/User Data",
+-        "Vivaldi/User Data",
+-      ].map((folder) => path.join(local, folder)),
+-      path.join(roaming, "Opera Software", "Opera Stable"),
+-    ];
+-  }
+-  if (platform === "linux") {
+-    // The XDG spec ignores an empty or relative XDG_CONFIG_HOME.
+-    const xdgConfig = environment.XDG_CONFIG_HOME;
+-    const config =
+-      xdgConfig !== undefined && path.isAbsolute(xdgConfig)
+-        ? xdgConfig
+-        : path.join(home, ".config");
+-    return [
+-      "google-chrome",
+-      "google-chrome-beta",
+-      "google-chrome-unstable",
+-      "chromium",
+-      "microsoft-edge",
+-      "BraveSoftware/Brave-Browser",
+-      "vivaldi",
+-      "opera",
+-    ].map((folder) => path.join(config, folder));
+-  }
+-  return [];
+-};
+-
+-const isProfileFolder = (name: string) => name === "Default" || /^Profile \d+$/.test(name);
+-
+-/**
+- * Whether a browser profile on the machine that runs Claude has the Claude in Chrome
+- * extension. Claude Code itself picks which browser it connects to.
+- */
+-export const hasClaudeInChromeExtension = Effect.fn("hasClaudeInChromeExtension")(function* (host: {
+-  readonly platform: NodeJS.Platform;
+-  readonly home: string;
+-  readonly environment: NodeJS.ProcessEnv;
+-}) {
+-  const fileSystem = yield* FileSystem.FileSystem;
+-  const path = yield* Path.Path;
+-  const roots = browserDataRoots(host.platform, host.home, host.environment, path);
+-  const profiles = yield* Effect.forEach(
+-    roots,
+-    (root) =>
+-      fileSystem.readDirectoryEntries(root).pipe(
+-        Effect.map(directoryCandidateNames),
+-        // Opera keeps its one profile in the data folder itself.
+-        Effect.map((names) => [
+-          root,
+-          ...names.filter(isProfileFolder).map((name) => path.join(root, name)),
+-        ]),
+-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
+-      ),
+-    { concurrency: "unbounded" },
+-  );
+-  const installed = yield* Effect.forEach(
+-    profiles.flat(),
+-    (profile) =>
+-      fileSystem
+-        .exists(path.join(profile, "Extensions", CLAUDE_IN_CHROME_EXTENSION_ID))
+-        .pipe(Effect.orElseSucceed(() => false)),
+-    { concurrency: "unbounded" },
+-  );
+-  return installed.includes(true);
+-});
+-
+-const decodeChromeDefault = Schema.decodeUnknownEffect(
+-  Schema.fromJsonString(
+-    Schema.Struct({ claudeInChromeDefaultEnabled: Schema.optional(Schema.Unknown) }),
+-  ),
+-);
+-
+-/**
+- * Claude Code's "Enabled by default" Chrome setting from its global config:
+- * false once the user turned it off in /chrome or declined the startup offer.
+- * A config that exists but cannot be read counts as off, so a read error never
+- * turns Chrome on over an opt-out.
+- */
+-export const readClaudeInChromeDefaultEnabled = Effect.fn("readClaudeInChromeDefaultEnabled")(
+-  function* (accountConfigPath: string) {
+-    const fileSystem = yield* FileSystem.FileSystem;
+-    return yield* fileSystem.readFileString(accountConfigPath).pipe(
+-      Effect.flatMap(decodeChromeDefault),
+-      Effect.map(({ claudeInChromeDefaultEnabled }) =>
+-        typeof claudeInChromeDefaultEnabled === "boolean"
+-          ? claudeInChromeDefaultEnabled
+-          : undefined,
+-      ),
+-      Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+-      Effect.orElseSucceed(() => false),
+-    );
+-  },
+-);
+diff --git a/apps/server/src/provider/acp/AntigravityAcpSupport.ts b/apps/server/src/provider/acp/AntigravityAcpSupport.ts
+index 72a8f70d39..1ef682122e 100644
+--- a/apps/server/src/provider/acp/AntigravityAcpSupport.ts
++++ b/apps/server/src/provider/acp/AntigravityAcpSupport.ts
+@@ -41,11 +41,14 @@ import packageJson from "../../../package.json" with { type: "json" };
+ import { TOOL_CALL, TOOL_SEARCH } from "../../mcp/McpToolExposure.ts";
+ import { ANTIGRAVITY_PLUGIN_MANIFEST_PATHS } from "../Drivers/AntigravitySkills.ts";
+ import {
++  ANTIGRAVITY_ORCHESTRATOR_MODEL_OPTION_ID,
+   antigravityModelOptions,
++  antigravityOrchestratorVariantToken,
+   antigravityServesT3Code,
+   antigravitySessionMode,
+   antigravityThinkingConfig,
+   compareAntigravityVersions,
++  isAntigravityOrchestratorSlug,
+   legacyAntigravityFamily,
+   OPEN_MODEL_ACCESS_RELEASE,
+   parseAntigravityVersion,
+@@ -327,36 +330,6 @@ function resolveAntigravityModel(input: {
+   );
+ }
+ 
+-export const ANTIGRAVITY_ORCHESTRATOR_MODEL_OPTION_ID = "orchestrator_model";
+-
+-export function isAntigravityOrchestratorSlug(slug: string): boolean {
+-  return slug === "gemini-pro-orchestrator" || slug.startsWith("gemini-pro-orchestrator-");
+-}
+-
+-function antigravityOrchestratorVariantToken(slug: string): string | undefined {
+-  if (slug === "gemini-pro-orchestrator") return "carbon";
+-  if (slug.startsWith("gemini-pro-orchestrator-")) {
+-    return slug.slice("gemini-pro-orchestrator-".length).toLowerCase() || undefined;
+-  }
+-  return undefined;
+-}
+-
+-export function defaultAntigravityOrchestratorTarget(
+-  orchestratorSlug: string,
+-  candidates: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
+-): string | undefined {
+-  const token = antigravityOrchestratorVariantToken(orchestratorSlug);
+-  if (token) {
+-    const matched = candidates.find(
+-      (candidate) =>
+-        candidate.slug.toLowerCase().includes(token) ||
+-        candidate.name.toLowerCase().includes(token),
+-    );
+-    if (matched) return matched.slug;
+-  }
+-  return candidates[0]?.slug;
+-}
+-
+ function resolveAntigravityOrchestratorSlug(input: {
+   readonly requestedModel: string;
+   readonly orchestratorModel: string | undefined;
+diff --git a/apps/server/src/provider/acp/AntigravityConfig.ts b/apps/server/src/provider/acp/AntigravityConfig.ts
+index c75aa170c6..4530d26ded 100644
+--- a/apps/server/src/provider/acp/AntigravityConfig.ts
++++ b/apps/server/src/provider/acp/AntigravityConfig.ts
+@@ -71,6 +71,36 @@ export function legacyAntigravityFamily(listed: ReadonlyArray<string>, model: st
+     .toSorted((left, right) => right.length - left.length)[0];
+ }
+ 
++export const ANTIGRAVITY_ORCHESTRATOR_MODEL_OPTION_ID = "orchestrator_model";
++
++export function isAntigravityOrchestratorSlug(slug: string): boolean {
++  return slug === "gemini-pro-orchestrator" || slug.startsWith("gemini-pro-orchestrator-");
++}
++
++export function antigravityOrchestratorVariantToken(slug: string): string | undefined {
++  if (slug === "gemini-pro-orchestrator") return "carbon";
++  if (slug.startsWith("gemini-pro-orchestrator-")) {
++    return slug.slice("gemini-pro-orchestrator-".length).toLowerCase() || undefined;
++  }
++  return undefined;
++}
++
++export function defaultAntigravityOrchestratorTarget(
++  orchestratorSlug: string,
++  candidates: ReadonlyArray<{ readonly slug: string; readonly name: string }>,
++): string | undefined {
++  const token = antigravityOrchestratorVariantToken(orchestratorSlug);
++  if (token) {
++    const matched = candidates.find(
++      (candidate) =>
++        candidate.slug.toLowerCase().includes(token) ||
++        candidate.name.toLowerCase().includes(token),
++    );
++    if (matched) return matched.slug;
++  }
++  return candidates[0]?.slug;
++}
++
+ export const AntigravityProviderCapabilities = {
+   ...AcpProviderCapabilities,
+   sessions: {
 diff --git a/apps/server/src/telemetry/AnalyticsService.test.ts b/apps/server/src/telemetry/AnalyticsService.test.ts
 index 331e2b3e32..dfcea720b7 100644
 --- a/apps/server/src/telemetry/AnalyticsService.test.ts
@@ -3343,40 +4117,57 @@ index 0000000000..4701a9c57b
 +  }
 +  return days;
 +}
-diff --git a/apps/web/index.html b/apps/web/index.html
-index 822c283026..7b7fc451b1 100644
---- a/apps/web/index.html
-+++ b/apps/web/index.html
-@@ -468,6 +468,18 @@
-         white-space: nowrap;
-       }
+diff --git a/apps/server/src/workflows/brewOrchestratorHost.ts b/apps/server/src/workflows/brewOrchestratorHost.ts
+index 95de3e729a..fd0efd8932 100644
+--- a/apps/server/src/workflows/brewOrchestratorHost.ts
++++ b/apps/server/src/workflows/brewOrchestratorHost.ts
+@@ -5,7 +5,7 @@ import {
+   ThreadId,
+ } from "@t3tools/contracts";
+ import { buildRecoveryPacket, deriveRecoveryReason } from "@t3tools/shared/recoveryPacket";
+-import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
++import { exhaustedUsageWindow, windowLimitsModel } from "@t3tools/shared/usageLimits";
+ import * as DateTime from "effect/DateTime";
+ import * as Effect from "effect/Effect";
+ import * as Option from "effect/Option";
+@@ -13,7 +13,6 @@ import * as Option from "effect/Option";
+ import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
+ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+ import * as ProjectService from "../project/ProjectService.ts";
+-import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
+ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+ import { BrewOrchestratorError, type BrewOrchestratorHost } from "./brewOrchestrator.ts";
+diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/SteeringAndStop.story.ts
+index 123ce1ee3f..7c5db6d1b1 100644
+--- a/apps/server/stories/SteeringAndStop.story.ts
++++ b/apps/server/stories/SteeringAndStop.story.ts
+@@ -70,6 +70,25 @@ describe("Spec: Steering & Completion Races", () => {
+     );
+   });
  
-+      #boot-shell-notice {
-+        position: fixed;
-+        bottom: 20px;
-+        left: 50%;
-+        transform: translateX(-50%);
-+        width: min(460px, 86vw);
-+        margin: 0;
-+        text-align: center;
-+        font: 11px system-ui;
-+        opacity: 0.55;
-+      }
++  it.effect("a user send marked keepQueueHeld runs alone and leaves the held queue held", () => {
++    const t1 = Thread.ref("keep-queue-held");
++    return story(
++      Story.runningTurn(t1, "first"),
++      Story.when(Thread.queue(t1, "held-first")),
++      Story.when(Thread.stop(t1)),
++      Story.turnInterrupts(t1),
++      Story.runs(t1, ["interrupted", "queued:held"]),
 +
-       #boot-shell-progress {
-         position: absolute;
-         top: 100%;
-@@ -717,6 +729,10 @@
-           <p id="boot-shell-name">Brew &amp; Build</p>
-           <p id="boot-shell-progress" role="status" aria-live="polite"></p>
-         </div>
-+        <p id="boot-shell-notice">
-+          Brew &amp; Build is an unofficial fork based on the T3 Code source code. It is not affiliated
-+          with, endorsed by, or maintained by T3 Tools, Inc.
-+        </p>
-       </div>
-     </div>
-     <script>
++      // The handoff summary request must not set the stopped work going again.
++      Story.when(Thread.send(t1, "handoff-summary", { keepQueueHeld: true })),
++      Story.turnStarts(t1, "handoff-summary"),
++      Story.runs(t1, ["interrupted", "queued:held", "running"]),
++
++      Story.emit(Provider.turnCompleted(t1)),
++      Story.runs(t1, ["interrupted", "queued:held", "completed"]),
++    );
++  });
++
+   it.effect(
+     "queues a steering message until turn completion when the provider declines steering",
+     () => {
 diff --git a/apps/web/src/accountProfiles.test.ts b/apps/web/src/accountProfiles.test.ts
 index 8d3ac08d6e..4b226b6554 100644
 --- a/apps/web/src/accountProfiles.test.ts
@@ -3421,26 +4212,25 @@ index cfee31019a..bb10c7daa7 100644
  export const DESKTOP_DOWNLOAD_URL = "https://t3.codes/download";
  // Redirects to the App Store or Google Play to match the phone that opens it.
 diff --git a/apps/web/src/browser/ElectronBrowserHost.tsx b/apps/web/src/browser/ElectronBrowserHost.tsx
-index e818b4b400..d1546946e8 100644
+index e818b4b400..620a1d958b 100644
 --- a/apps/web/src/browser/ElectronBrowserHost.tsx
 +++ b/apps/web/src/browser/ElectronBrowserHost.tsx
-@@ -8,11 +8,15 @@ import {
+@@ -8,11 +8,14 @@ import {
  } from "@t3tools/contracts";
  import { useAtomValue } from "@effect/atom-react";
  import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-+import { msg } from "gt-react";
++import { getMessages, msg } from "gt-react";
  import { type ComponentProps, useState } from "react";
  
  import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
  
 +import { toastManager } from "~/components/ui/toast";
  import { isElectron } from "~/env";
-+import { m } from "~/i18n/messages";
 +import { ensureLocalApi } from "~/localApi";
  import { useClientSettingsHydrated } from "~/hooks/useSettings";
  import { useDesktopHostedPreviewSessions } from "~/components/preview/usePreviewSession";
  import {
-@@ -26,6 +30,7 @@ import { readPreviewTunnelUrl } from "~/state/previewTunnel";
+@@ -26,6 +29,7 @@ import { readPreviewTunnelUrl } from "~/state/previewTunnel";
  import { useEnvironmentScope } from "~/state/session";
  
  import { readPreviewAnnotationTheme } from "./annotationTheme";
@@ -3448,23 +4238,24 @@ index e818b4b400..d1546946e8 100644
  import { useBrowserDefaults } from "./browserDefaults";
  import { useBrowserPointerStore } from "./browserPointerStore";
  import { HostedBrowserWebview } from "./HostedBrowserWebview";
-@@ -95,12 +100,36 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
+@@ -95,12 +99,37 @@ function startAnnotationThemeSync(preview: DesktopPreviewBridge): () => void {
    };
  }
  
 -function openLinkInPreview({ tabId, url, background }: DesktopPreviewOpenLinkEvent): void {
-+function openLinkInPreview({
++async function openLinkInPreview({
 +  tabId,
 +  url,
 +  background,
 +  signInRejected,
-+}: DesktopPreviewOpenLinkEvent): void {
++}: DesktopPreviewOpenLinkEvent): Promise<void> {
    const source = hostedBrowserSessions(
      readActivePreviewSessions(),
      appAtomRegistry.get(primaryEnvironmentIdAtom),
    ).find((session) => session.runtimeTabId === tabId);
    if (!source) return;
 +  if (signInRejected) {
++    const m = await getMessages();
 +    const id = toastManager.add({
 +      type: "info",
 +      // The person has to act on it, so it outlasts the default few seconds.
@@ -3528,10 +4319,10 @@ index c9a54b21c7..29b682b1a3 100644
  const CLAUDE = ProviderDriverKind.make("claudeAgent");
  const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 diff --git a/apps/web/src/components/ChatMarkdown.browser.test.tsx b/apps/web/src/components/ChatMarkdown.browser.test.tsx
-index f8f3b28e2e..86a5493a74 100644
+index f39700d01c..14cfbd9691 100644
 --- a/apps/web/src/components/ChatMarkdown.browser.test.tsx
 +++ b/apps/web/src/components/ChatMarkdown.browser.test.tsx
-@@ -513,7 +513,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
+@@ -543,7 +543,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
      <ChatMarkdown
        cwd={undefined}
        text={[
@@ -3541,10 +4332,10 @@ index f8f3b28e2e..86a5493a74 100644
          `- [Canonical](${origin}/threads/env-1/thread-1)`,
          `- [Elsewhere](${otherPort.origin}/threads/env-1/thread-1)`,
 diff --git a/apps/web/src/components/ChatView.browser.test.tsx b/apps/web/src/components/ChatView.browser.test.tsx
-index c7a7633804..09f2dd9469 100644
+index 9566bfea61..c570c3f1db 100644
 --- a/apps/web/src/components/ChatView.browser.test.tsx
 +++ b/apps/web/src/components/ChatView.browser.test.tsx
-@@ -850,6 +850,184 @@ it("pastes oversized local files as path chips in full access and keeps the limi
+@@ -1061,6 +1061,184 @@ it("pastes oversized local files as path chips in full access and keeps the limi
      .not.toBeInTheDocument();
  });
  
@@ -3730,10 +4521,10 @@ index c7a7633804..09f2dd9469 100644
    const thread = threadWithHistory("thread-panel", 1);
    using _environment = installFakeEnvironment([thread]);
 diff --git a/apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx b/apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx
-index 814ff37799..0392dc7693 100644
+index 33bc0dbea6..d0cba40db7 100644
 --- a/apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx
 +++ b/apps/web/src/components/ComposerPromptEditorTiptap.input.browser.test.tsx
-@@ -425,7 +425,7 @@ it("keeps a pasted web link beside an imported thread chip", async () => {
+@@ -501,7 +501,7 @@ it("keeps a pasted web link beside an imported thread chip", async () => {
    const editor = editorIn(screen.container);
    await act(async () => {
      const clipboardData = new DataTransfer();
@@ -3743,10 +4534,10 @@ index 814ff37799..0392dc7693 100644
      clipboardData.setData(
        "text/html",
 diff --git a/apps/web/src/components/ComposerPromptEditorTiptap.tsx b/apps/web/src/components/ComposerPromptEditorTiptap.tsx
-index 0d9f3d6e52..7f21fe37a1 100644
+index faa597f3e3..b632e98562 100644
 --- a/apps/web/src/components/ComposerPromptEditorTiptap.tsx
 +++ b/apps/web/src/components/ComposerPromptEditorTiptap.tsx
-@@ -40,6 +40,7 @@ import {
+@@ -42,6 +42,7 @@ import {
    ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
    type AssistantCitation,
    type ComposerContextClipboardFragment,
@@ -3754,16 +4545,16 @@ index 0d9f3d6e52..7f21fe37a1 100644
    type ServerProviderSkill,
  } from "@t3tools/contracts";
  import {
-@@ -144,7 +145,7 @@ import type { AssistantCitationSpeechTarget } from "./chat/AssistantCitationComm
- import { HiddenThreadContext } from "./chat/backgroundThread";
- import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
- import { getTimelinePageScrollKey } from "./chat/pageScrollController";
+@@ -164,7 +165,7 @@ import {
+   isTimelineScrollKey,
+   type TimelineScrollKey,
+ } from "./chat/pageScrollController";
 -import { ContextChip } from "./ContextChip";
 +import { ContextChip, ContextChipAction } from "./ContextChip";
  import {
    ComposerContextActionsContext,
    ComposerContextReferenceChip,
-@@ -779,10 +780,44 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
+@@ -826,10 +827,44 @@ function ComposerContextReferenceNodeView({ node, editor, getPos, deleteNode }:
          contextId={(node.attrs.contextId as string) ?? ""}
          label={(node.attrs.label as string) ?? ""}
        />
@@ -3808,30 +4599,158 @@ index 0d9f3d6e52..7f21fe37a1 100644
  /** Wait for a character after '- ' so task markers reach their input rule before becoming bullets. */
  function listMarkerInputRule(find: RegExp, listType: "bulletList" | "orderedList"): InputRule {
    return new InputRule({
-diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 71967bb53f..71336f65b9 100644
---- a/apps/web/src/components/chat/ChatComposer.tsx
-+++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -3780,7 +3780,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
-       event.stopPropagation();
-       if (folders.length > 0) addComposerFoldersStable(folders);
-       if (files.length > 0) {
--        void addComposerAttachments(files, { skipImageInlineChip: bypassAutoAttachment });
-+        void addComposerAttachments(files, { skipImageInlineChip: true });
-       }
-       return;
+diff --git a/apps/web/src/components/UpdatingOverlay.browser.test.tsx b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
+new file mode 100644
+index 0000000000..ec59a509c1
+--- /dev/null
++++ b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
+@@ -0,0 +1,29 @@
++import type { DesktopUpdateActionResult } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import { render } from "../../test/render";
++import { installDesktopUpdate } from "./desktopUpdate.logic";
++import { UpdatingOverlay } from "./UpdatingOverlay";
++
++describe("UpdatingOverlay", () => {
++  it("appears on click and leaves when the desktop refuses the install", async () => {
++    await using _screen = await render(<UpdatingOverlay />);
++    let answer: ((result: DesktopUpdateActionResult) => void) | undefined;
++    const install = installDesktopUpdate({
++      installUpdate: () => new Promise((resolve) => (answer = resolve)),
++      onUpdateState: () => () => {},
++    });
++
++    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
++    await expect.element(page.getByText("Updating Brew & Build...")).toBeVisible();
++
++    await expect.poll(() => document.querySelectorAll(".brewing-bubble").length).toBe(5);
++    // The card is up before the desktop is asked to install.
++    expect(answer).toBeUndefined();
++    await expect.poll(() => answer).toBeDefined();
++    answer!({ accepted: false, completed: false } as DesktopUpdateActionResult);
++    await install;
++    await expect.element(page.getByRole("progressbar")).not.toBeInTheDocument();
++  });
++});
+diff --git a/apps/web/src/components/UpdatingOverlay.tsx b/apps/web/src/components/UpdatingOverlay.tsx
+new file mode 100644
+index 0000000000..d2512cb638
+--- /dev/null
++++ b/apps/web/src/components/UpdatingOverlay.tsx
+@@ -0,0 +1,38 @@
++import { T } from "gt-react";
++import { useSyncExternalStore } from "react";
++
++import { BrewingMug } from "./BrewingMug";
++import { updateInstalling } from "./desktopUpdate.logic";
++
++/** Covers the app while it closes for an update. */
++export function UpdatingOverlay() {
++  const installing = useSyncExternalStore(updateInstalling.subscribe, updateInstalling.get);
++  if (!installing) return null;
++  return (
++    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-background/80 px-4 [-webkit-app-region:no-drag]">
++      <div role="status" className="w-full max-w-sm rounded-2xl border bg-card p-5 text-foreground">
++        <div className="flex items-center gap-3">
++          <BrewingMug />
++          <p className="text-sm font-medium">
++            <T>Updating Brew & Build...</T>
++          </p>
++        </div>
++        <div
++          role="progressbar"
++          aria-valuemin={0}
++          aria-valuemax={100}
++          aria-valuenow={10}
++          className="mt-4 h-1.5 overflow-hidden rounded-full bg-muted-foreground/20"
++        >
++          <div className="h-full w-[10%] rounded-full bg-primary transition-[width] duration-700 starting:w-0" />
++        </div>
++        <div className="mt-2 flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
++          <span>
++            <T>Step 1 of 3: Closing current session...</T>
++          </span>
++          <span>{"10%"}</span>
++        </div>
++      </div>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/brew/brewRequests.ts b/apps/web/src/components/brew/brewRequests.ts
+index 1a3020de89..7d5e615337 100644
+--- a/apps/web/src/components/brew/brewRequests.ts
++++ b/apps/web/src/components/brew/brewRequests.ts
+@@ -1,9 +1,8 @@
+-import { msg } from "gt-react";
++import { type M, getMessages, msg } from "gt-react";
+ import { useLayoutEffect } from "react";
+ import { create } from "zustand";
+ 
+ import { useStableCallback } from "../../hooks/useStableCallback";
+-import { m } from "../../i18n/messages";
+ import { toastManager } from "../ui/toast";
+ import { readUsagePagePreferences, saveUsagePagePreferences } from "../usage/usagePagePreferences";
+ 
+@@ -43,13 +42,13 @@ const visible = (selector: string) =>
+ /** Said when the row is greyed out, so the click never looks ignored. */
+ const THREAD_MENU_UNAVAILABLE: Record<
+   ThreadMenuItem,
+-  () => { readonly title: string; readonly description: string }
++  (m: M) => { readonly title: string; readonly description: string }
+ > = {
+-  recover: () => ({
++  recover: (m) => ({
+     title: m(msg("Recover needs a thread with at least one turn.")),
+     description: m(msg("Send a message first, and sign in to an account that is ready.")),
+   }),
+-  orchestrate: () => ({
++  orchestrate: (m) => ({
+     title: m(msg("A turn is still running in this thread.")),
+     description: m(msg("The Orchestrator edits the same folder, so it waits until the turn ends.")),
+   }),
+@@ -57,9 +56,10 @@ const THREAD_MENU_UNAVAILABLE: Record<
+ 
+ /** Opens the Thread menu of the thread on screen, at the row for this feature. */
+ export function openThreadMenu(item: ThreadMenuItem): void {
+-  setTimeout(() => {
++  setTimeout(async () => {
+     const trigger = visible("[data-brew-thread-menu]");
+     if (trigger === undefined) {
++      const m = await getMessages();
+       toastManager.add({
+         type: "info",
+         title: m(msg("Open a thread to use this.")),
+@@ -69,11 +69,11 @@ export function openThreadMenu(item: ThreadMenuItem): void {
      }
-@@ -3795,7 +3795,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
-         htmlImageContent === "image-and-text" ||
-         (pastedContext && htmlImageContent === "only-image"),
-     });
--    if (imagesBesideText.length > 0) void addComposerAttachments(imagesBesideText);
-+    if (imagesBesideText.length > 0) {
-+      void addComposerAttachments(imagesBesideText, { skipImageInlineChip: true });
-+    }
-     if (pastedContext) return;
-     if (!foldPastedText(paste.text, bypassAutoAttachment)) {
-       return;
+     trigger.click();
+     // The menu draws on the next frame.
+-    setTimeout(() => {
++    setTimeout(async () => {
+       const row = visible(`[data-brew-menu-item="${item}"]`);
+       if (row === undefined) return;
+       if (row.hasAttribute("data-disabled") || row.getAttribute("aria-disabled") === "true") {
+-        toastManager.add({ type: "info", ...THREAD_MENU_UNAVAILABLE[item]() });
++        toastManager.add({ type: "info", ...THREAD_MENU_UNAVAILABLE[item](await getMessages()) });
+         return;
+       }
+       row.click();
+@@ -84,12 +84,13 @@ export function openThreadMenu(item: ThreadMenuItem): void {
+ export function openCheatSheet(): void {
+   // Wait for the palette to close: the app behind it is inert until then, and the focus it hands
+   // back would dismiss a popover opened earlier.
+-  setTimeout(() => {
++  setTimeout(async () => {
+     // A thread left behind a Settings or Usage modal stays mounted, inert.
+     const trigger = [
+       ...document.querySelectorAll<HTMLButtonElement>("[data-brew-cheat-sheet]"),
+     ].find((button) => !button.closest("[inert]") && button.getClientRects().length > 0);
+     if (trigger) return trigger.click();
++    const m = await getMessages();
+     toastManager.add({
+       type: "info",
+       title: m(msg("Open a thread to see the cheat sheet.")),
 diff --git a/apps/web/src/components/chat/McpAppFrame.browser.test.tsx b/apps/web/src/components/chat/McpAppFrame.browser.test.tsx
 index 3277b5f2e3..e80a5255bf 100644
 --- a/apps/web/src/components/chat/McpAppFrame.browser.test.tsx
@@ -3845,6 +4764,76 @@ index 3277b5f2e3..e80a5255bf 100644
      setup(
        injectMcpAppDocumentBootstrap(
          `<script>
+diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
+index 7ebd14127e..0d7f250f43 100644
+--- a/apps/web/src/components/chat/ThreadTelemetryBar.tsx
++++ b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
+@@ -13,7 +13,7 @@ import {
+   type TelemetryHandoff,
+ } from "@t3tools/client-runtime/state/thread-telemetry";
+ import type { AutoGuardReasonKind } from "@t3tools/shared/autoGuard";
+-import { msg, part, plural, T, useGT } from "gt-react";
++import { part, plural, T, useGT } from "gt-react";
+ import {
+   ArrowRightLeftIcon,
+   ChevronDownIcon,
+@@ -32,7 +32,6 @@ import { useNowSecond } from "../../hooks/useNowSecond";
+ import { cn } from "~/lib/utils";
+ import { formatContextWindowTokens } from "../../lib/contextWindow";
+ import { useFormattingLocale } from "../../i18n/I18nProvider";
+-import { m } from "../../i18n/messages";
+ import { OrchestratorDialog, type OrchestratorTarget } from "./OrchestratorDialog";
+ import { ThreadTelemetryAnnouncer } from "./ThreadTelemetryAnnouncer";
+ import {
+@@ -592,7 +591,7 @@ export const ThreadTelemetryBar = memo(function ThreadTelemetryBar(
+                   aria-label={gt`Turn on Auto-Guard`}
+                   onClick={() => {
+                     props.onAutoGuardChange(true);
+-                    toastManager.add({ type: "success", title: m(msg("Auto-Guard is on.")) });
++                    toastManager.add({ type: "success", title: gt`Auto-Guard is on.` });
+                   }}
+                 >
+                   <ShieldOffIcon aria-hidden />
+diff --git a/apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx b/apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx
+index 522c04b2b8..257d1ea524 100644
+--- a/apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx
++++ b/apps/web/src/components/chat/ThreadTelemetrySendKeys.tsx
+@@ -1,7 +1,7 @@
+ import { useAtomValue } from "@effect/atom-react";
+ import { T, useGT } from "gt-react";
+ 
+-import { composerRequiresModifier } from "../../composer-logic";
++import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
+ import { useClientSettings } from "../../hooks/useSettings";
+ import { formatShortcutLabel, shortcutLabelForCommand } from "../../keybindings";
+ import { primaryServerKeybindingsAtom } from "../../state/server";
+diff --git a/apps/web/src/components/chat/threadJumpGuard.ts b/apps/web/src/components/chat/threadJumpGuard.ts
+index a2fe80513f..82c3352462 100644
+--- a/apps/web/src/components/chat/threadJumpGuard.ts
++++ b/apps/web/src/components/chat/threadJumpGuard.ts
+@@ -2,11 +2,10 @@ import {
+   isPullRequestWatchTask,
+   type PendingBackgroundWorkTask,
+ } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+-import { msg } from "gt-react";
++import { getMessages, msg } from "gt-react";
+ import { useLayoutEffect, useRef } from "react";
+ 
+ import { useStableCallback } from "../../hooks/useStableCallback";
+-import { m } from "../../i18n/messages";
+ import { toastManager } from "../ui/toast";
+ 
+ /** A jump key pressed this soon after a turn ends was most likely aimed at the running turn. */
+@@ -72,7 +71,8 @@ const HOLD_REASONS = {
+ } as const;
+ 
+ /** Says why the send did not move on, so a jump shortcut that stays put is no surprise. */
+-export function announceThreadJumpHeld(hold: ThreadJumpHold): void {
++export async function announceThreadJumpHeld(hold: ThreadJumpHold): Promise<void> {
++  const m = await getMessages();
+   toastManager.add({
+     type: "info",
+     title: m(msg("Sent. Stayed in this thread.")),
 diff --git a/apps/web/src/components/composerInlineTokenPaste.test.ts b/apps/web/src/components/composerInlineTokenPaste.test.ts
 index fdb655ed50..b9d30fc34a 100644
 --- a/apps/web/src/components/composerInlineTokenPaste.test.ts
@@ -3858,78 +4847,228 @@ index fdb655ed50..b9d30fc34a 100644
      });
      expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
    });
-diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index 8613e064ee..d036601f02 100644
---- a/apps/web/src/components/desktopUpdate.logic.ts
-+++ b/apps/web/src/components/desktopUpdate.logic.ts
-@@ -209,7 +209,7 @@ export function getDesktopUpdateCardTitle(
-     state.notAppliedVersion !== getDesktopUpdateDownloadedVersion(state)
-   ) {
-     if (state.status === "available") return resolve(msg("Update ready to download"));
--    if (state.status === "downloaded") return resolve(msg("Update ready to install"));
-+    if (state.status === "downloaded") return resolve(msg("Update ready: Restart now"));
-   }
-   return getDesktopUpdateButtonTooltip(state, resolve);
- }
-diff --git a/apps/web/src/components/desktopUpdate.toast.tsx b/apps/web/src/components/desktopUpdate.toast.tsx
-index 5a2e36a972..2226fade46 100644
---- a/apps/web/src/components/desktopUpdate.toast.tsx
-+++ b/apps/web/src/components/desktopUpdate.toast.tsx
-@@ -1,5 +1,5 @@
- import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
--import { msg, T } from "gt-react";
-+import { msg, T, Var } from "gt-react";
- import { ArrowRightIcon } from "lucide-react";
+diff --git a/apps/web/src/components/desktopUpdate.logic.test.ts b/apps/web/src/components/desktopUpdate.logic.test.ts
+index f7a47a4788..3688d60365 100644
+--- a/apps/web/src/components/desktopUpdate.logic.test.ts
++++ b/apps/web/src/components/desktopUpdate.logic.test.ts
+@@ -2,15 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
+ import type { DesktopUpdateState } from "@t3tools/contracts";
  
  import {
-@@ -91,6 +91,45 @@ export function showModUpdateAvailableToast(
-   return () => toastManager.close(id);
- }
+-  formatUpdateBuildActivity,
+   getDesktopUpdateButtonTooltip,
+   getDesktopUpdateActionError,
+-  getModUpdateText,
+   installDesktopUpdate,
+-  isDesktopUpdateButtonDisabled,
+   resolveDesktopUpdateButtonAction,
+   resolveDesktopUpdateProgress,
+-  shouldAnnounceStartupModUpToDate,
+ } from "./desktopUpdate.logic";
  
-+/** A downloaded update: restart now, or leave it and it installs when the app is closed. */
-+export function showUpdateReadyToast(
-+  bridge: Pick<DesktopBridge, "installUpdate" | "onUpdateState">,
-+  version: string,
-+): () => void {
-+  if (modToastId !== null) toastManager.close(modToastId);
-+  const id = (modToastId = toastManager.add(
-+    stackedThreadToast({
-+      type: "success",
-+      title: m(msg("Update ready")),
-+      description: (
-+        <>
-+          <T>
-+            Version <Var>{version}</Var> installs when you close the app. Running tasks stop on restart.
-+          </T>
-+        </>
-+      ),
-+      timeout: 0,
-+      actionProps: {
-+        children: m(msg("Restart now")),
-+        onClick: () => {
-+          toastManager.close(id);
-+          void installDesktopUpdate(bridge, version).then((result) => {
-+            const error = getDesktopUpdateActionError(result);
-+            if (error !== null) {
-+              toastManager.add({
-+                type: "error",
-+                title: m(msg("Update failed")),
-+                description: error,
-+              });
-+            }
-+          });
-+        },
-+      },
-+    }),
-+  ));
-+  return () => toastManager.close(id);
-+}
-+
- /** The mod finished rebuilding for an update; one click installs it and reopens the mod. */
- export function showModUpdateReadyToast(
-   bridge: Pick<DesktopBridge, "installUpdate" | "onUpdateState">,
+ const baseState: DesktopUpdateState = {
+@@ -109,185 +105,20 @@ describe("desktop update button state", () => {
+   });
+ });
+ 
+-describe("the telemetry mod's update", () => {
+-  const downloaded: DesktopUpdateState = {
+-    ...baseState,
+-    status: "downloaded",
+-    availableVersion: "1.1.0",
+-    downloadedVersion: "1.1.0",
+-  };
+-
+-  it("holds the install while the mod builds, then offers it", () => {
+-    const preparing = {
+-      ...downloaded,
+-      mod: { phase: "preparing", version: "1.1.0", message: null },
+-    } as const;
+-    expect(resolveDesktopUpdateButtonAction(preparing)).toBe("install");
+-    expect(isDesktopUpdateButtonDisabled(preparing)).toBe(true);
+-    expect(getDesktopUpdateButtonTooltip(preparing)).toBe("Building the mod for T3 Code 1.1.0…");
+-
+-    const ready = { ...downloaded, mod: { ...preparing.mod, phase: "ready" } } as const;
+-    expect(isDesktopUpdateButtonDisabled(ready)).toBe(false);
+-    expect(getDesktopUpdateButtonTooltip(ready)).toBe(
+-      "Update 1.1.0 ready. Click to update and restart.",
+-    );
+-  });
+-
+-  it("says why a release is on hold and keeps re-check available", () => {
+-    const blocked = {
+-      ...downloaded,
+-      mod: {
+-        phase: "blocked",
+-        version: "1.1.0",
+-        message: "The patch no longer applies.",
+-        onHold: true,
+-      },
+-    } as const;
+-    expect(resolveDesktopUpdateButtonAction(blocked)).toBe("none");
+-    expect(isDesktopUpdateButtonDisabled(blocked)).toBe(true);
+-    expect(getDesktopUpdateButtonTooltip(blocked)).toBe(
+-      "T3 Code 1.1.0 is on hold until the mod supports it. Your current version keeps working. The patch no longer applies.",
+-    );
+-    expect(
+-      getDesktopUpdateButtonTooltip({
+-        ...downloaded,
+-        mod: { phase: "blocked", version: "1.1.0", message: "vp i failed (exit 1)." },
+-      }),
+-    ).toBe(
+-      "The mod could not be built for T3 Code 1.1.0. Your current version keeps working. vp i failed (exit 1).",
+-    );
++it("reports progress for checking and downloading only", () => {
++  expect(resolveDesktopUpdateProgress({ ...baseState, status: "checking" })).toEqual({
++    stage: "checking",
++    label: "Checking for updates…",
++    shortLabel: "Checking…",
++    percent: null,
+   });
+-
+-  it("offers a mod-only update with no release downloaded", () => {
+-    const modOnly = {
+-      ...baseState,
+-      status: "up-to-date",
+-      mod: { phase: "ready", version: "1.0.0", message: null },
+-    } as const;
+-    expect(resolveDesktopUpdateButtonAction(modOnly)).toBe("install");
+-    expect(getDesktopUpdateButtonTooltip(modOnly)).toBe("Mod update ready. Click to restart.");
+-  });
+-
+-  it("says waiting, not building, until the build slot is held", () => {
+-    const waiting = {
+-      ...baseState,
+-      mod: { phase: "preparing" as const, version: "1.2.3", message: null, waiting: true },
+-    };
+-    expect(resolveDesktopUpdateProgress(waiting)).toEqual({
+-      stage: "preparing",
+-      label: "Waiting for another update task…",
+-      shortLabel: "Waiting…",
+-      detail: null,
+-      percent: null,
+-      startedAt: null,
+-      lastActivityAt: null,
+-    });
+-    expect(getModUpdateText(waiting.mod, "1.2.0")).toBe(
+-      "Waiting for another update task to finish…",
+-    );
+-  });
+-
+-  it("reports progress for checking, downloading, and preparing mod updates", () => {
+-    expect(resolveDesktopUpdateProgress({ ...baseState, status: "checking" })).toEqual({
+-      stage: "checking",
+-      label: "Checking for updates…",
+-      shortLabel: "Checking…",
+-      detail: null,
+-      percent: null,
+-      startedAt: null,
+-      lastActivityAt: null,
+-    });
+-    expect(
+-      resolveDesktopUpdateProgress({ ...baseState, status: "downloading", downloadPercent: 42.9 }),
+-    ).toEqual({
+-      stage: "downloading",
+-      label: "Downloading update (42%)…",
+-      shortLabel: "Downloading 42%",
+-      detail: null,
+-      percent: 42,
+-      startedAt: null,
+-      lastActivityAt: null,
+-    });
+-    expect(
+-      resolveDesktopUpdateProgress({
+-        ...baseState,
+-        status: "up-to-date",
+-        mod: { phase: "preparing", version: "1.0.0", message: null },
+-      }),
+-    ).toEqual({
+-      stage: "preparing",
+-      label: "Building mod update…",
+-      shortLabel: "Building mod",
+-      detail: null,
+-      percent: null,
+-      startedAt: null,
+-      lastActivityAt: null,
+-    });
+-    expect(
+-      resolveDesktopUpdateProgress({
+-        ...baseState,
+-        status: "downloaded",
+-        mod: {
+-          phase: "preparing",
+-          version: "0.1.14",
+-          message: null,
+-          stage: "Building bundles",
+-          percent: 82,
+-          startedAt: "2026-12-06T10:00:00.000Z",
+-          lastActivityAt: "2026-12-06T10:01:12.000Z",
+-        },
+-      }),
+-    ).toEqual({
+-      stage: "preparing",
+-      label: "Building 0.1.14: Building bundles (82%)",
+-      shortLabel: "0.1.14 · 82%",
+-      detail: "Building bundles",
+-      percent: 82,
+-      startedAt: "2026-12-06T10:00:00.000Z",
+-      lastActivityAt: "2026-12-06T10:01:12.000Z",
+-    });
+-    expect(resolveDesktopUpdateProgress({ ...baseState, status: "up-to-date" })).toBeNull();
+-  });
+-
+-  it("formats elapsed build time and flags quiet periods after 60s without output", () => {
+-    const start = Date.parse("2026-12-06T10:00:00.000Z");
+-    expect(
+-      formatUpdateBuildActivity(
+-        {
+-          startedAt: "2026-12-06T10:00:00.000Z",
+-          lastActivityAt: "2026-12-06T10:00:40.000Z",
+-        },
+-        start + 45_000,
+-      ),
+-    ).toEqual({ elapsed: "45s", quiet: null, isQuiet: false });
+-
+-    expect(
+-      formatUpdateBuildActivity(
+-        {
+-          startedAt: "2026-12-06T10:00:00.000Z",
+-          lastActivityAt: "2026-12-06T10:00:10.000Z",
+-        },
+-        start + 75_000,
+-      ),
+-    ).toEqual({ elapsed: "1m 15s", quiet: "1m 05s", isQuiet: true });
+-  });
+-
+-  it("announces startup up-to-date only after both release and mod patch checks settle", () => {
+-    expect(shouldAnnounceStartupModUpToDate({ ...baseState, status: "up-to-date" })).toBe(false);
+-    expect(
+-      shouldAnnounceStartupModUpToDate({
+-        ...baseState,
+-        status: "up-to-date",
+-        modCheckedAt: "2026-12-02T06:00:00.000Z",
+-      }),
+-    ).toBe(true);
+-    expect(
+-      shouldAnnounceStartupModUpToDate({
+-        ...baseState,
+-        status: "up-to-date",
+-        modCheckedAt: "2026-12-02T06:00:00.000Z",
+-        mod: { phase: "ready", version: "1.0.0", message: null },
+-      }),
+-    ).toBe(false);
++  expect(
++    resolveDesktopUpdateProgress({ ...baseState, status: "downloading", downloadPercent: 42.9 }),
++  ).toEqual({
++    stage: "downloading",
++    label: "Downloading update (42%)…",
++    shortLabel: "Downloading 42%",
++    percent: 42,
+   });
++  expect(resolveDesktopUpdateProgress({ ...baseState, status: "up-to-date" })).toBeNull();
+ });
 diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
-index 07b9dad0bd..7ee47d5ed9 100644
+index 31277046d7..3bf607a264 100644
 --- a/apps/web/src/components/onboarding/WelcomePage.tsx
 +++ b/apps/web/src/components/onboarding/WelcomePage.tsx
 @@ -1,3 +1,4 @@
@@ -3937,7 +5076,7 @@ index 07b9dad0bd..7ee47d5ed9 100644
  import { useAuth } from "@clerk/react";
  import { useAtomValue } from "@effect/atom-react";
  import type {
-@@ -50,7 +51,6 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
+@@ -52,7 +53,6 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
  import { usePersistEnvironmentProviderInstanceMutation } from "../../hooks/useSettings";
  import { useCloudLinkState } from "../../cloud/cloudLinkState";
  import { hasCloudPublicConfig } from "../../cloud/publicConfig";
@@ -3945,15 +5084,20 @@ index 07b9dad0bd..7ee47d5ed9 100644
  import { workspaceAreaProps } from "../../lib/workspaceFocus";
  import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
  import { useT3ConnectAuthPrompt } from "../clerk/useT3ConnectAuthPrompt";
-@@ -90,7 +90,6 @@ import { readProjects, useProjects, waitForProject } from "../../state/entities"
- import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
- import {
-   managedInstanceLocks,
+@@ -90,11 +90,7 @@ import { newProjectId, randomUUID } from "../../lib/utils";
+ import { agentSessionImport } from "../../state/agentSessions";
+ import { readProjects, useProjects, waitForProject } from "../../state/entities";
+ import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
+-import {
+-  managedInstanceLocks,
 -  managedTelemetryOffMessage,
-   useManagedPolicy,
- } from "../../state/managedPolicy";
+-  useManagedPolicy,
+-} from "../../state/managedPolicy";
++import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
  import { appAtomRegistry } from "../../rpc/atomRegistry";
-@@ -419,41 +418,10 @@ function WelcomeHeadline({
+ import { useProjectScans } from "../../onboarding/useProjectScans";
+ import { projectEnvironment } from "../../state/projects";
+@@ -442,41 +438,10 @@ function WelcomeHeadline({
    );
  }
  
@@ -3998,18 +5142,19 @@ index 07b9dad0bd..7ee47d5ed9 100644
    );
  }
 diff --git a/apps/web/src/components/settings/AboutVersionTitle.tsx b/apps/web/src/components/settings/AboutVersionTitle.tsx
-index 2c69165192..94a071968a 100644
+index e33015b38d..f99665840d 100644
 --- a/apps/web/src/components/settings/AboutVersionTitle.tsx
 +++ b/apps/web/src/components/settings/AboutVersionTitle.tsx
-@@ -1,6 +1,6 @@
- import { msg, T, useGT } from "gt-react";
+@@ -1,7 +1,7 @@
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { msg, T, useGT, useMessages } from "gt-react";
  
 -import { APP_VERSION } from "../../branding";
 +import { APP_BASE_NAME, APP_VERSION } from "../../branding";
  import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
  import { InlineButton } from "../ui/button";
  import { stackedThreadToast, toastManager } from "../ui/toast";
-@@ -27,9 +27,7 @@ export function AboutVersionTitle() {
+@@ -29,9 +29,7 @@ export function AboutVersionTitle() {
  
    return (
      <span className="inline-flex items-baseline gap-2">
@@ -4045,10 +5190,10 @@ index be65c09e58..5bc6c368d9 100644
      await using _screen = await render(<Owner />);
  
 diff --git a/apps/web/src/components/settings/AddEnvironmentDialog.tsx b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
-index 2804aed875..6d3a2a75ff 100644
+index 2586f23026..ef07d6a029 100644
 --- a/apps/web/src/components/settings/AddEnvironmentDialog.tsx
 +++ b/apps/web/src/components/settings/AddEnvironmentDialog.tsx
-@@ -70,6 +70,8 @@ import {
+@@ -69,6 +69,8 @@ import {
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  
  const SSH_PROTOCOL_NAME = "SSH";
@@ -4057,7 +5202,7 @@ index 2804aed875..6d3a2a75ff 100644
  const EMPTY_DISCOVERED_SSH_HOSTS: ReadonlyArray<DesktopDiscoveredSshHost> = [];
  // known_hosts can list one host on several ports. Its own bracketed form keeps an IPv6
  // host's port separate from the address; no portless known_hosts entry has that form.
-@@ -705,7 +707,7 @@ export function AddEnvironmentDialog({
+@@ -712,7 +714,7 @@ export function AddEnvironmentDialog({
                  description: gt`Enter a backend host and pairing code.`,
                  icon: <ChevronsLeftRightEllipsisIcon aria-hidden className="size-4" />,
                })}
@@ -4066,110 +5211,11 @@ index 2804aed875..6d3a2a75ff 100644
                  ? renderConnectionModeCard({
                      mode: "ssh",
                      title: SSH_PROTOCOL_NAME,
-diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index e280544c9b..3e04017ead 100644
---- a/apps/web/src/components/settings/SettingsPanels.tsx
-+++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -1,3 +1,4 @@
-+import { UNOFFICIAL_FORK_NOTICE, UPSTREAM_BASE } from "@t3tools/shared/brandNotice";
- import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
- import { m as resolveMessage } from "~/i18n/messages";
- import { useAtomValue } from "@effect/atom-react";
-@@ -41,7 +42,6 @@ import * as Schema from "effect/Schema";
- import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
- import { AboutVersionTitle } from "./AboutVersionTitle";
- import { CliCommandSettingsRow } from "./CliCommandSettingsRow";
--import { MobileAppSettingsRow } from "./MobileAppSettingsRow";
- import {
-   canCheckForUpdate,
-   formatUpdateBuildActivity,
-@@ -77,7 +77,7 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
- import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
- import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
- import { useDesktopUpdateState } from "../../state/desktopUpdate";
--import { managedTelemetryOffMessage, usePrimaryManagedPolicy } from "../../state/managedPolicy";
-+import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
- import {
-   getTextGenerationModelOptionsByInstance,
-   resolveAppModelSelectionState,
-@@ -130,7 +130,7 @@ import {
-   SettingsRow,
-   SettingsSection,
- } from "./settingsLayout";
--import { useSearchableSetting } from "./settingsSearch";
-+import { UPDATE_TRACKS_SUPPORTED, useSearchableSetting } from "./settingsSearch";
- import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
- import { SUPPORTED_LOCALES } from "../../i18n/locales";
- import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
-@@ -413,7 +413,7 @@ function AboutVersionSection() {
-     ) : action === "download" || action === "install" ? (
-       gt`Update available.`
-     ) : (
--      (disabledReason ?? gt`Current version of the application.`)
-+      (disabledReason ?? gt`Based on ${{ upstream: UPSTREAM_BASE }}`)
-     );
- 
-   return (
-@@ -441,7 +441,7 @@ function AboutVersionSection() {
-           </Tooltip>
-         }
-       />
--      {hasDesktopBridge ? (
-+      {!UPDATE_TRACKS_SUPPORTED ? null : hasDesktopBridge ? (
-         <SettingsRow
-           {...setting("update-track")}
-           description={
-@@ -2778,11 +2778,9 @@ export function MaintenanceSettingsPanel() {
- export function AboutSettingsPanel() {
-   const setting = useSearchableSetting();
-   const gt = useGT();
--  const messages = useMessages();
-   const primaryPolicy = usePrimaryManagedPolicy();
-   // The Welcome page sets up this computer, so it needs one.
-   const primaryEnvironmentId = usePrimaryEnvironmentId();
--  const telemetryOff = managedTelemetryOffMessage(primaryPolicy, messages);
-   return (
-     <SettingsPageContainer>
-       <SettingsSection id="about" title={gt`App`}>
-@@ -2812,15 +2810,17 @@ export function AboutSettingsPanel() {
-             <SettingsRow
-               id={setting("app-version").id}
-               title={<AboutVersionTitle />}
--              description={gt`Current version of the application.`}
-+              description={gt`Based on ${{ upstream: UPSTREAM_BASE }}`}
-             />
-           </>
-         )}
--        <MobileAppSettingsRow />
-+        <p className="px-3 py-3 text-xs leading-relaxed text-muted-foreground sm:px-4">
-+          {UNOFFICIAL_FORK_NOTICE}
-+        </p>
-         {primaryEnvironmentId === null ? null : (
-           <SettingsRow
-             {...setting("welcome-page")}
--            description={gt`See your agents, import projects, and set up your phone.`}
-+            description={gt`See your agents and import projects.`}
-             control={
-               // The agents hash opens setup itself, past the first-run sign-in step.
-               <Button
-@@ -2838,11 +2838,7 @@ export function AboutSettingsPanel() {
-       <SettingsSection id="legal" title={gt`Legal`}>
-         <SettingsRow
-           {...setting("privacy-policy")}
--          description={
--            telemetryOff === undefined
--              ? gt`How we handle your data, including the pseudonymous product usage data T3 Code collects.`
--              : gt`How we handle your data. ${{ telemetryOff }}`
--          }
-+          description={gt`How we handle your data. Brew & Build sends no usage analytics.`}
-           control={
-             <Button
-               render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index 1b039e6b76..8014143acb 100644
+index abff0b9767..3b29c5865f 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -100,6 +100,9 @@ export interface SettingsSearchAvailability {
+@@ -101,6 +101,9 @@ export interface SettingsSearchAvailability {
    readonly hasMcpGatewayEnvironment?: boolean;
  }
  
@@ -4179,7 +5225,7 @@ index 1b039e6b76..8014143acb 100644
  export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
    "/settings/diagnostics": msg("Diagnostics"),
    "/settings/projects": msg("Projects"),
-@@ -1113,9 +1116,9 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1158,9 +1161,9 @@ const SETTINGS_SEARCH_ITEMS = [
    },
    {
      id: "app-version",
@@ -4191,7 +5237,7 @@ index 1b039e6b76..8014143acb 100644
    },
    {
      id: "update-track",
-@@ -1898,7 +1901,8 @@ export function settingsForThisPlatform(
+@@ -1949,7 +1952,8 @@ export function settingsForThisPlatform(
    return items.filter(
      (item) =>
        (isElectron || item.desktopOnly !== true) &&
@@ -4306,19 +5352,10 @@ index 0000000000..5e07d8bbec
 +  }
 +});
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index f0a905b18d..f041b21ce3 100644
+index 0d6d34636b..1a393fba1e 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-@@ -252,7 +252,7 @@ const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
- const DIMMED_PROJECT_ICON_CLASS_NAME =
-   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
- 
--function SidebarProviderStack(props: {
-+export function SidebarProviderStack(props: {
-   thread: SidebarThreadSummary;
-   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
- }) {
-@@ -288,15 +288,14 @@ function SidebarProviderStack(props: {
+@@ -308,15 +308,14 @@ export function SidebarProviderStack(props: {
          return (
            <ProviderInstanceIcon
              key={instanceId}
@@ -4337,126 +5374,194 @@ index f0a905b18d..f041b21ce3 100644
            />
          );
        })}
-diff --git a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
-index e3b2df64d6..2d57b7cba2 100644
---- a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
-+++ b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
-@@ -204,7 +204,7 @@ export function SidebarUpdateCapsule({
-                 <T>This app</T>
-               </span>
-               <Button size="xs" variant="outline" onClick={() => void onRestart()}>
--                <T>Restart to update</T>
-+                <T>Restart now</T>
-               </Button>
-             </div>
-           ) : null}
-diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index 1d60d9efe3..33ce7050bd 100644
---- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-+++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-@@ -46,6 +46,7 @@ import {
-   showModUpToDateToast,
-   showModUpdateAvailableToast,
-   showModUpdateReadyToast,
-+  showUpdateReadyToast,
- } from "../desktopUpdate.toast";
- import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
- import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
-@@ -241,6 +242,14 @@ function SidebarUpdateControl() {
-   const modOfferedMessage = state?.mod?.phase === "available" ? state.mod.message : null;
-   const currentVersion = state?.currentVersion ?? null;
-   const modUpToDateAtStartup = shouldAnnounceStartupModUpToDate(state);
-+  const readyVersion =
-+    state?.status === "downloaded" && state.mod === undefined ? state.downloadedVersion : null;
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop process finishes the download; the pop-up announces it once per version.
-+  useEffect(() => {
-+    const bridge = window.desktopBridge;
-+    if (readyVersion === null || !bridge) return;
-+    return showUpdateReadyToast(bridge, readyVersion);
-+  }, [readyVersion]);
-   const hasRealUpdate =
-     state?.status === "available" || state?.status === "downloaded" || state?.mod !== undefined;
-   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the desktop process finishes the mod's rebuild; the pop-up announces it once per version.
-@@ -635,7 +644,7 @@ function SidebarUpdateControl() {
-                   <span className="pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs tabular-nums @min-[7rem]/sidebar-update:block">
-                     {updateProgress.shortLabel}
-                   </span>
--                  <span className="pointer-events-none relative grid size-8 shrink-0 place-items-center text-brew">
-+                  <span className="pointer-events-none relative grid size-8 shrink-0 place-items-center pb-0.75 text-brew">
-                     {statusIcon}
-                   </span>
-                 </div>
-diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
-index 8ca8431ee0..632485cae1 100644
---- a/apps/web/src/components/usage/UsagePage.tsx
-+++ b/apps/web/src/components/usage/UsagePage.tsx
-@@ -47,7 +47,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
- import { isModelPickerOpen } from "../../modelPickerVisibility";
- import { shortcutLabelForCommand } from "../../keybindings";
- import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
--import { UsageProjectBreakdown } from "./UsageProjectBreakdown";
-+import { UsageProjectBreakdown, UsageWorkTimeMetrics } from "./UsageProjectBreakdown";
- import { useAtomCommand } from "../../state/use-atom-command";
- import {
-   enumerateDays,
-@@ -691,6 +691,17 @@ function UsageOverview({
-     ),
-     m,
-   );
-+  const workWindow = {
-+    environments: selectedEnvironments.filter((environment) => environment.canReadDiagnostics),
-+    sinceTime: shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString(),
-+    untilTime: shownWindow.untilTime,
-+    drivers:
-+      hiddenProviders.size === 0
-+        ? undefined
-+        : PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider)).map(
-+            (provider) => PROVIDER_PRESENTATION[provider].driverKind,
-+          ),
-+  };
-   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
-     shownHourly ? merged.hourly : merged.daily
-   ).toReversed();
-@@ -866,7 +877,7 @@ function UsageOverview({
-         <h2 className="text-sm font-medium text-foreground">
-           <T>Totals</T>
-         </h2>
--        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-3 lg:grid-cols-6">
-+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-4">
-           <Metric
-             loading={loadingPartial}
-             label={gt`Processed tokens`}
-@@ -897,6 +908,7 @@ function UsageOverview({
-             label={gt`Cache savings`}
-             value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
-           />
-+          <UsageWorkTimeMetrics {...workWindow} />
-         </dl>
-       </section>
+diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
+index 05a229e5b0..6f021252d5 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
+@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
+ import { page, userEvent } from "vite-plus/test/browser";
  
-@@ -959,21 +971,7 @@ function UsageOverview({
-         </div>
+ import "~/index.css";
+-import { act, render, stubGlobal } from "../../../test/render";
++import { render, stubGlobal } from "../../../test/render";
+ import { SidebarUpdatePill } from "./SidebarUpdatePill";
+ import type { UpdateEverythingRow } from "./updateEverything.logic";
  
-         {breakdown === "project" ? (
--          <UsageProjectBreakdown
--            drivers={
--              hiddenProviders.size === 0
--                ? undefined
--                : PROVIDER_ORDER.filter((provider) => !hiddenProviders.has(provider)).map(
--                    (provider) => PROVIDER_PRESENTATION[provider].driverKind,
--                  )
--            }
--            environments={selectedEnvironments.filter(
--              (environment) => environment.canReadDiagnostics,
--            )}
--            sinceTime={
--              shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString()
--            }
--          />
-+          <UsageProjectBreakdown {...workWindow} />
-         ) : breakdown === "model" ? (
-           <table className="w-full text-sm">
-             <thead>
+@@ -96,13 +96,6 @@ function setup(
+   mocks.rows = rows;
+ }
+ 
+-function publish(update: DesktopUpdateState | null) {
+-  return act(() => {
+-    mocks.update = update;
+-    mocks.notify();
+-  });
+-}
+-
+ describe("SidebarUpdatePill update everything", () => {
+   it("checks this app too when it has no update on offer", async () => {
+     const upToDate: DesktopUpdateState = {
+@@ -165,73 +158,7 @@ describe("SidebarUpdatePill update everything", () => {
+   });
+ });
+ 
+-describe("SidebarUpdatePill mod build progress and stall state", () => {
+-  it("renders a determinate amber progress bar with non-clipped version and transitions to stalled state", async () => {
+-    setup({
+-      ...nightlyUpdate([]),
+-      status: "downloaded",
+-      currentVersion: "0.1.13",
+-      availableVersion: "0.1.14",
+-      downloadedVersion: "0.1.14",
+-      mod: {
+-        phase: "preparing",
+-        version: "0.1.14",
+-        message: null,
+-        stage: "Building bundles",
+-        percent: 82,
+-        startedAt: "2026-12-06T10:00:00.000Z",
+-        lastActivityAt: "2026-12-06T10:00:30.000Z",
+-      },
+-    });
+-    const container = document.createElement("div");
+-    container.style.width = "220px";
+-    await using screen = await render(<SidebarUpdatePill />, { container });
+-
+-    const progress = screen.getByRole("progressbar");
+-    await expect.element(progress).toHaveAttribute("aria-valuenow", "82");
+-    await expect.element(screen.getByText("0.1.14 · 82%")).toBeVisible();
+-    const bar = screen.container.querySelector<HTMLElement>("[data-update-progress-bar]")!;
+-    expect(bar.style.width).toBe("82%");
+-
+-    await publish({
+-      ...nightlyUpdate([]),
+-      status: "downloaded",
+-      currentVersion: "0.1.13",
+-      availableVersion: "0.1.14",
+-      downloadedVersion: "0.1.14",
+-      mod: {
+-        phase: "blocked",
+-        version: "0.1.14",
+-        message: 'Build stalled after 5m without progress during "Building bundles".',
+-      },
+-    });
+-
+-    await expect.element(screen.getByRole("button", { name: /Build stalled/i })).toBeVisible();
+-    await expect.element(screen.getByText("Build stalled")).toBeVisible();
+-  });
+-
+-  it("uses an animated indeterminate shimmer bar when percentage is not yet reported", async () => {
+-    setup({
+-      ...nightlyUpdate([]),
+-      status: "downloaded",
+-      currentVersion: "0.1.13",
+-      availableVersion: "0.1.14",
+-      downloadedVersion: "0.1.14",
+-      mod: {
+-        phase: "preparing",
+-        version: "0.1.14",
+-        message: null,
+-      },
+-    });
+-    const container = document.createElement("div");
+-    container.style.width = "220px";
+-    await using screen = await render(<SidebarUpdatePill />, { container });
+-
+-    await expect.element(screen.getByText("Build 0.1.14")).toBeVisible();
+-    const bar = screen.container.querySelector<HTMLElement>("[data-update-progress-bar]")!;
+-    expect(bar.className).toContain("sidebar-update-indeterminate");
+-  });
+-
++describe("SidebarUpdatePill download progress", () => {
+   it("renders a determinate amber progress bar during Downloading", async () => {
+     setup({
+       ...nightlyUpdate([]),
+@@ -248,85 +175,4 @@ describe("SidebarUpdatePill mod build progress and stall state", () => {
+     const bar = screen.container.querySelector<HTMLElement>("[data-update-progress-bar]")!;
+     expect(bar.style.width).toBe("64%");
+   });
+-
+-  it("renders a calm on-hold pill when a newer upstream release is blocked and re-checks on click", async () => {
+-    const state: DesktopUpdateState = {
+-      ...nightlyUpdate([]),
+-      status: "downloaded",
+-      currentVersion: "0.1.13",
+-      availableVersion: "0.1.14",
+-      downloadedVersion: "0.1.14",
+-      mod: {
+-        phase: "blocked",
+-        version: "0.1.14",
+-        message: "The patch no longer applies to T3 Code 0.1.14.",
+-        onHold: true,
+-      },
+-    };
+-    setup(state);
+-    const checkForUpdate = vi.fn().mockResolvedValue({ checked: true, state });
+-    const prevBridge = window.desktopBridge;
+-    window.desktopBridge = {
+-      ...(prevBridge ?? ({} as NonNullable<typeof window.desktopBridge>)),
+-      checkForUpdate,
+-    };
+-    try {
+-      const container = document.createElement("div");
+-      container.style.width = "220px";
+-      await using screen = await render(<SidebarUpdatePill />, { container });
+-
+-      await expect.element(screen.getByText("0.1.14 on hold")).toBeVisible();
+-      const button = screen.getByRole("button", { name: /0\.1\.14 on hold/i });
+-      await expect.element(button).toBeVisible();
+-      expect(button.element().className).toContain("text-warning-foreground");
+-      expect(button.element().className).not.toContain("text-destructive");
+-
+-      await button.click();
+-      expect(checkForUpdate).toHaveBeenCalledTimes(1);
+-    } finally {
+-      if (prevBridge === undefined) {
+-        delete window.desktopBridge;
+-      } else {
+-        window.desktopBridge = prevBridge;
+-      }
+-    }
+-  });
+-
+-  it("renders Build failed, not on hold, when a newer release fails for any other reason", async () => {
+-    setup({
+-      ...nightlyUpdate([]),
+-      status: "downloaded",
+-      currentVersion: "0.1.13",
+-      availableVersion: "0.1.14",
+-      downloadedVersion: "0.1.14",
+-      mod: { phase: "blocked", version: "0.1.14", message: "vp i failed (exit 1)." },
+-    });
+-    const container = document.createElement("div");
+-    container.style.width = "220px";
+-    await using screen = await render(<SidebarUpdatePill />, { container });
+-
+-    await expect.element(screen.getByText("Build failed")).toBeVisible();
+-    const button = screen.getByRole("button", { name: /Build failed/i });
+-    expect(button.element().className).toContain("text-destructive");
+-  });
+-
+-  it("renders Build failed when a local mod rebuild for the current version is blocked", async () => {
+-    setup({
+-      ...nightlyUpdate([]),
+-      status: "up-to-date",
+-      currentVersion: "0.1.13",
+-      mod: {
+-        phase: "blocked",
+-        version: "0.1.13",
+-        message: "Build failed (exit code 1).",
+-      },
+-    });
+-    const container = document.createElement("div");
+-    container.style.width = "220px";
+-    await using screen = await render(<SidebarUpdatePill />, { container });
+-
+-    await expect.element(screen.getByText("Build failed")).toBeVisible();
+-    const button = screen.getByRole("button", { name: /Build failed/i });
+-    expect(button.element().className).toContain("text-destructive");
+-  });
+ });
 diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
 index bff887ea02..87b6523249 100644
 --- a/apps/web/src/components/usage/UsageProjectBreakdown.tsx
@@ -4814,150 +5919,206 @@ index 87d61c6aa6..08fa3c70f3 100644
  
      expect(
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
-index d5695508aa..f957ee3022 100644
+index 34964e2ec9..32318f3f21 100644
 --- a/apps/web/src/i18n/translations/de.json
 +++ b/apps/web/src/i18n/translations/de.json
-@@ -1,4 +1,8 @@
- {
+@@ -23842,5 +23842,9 @@
+   "db7510b9fd01d062": "Überschreibungen",
+   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
+   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
+-  "d474542c17ada902": "Überschreibung hinzufügen"
++  "d474542c17ada902": "Überschreibung hinzufügen",
 +  "6211f12c455fc68a": ["Basiert auf ", ["upstream"]],
 +  "797e1de9bb2deae5": "Sieh dir deine Agenten an und importiere Projekte.",
 +  "1bb0d3f7d7c21c65": "Wie wir mit deinen Daten umgehen. Brew & Build sendet keine Nutzungsanalysen.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Nebenchat",
-   "80b5e637e4e2b99b": "Kommentare müssen an einer Zeile innerhalb des Diffs verankert sein.",
-   "ee478f4526b4ca8f": "Thread",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/en.json b/apps/web/src/i18n/translations/en.json
-index 868b828c4f..4414fb0297 100644
+index a89059b1c6..22982621f2 100644
 --- a/apps/web/src/i18n/translations/en.json
 +++ b/apps/web/src/i18n/translations/en.json
-@@ -1,4 +1,8 @@
- {
+@@ -23463,5 +23463,9 @@
+   "db7510b9fd01d062": "Overrides",
+   "4b0d04596075e4c8": "Every repository uses the default account. Add an override to use another login for one owner or repository.",
+   "1c62629150f90c20": "All of this owner's repositories",
+-  "d474542c17ada902": "Add override"
++  "d474542c17ada902": "Add override",
 +  "6211f12c455fc68a": ["Based on ", ["upstream"]],
 +  "797e1de9bb2deae5": "See your agents and import projects.",
 +  "1bb0d3f7d7c21c65": "How we handle your data. Brew & Build sends no usage analytics.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Side chat",
-   "80b5e637e4e2b99b": "Comments must be anchored to a line within the diff.",
-   "ee478f4526b4ca8f": "Thread",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/es.json b/apps/web/src/i18n/translations/es.json
-index 91a6da805d..7512558d48 100644
+index f922f792d5..84e11fb3e5 100644
 --- a/apps/web/src/i18n/translations/es.json
 +++ b/apps/web/src/i18n/translations/es.json
-@@ -1,4 +1,8 @@
- {
+@@ -23771,5 +23771,9 @@
+   "db7510b9fd01d062": "Anulaciones",
+   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
+   "1c62629150f90c20": "Todos los repositorios de este propietario",
+-  "d474542c17ada902": "Añadir anulación"
++  "d474542c17ada902": "Añadir anulación",
 +  "6211f12c455fc68a": ["Basado en ", ["upstream"]],
 +  "797e1de9bb2deae5": "Consulta tus agentes e importa proyectos.",
 +  "1bb0d3f7d7c21c65": "Cómo tratamos tus datos. Brew & Build no envía analíticas de uso.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Chat lateral",
-   "80b5e637e4e2b99b": "Los comentarios deben estar vinculados a una línea dentro del diff.",
-   "ee478f4526b4ca8f": "Hilo",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/fr.json b/apps/web/src/i18n/translations/fr.json
-index 491244b3a5..fcb3c87789 100644
+index c5b41e4328..87a6465cef 100644
 --- a/apps/web/src/i18n/translations/fr.json
 +++ b/apps/web/src/i18n/translations/fr.json
-@@ -1,4 +1,8 @@
- {
+@@ -23879,5 +23879,9 @@
+   "db7510b9fd01d062": "Remplacements",
+   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
+   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
+-  "d474542c17ada902": "Ajouter un remplacement"
++  "d474542c17ada902": "Ajouter un remplacement",
 +  "6211f12c455fc68a": ["Basé sur ", ["upstream"]],
 +  "797e1de9bb2deae5": "Voyez vos agents et importez des projets.",
 +  "1bb0d3f7d7c21c65": "Comment nous traitons vos données. Brew & Build n’envoie aucune statistique d’utilisation.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Discussion annexe",
-   "80b5e637e4e2b99b": "Les commentaires doivent être rattachés à une ligne du diff.",
-   "ee478f4526b4ca8f": "Fil",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/ja.json b/apps/web/src/i18n/translations/ja.json
-index 912d1f6e02..a67dc5c023 100644
+index d9cad9478b..cba61dc8e2 100644
 --- a/apps/web/src/i18n/translations/ja.json
 +++ b/apps/web/src/i18n/translations/ja.json
-@@ -1,4 +1,8 @@
- {
+@@ -22697,5 +22697,9 @@
+   "db7510b9fd01d062": "上書き",
+   "4b0d04596075e4c8": "すべてのリポジトリでデフォルトのアカウントを使用します。オーナーやリポジトリごとに別のログインを使うには、上書きを追加してください。",
+   "1c62629150f90c20": "このオーナーのすべてのリポジトリ",
+-  "d474542c17ada902": "上書きを追加"
++  "d474542c17ada902": "上書きを追加",
 +  "6211f12c455fc68a": [["upstream"], " をベースにしています"],
 +  "797e1de9bb2deae5": "エージェントを確認し、プロジェクトをインポートします。",
 +  "1bb0d3f7d7c21c65": "データの取り扱いについて。Brew & Build は利用状況の分析データを送信しません。",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "サイドチャット",
-   "80b5e637e4e2b99b": "コメントは差分内の行に紐付ける必要があります。",
-   "ee478f4526b4ca8f": "スレッド",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/ko.json b/apps/web/src/i18n/translations/ko.json
-index 67590f70ea..5f865b77aa 100644
+index e262f8882a..bbe48f6731 100644
 --- a/apps/web/src/i18n/translations/ko.json
 +++ b/apps/web/src/i18n/translations/ko.json
-@@ -1,4 +1,8 @@
- {
+@@ -22516,5 +22516,9 @@
+   "db7510b9fd01d062": "재정의",
+   "4b0d04596075e4c8": "모든 저장소가 기본 계정을 사용합니다. 소유자나 저장소별로 다른 로그인을 사용하려면 재정의를 추가하세요.",
+   "1c62629150f90c20": "이 소유자의 모든 저장소",
+-  "d474542c17ada902": "재정의 추가"
++  "d474542c17ada902": "재정의 추가",
 +  "6211f12c455fc68a": [["upstream"], " 기반"],
 +  "797e1de9bb2deae5": "에이전트를 확인하고 프로젝트를 가져옵니다.",
 +  "1bb0d3f7d7c21c65": "데이터를 처리하는 방법입니다. Brew & Build는 사용 분석 데이터를 보내지 않습니다.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "사이드 채팅",
-   "80b5e637e4e2b99b": "댓글은 diff 내의 줄에 연결해야 합니다.",
-   "ee478f4526b4ca8f": "스레드",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/pl.json b/apps/web/src/i18n/translations/pl.json
-index d925c500b5..15c12d7ac0 100644
+index b73e59f554..3eb46ab835 100644
 --- a/apps/web/src/i18n/translations/pl.json
 +++ b/apps/web/src/i18n/translations/pl.json
-@@ -1,4 +1,8 @@
- {
+@@ -25474,5 +25474,9 @@
+   "db7510b9fd01d062": "Nadpisania",
+   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
+   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
+-  "d474542c17ada902": "Dodaj nadpisanie"
++  "d474542c17ada902": "Dodaj nadpisanie",
 +  "6211f12c455fc68a": ["Oparte na ", ["upstream"]],
 +  "797e1de9bb2deae5": "Zobacz swoje agenty i zaimportuj projekty.",
 +  "1bb0d3f7d7c21c65": "Jak przetwarzamy Twoje dane. Brew & Build nie wysyła analityki użycia.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Czat boczny",
-   "80b5e637e4e2b99b": "Komentarze muszą być przypisane do wiersza w diffie.",
-   "ee478f4526b4ca8f": "Wątek",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/pt-BR.json b/apps/web/src/i18n/translations/pt-BR.json
-index 99d5da89bb..e75abc0cf4 100644
+index 8efbd6f1fc..036d4d8517 100644
 --- a/apps/web/src/i18n/translations/pt-BR.json
 +++ b/apps/web/src/i18n/translations/pt-BR.json
-@@ -1,4 +1,8 @@
- {
+@@ -23780,5 +23780,9 @@
+   "db7510b9fd01d062": "Substituições",
+   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
+   "1c62629150f90c20": "Todos os repositórios deste proprietário",
+-  "d474542c17ada902": "Adicionar substituição"
++  "d474542c17ada902": "Adicionar substituição",
 +  "6211f12c455fc68a": ["Baseado no ", ["upstream"]],
 +  "797e1de9bb2deae5": "Veja seus agentes e importe projetos.",
 +  "1bb0d3f7d7c21c65": "Como tratamos seus dados. O Brew & Build não envia análises de uso.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Chat paralelo",
-   "80b5e637e4e2b99b": "Os comentários devem estar vinculados a uma linha dentro do diff.",
-   "ee478f4526b4ca8f": "Thread",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/ru.json b/apps/web/src/i18n/translations/ru.json
-index d1bdbc74eb..3ea88861f4 100644
+index 6e23e9bbe1..2bceadbc45 100644
 --- a/apps/web/src/i18n/translations/ru.json
 +++ b/apps/web/src/i18n/translations/ru.json
-@@ -1,4 +1,8 @@
- {
+@@ -25314,5 +25314,9 @@
+   "db7510b9fd01d062": "Переопределения",
+   "4b0d04596075e4c8": "Все репозитории используют аккаунт по умолчанию. Добавьте переопределение, чтобы использовать другой вход для владельца или репозитория.",
+   "1c62629150f90c20": "Все репозитории этого владельца",
+-  "d474542c17ada902": "Добавить переопределение"
++  "d474542c17ada902": "Добавить переопределение",
 +  "6211f12c455fc68a": ["Основано на ", ["upstream"]],
 +  "797e1de9bb2deae5": "Посмотрите своих агентов и импортируйте проекты.",
 +  "1bb0d3f7d7c21c65": "Как мы обращаемся с вашими данными. Brew & Build не отправляет аналитику использования.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Боковой чат",
-   "80b5e637e4e2b99b": "Комментарии должны быть привязаны к строке внутри diff.",
-   "ee478f4526b4ca8f": "Тред",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/sv.json b/apps/web/src/i18n/translations/sv.json
-index e2a657fa17..afd684b805 100644
+index 1262cce2af..96394da4b4 100644
 --- a/apps/web/src/i18n/translations/sv.json
 +++ b/apps/web/src/i18n/translations/sv.json
-@@ -1,4 +1,8 @@
- {
+@@ -23604,5 +23604,9 @@
+   "db7510b9fd01d062": "Åsidosättningar",
+   "4b0d04596075e4c8": "Alla repon använder standardkontot. Lägg till en åsidosättning för att använda en annan inloggning för en ägare eller ett repo.",
+   "1c62629150f90c20": "Alla repon som ägaren har",
+-  "d474542c17ada902": "Lägg till åsidosättning"
++  "d474542c17ada902": "Lägg till åsidosättning",
 +  "6211f12c455fc68a": ["Baserad på ", ["upstream"]],
 +  "797e1de9bb2deae5": "Se dina agenter och importera projekt.",
 +  "1bb0d3f7d7c21c65": "Så hanterar vi dina data. Brew & Build skickar ingen användningsanalys.",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "Sidochatt",
-   "80b5e637e4e2b99b": "Kommentarer måste förankras på en rad i diffen.",
-   "ee478f4526b4ca8f": "Tråd",
++  "3f11424ddcec455f": "Brew & Build"
+ }
 diff --git a/apps/web/src/i18n/translations/zh.json b/apps/web/src/i18n/translations/zh.json
-index 304e4f6728..b2a5fca9b5 100644
+index 0894dbe5e1..9119c4da38 100644
 --- a/apps/web/src/i18n/translations/zh.json
 +++ b/apps/web/src/i18n/translations/zh.json
-@@ -1,4 +1,8 @@
- {
+@@ -22128,5 +22128,9 @@
+   "db7510b9fd01d062": "覆盖",
+   "4b0d04596075e4c8": "所有仓库都使用默认账户。添加覆盖即可为某个所有者或仓库使用其他登录账户。",
+   "1c62629150f90c20": "此所有者的所有仓库",
+-  "d474542c17ada902": "添加覆盖"
++  "d474542c17ada902": "添加覆盖",
 +  "6211f12c455fc68a": ["基于 ", ["upstream"]],
 +  "797e1de9bb2deae5": "查看你的代理并导入项目。",
 +  "1bb0d3f7d7c21c65": "我们如何处理你的数据。Brew & Build 不会发送使用情况分析数据。",
-+  "3f11424ddcec455f": "Brew & Build",
-   "58340a699c9ec941": "侧聊",
-   "80b5e637e4e2b99b": "评论必须锚定到差异中的某一行。",
-   "ee478f4526b4ca8f": "会话",
++  "3f11424ddcec455f": "Brew & Build"
+ }
+diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
+index 2f3766b263..0ec46e39d9 100644
+--- a/apps/web/src/routes/__root.tsx
++++ b/apps/web/src/routes/__root.tsx
+@@ -48,7 +48,7 @@ import { Button } from "../components/ui/button";
+ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
+ import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
+ import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
+-import { ModUpdatingOverlay } from "../components/ModUpdatingOverlay";
++import { UpdatingOverlay } from "../components/UpdatingOverlay";
+ import { isElectron } from "../env";
+ import { useClientSettings } from "../hooks/useSettings";
+ import {
+@@ -162,7 +162,7 @@ function RootRouteView() {
+   return (
+     <ToastProvider>
+       <AnchoredToastProvider>
+-        <ModUpdatingOverlay />
++        <UpdatingOverlay />
+         {/* One tooltip for every trigger in the app: mounting a tooltip per trigger made opening a
+             thread, panel or message pay for tooltips nobody hovers. */}
+         <SharedTooltipProvider>
+diff --git a/docs/user/browser.md b/docs/user/browser.md
+index 4a9b5895dc..6f04bffc71 100644
+--- a/docs/user/browser.md
++++ b/docs/user/browser.md
+@@ -27,6 +27,6 @@ Configure defaults in **Settings → Browser**:
+ 
+ Agents can open tabs, navigate, click, type, inspect accessibility snapshots, and take screenshots using T3 Code's `preview_*` tools.
+ 
+-- Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts). When it is off, T3 Code also stops turning on [Claude in Chrome](./providers-claude.md#claude-in-chrome) automatically. Your own Claude in Chrome settings, such as `--chrome`, still apply.
++- Toggle **Settings → Browser → Agent browser access** (per environment or project override; takes effect when the next agent session starts). It does not affect [Claude in Chrome](./providers-claude.md#claude-in-chrome), which stays off unless you turn it on.
+ - **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
+ - **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.
 diff --git a/docs/user/composer.md b/docs/user/composer.md
-index 1bceac4658..9747603f3f 100644
+index 3c8e5873a9..b9e003d4ed 100644
 --- a/docs/user/composer.md
 +++ b/docs/user/composer.md
 @@ -5,7 +5,7 @@ Use the composer to send prompts, attach files, reference threads or pull reques
@@ -4969,6 +6130,28 @@ index 1bceac4658..9747603f3f 100644
  
  ## Formatting
  
+diff --git a/docs/user/providers-claude.md b/docs/user/providers-claude.md
+index bef5f84ca2..ed0935a70a 100644
+--- a/docs/user/providers-claude.md
++++ b/docs/user/providers-claude.md
+@@ -51,13 +51,12 @@ Add a second Claude instance in **Settings → Providers** (or **Add Claude acco
+ 
+ ## Claude in Chrome
+ 
+-When the [Claude in Chrome extension](https://code.claude.com/docs/en/chrome) is installed in a common Chrome, Edge, Brave, or other Chromium browser profile on the machine that runs Claude, new Claude sessions start with Claude in Chrome on. Ask Claude to use your browser when a task needs your signed-in sites. Claude still uses T3 Code's own browser for normal preview work.
++[Claude in Chrome](https://code.claude.com/docs/en/chrome) lets Claude act in your own browser, with your signed-in sites. It is off in T3 Code, even when the extension is installed or Claude Code has it **Enabled by default**. Claude uses T3 Code's own browser instead.
+ 
+ - You need a direct Anthropic `/login` plan. The extension must be on and signed in to the same Claude account. Claude Code keeps Chrome off for API keys, `setup-token`, Bedrock/Vertex, WSL, and organizations that block it. The first connection can ask you to restart your browser.
+-- T3 Code looks for the extension only on the machine that runs Claude. Claude Code picks the browser it connects to.
+-- If T3 Code does not find your browser profile, add `--chrome` to **Launch arguments**.
+-- To turn it off, add `--no-chrome` to **Launch arguments**. You can also set `CLAUDE_CODE_ENABLE_CFC=0` in the instance's **Environment → Variables** or in your user or managed Claude settings. Or turn off **Enabled by default** in Claude Code's `/chrome` menu.
+-- Turning off **Settings → Browser → Agent browser access** only stops T3 Code from turning it on automatically. Your explicit Claude in Chrome settings still apply. Project settings cannot turn it on.
++- Claude Code picks the browser it connects to, on the machine that runs Claude.
++- To turn it on, add `--chrome` to **Launch arguments**, or set `CLAUDE_CODE_ENABLE_CFC=1` in the instance's **Environment → Variables**. Your user or managed Claude settings can set that variable too.
++- **Settings → Browser → Agent browser access** covers only T3 Code's own browser. Project settings cannot turn on Claude in Chrome.
+ - Claude acts on sites under your normal Claude permissions. Your permission mode and rules decide when it asks first.
+ 
+ ## OpenRouter and local routers
 diff --git a/docs/user/usage.md b/docs/user/usage.md
 index b0ee446e94..ffe6d99c97 100644
 --- a/docs/user/usage.md
@@ -4992,10 +6175,65 @@ index 59a6182034..be27cb958d 100644
  const textEncoder = new TextEncoder();
  
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 25e2a4bf4c..ff02a2db6a 100644
+index 7d4ec66479..356771cee4 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -697,6 +697,8 @@ export interface DesktopPreviewOpenLinkEvent {
+@@ -302,34 +302,6 @@ export interface DesktopUpdateState {
+   channelBlockedByPolicy?: true;
+   /** The check failed only because this build's track differs from the saved `channel`. */
+   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
+-  /** The telemetry mod's rebuild for `version`; set only when the app runs as the mod. */
+-  mod?: DesktopModUpdate;
+-  /** ISO time the telemetry mod last finished checking for a local patch update. */
+-  modCheckedAt?: string;
+-}
+-
+-/**
+- * The mod builds itself for an update before it installs, once asked to: `available` waits for
+- * that. `preparing` holds the install, `blocked` keeps the current version (with why), and
+- * `ready` installs and reopens the mod.
+- * A `version` equal to the running one is a mod-only update.
+- */
+-export interface DesktopModUpdate {
+-  readonly phase: "available" | "preparing" | "ready" | "blocked";
+-  readonly version: string;
+-  readonly message: string | null;
+-  /** Blocked only because the patch does not fit `version` yet: a wait for the mod, not a failure. */
+-  readonly onHold?: boolean;
+-  /** Preparing, but another update task holds the single build slot; nothing is building yet. */
+-  readonly waiting?: boolean;
+-  /** Current build stage reported by `t3-mod prepare`, when preparing. */
+-  readonly stage?: string | null;
+-  /** Estimated 0–100 progress across build stages, or `null` when indeterminate. */
+-  readonly percent?: number | null;
+-  /** ISO timestamp when the build started. */
+-  readonly startedAt?: string | null;
+-  /** ISO timestamp of the latest output received from the build worker. */
+-  readonly lastActivityAt?: string | null;
+ }
+ 
+ export interface DesktopUpdateReleaseNote {
+@@ -375,19 +347,6 @@ export const DesktopUpdateStateSchema = Schema.Struct({
+   notAppliedVersion: Schema.optionalKey(Schema.String),
+   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
+   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
+-  mod: Schema.optionalKey(
+-    Schema.Struct({
+-      phase: Schema.Literals(["available", "preparing", "ready", "blocked"]),
+-      version: Schema.String,
+-      message: Schema.NullOr(Schema.String),
+-      onHold: Schema.optionalKey(Schema.Boolean),
+-      stage: Schema.optionalKey(Schema.NullOr(Schema.String)),
+-      percent: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+-      startedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+-      lastActivityAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+-    }),
+-  ),
+-  modCheckedAt: Schema.optionalKey(Schema.String),
+ });
+ 
+ export const DesktopCliCommandStateSchema = Schema.Struct({
+@@ -702,6 +661,8 @@ export interface DesktopPreviewOpenLinkEvent {
    tabId: string;
    url: string;
    background: boolean;
@@ -5055,10 +6293,10 @@ index a1c3c0ba47..b60db7bcad 100644
  export type WorkUsageReport = typeof WorkUsageReport.Type;
  
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index fd11909a11..5f9f691370 100644
+index f442f9fc05..91446de508 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -512,6 +512,10 @@
+@@ -550,6 +550,10 @@
        "types": "./src/claudeCompaction.ts",
        "import": "./src/claudeCompaction.ts"
      },
@@ -5104,10 +6342,10 @@ index 84e48c4205..6fffee0a7e 100644
        url.pathname !== "/codex" ||
        url.username ||
 diff --git a/packages/shared/src/composerContextReferences.test.ts b/packages/shared/src/composerContextReferences.test.ts
-index 51efc098c1..709af269c7 100644
+index c4eabb10ee..0f218e87bc 100644
 --- a/packages/shared/src/composerContextReferences.test.ts
 +++ b/packages/shared/src/composerContextReferences.test.ts
-@@ -511,9 +511,9 @@ describe("threadLinkContextReferences", () => {
+@@ -518,9 +518,9 @@ describe("threadLinkContextReferences", () => {
    it("makes a chip of a copied link, a v2 link, and a labeled link, titled here", () => {
      const pasted = threadLinkContextReferences(
        [
@@ -5183,7 +6421,7 @@ index 93f6e471ab..cec22bb4c7 100644
      } finally {
        URL.canParse = canParse;
 diff --git a/packages/shared/src/promptLinks.ts b/packages/shared/src/promptLinks.ts
-index 988f2014df..9a549fc352 100644
+index 7c6d3413ef..6e46fddd05 100644
 --- a/packages/shared/src/promptLinks.ts
 +++ b/packages/shared/src/promptLinks.ts
 @@ -230,7 +230,7 @@ export function buildNewThreadLink(input: {
@@ -5233,10 +6471,10 @@ index 69439feddf..ff959c5daf 100644
  
  export const readHashParams = (url: URL): URLSearchParams =>
 diff --git a/packages/shared/src/threadLinks.test.ts b/packages/shared/src/threadLinks.test.ts
-index f1c381071a..4f2608840e 100644
+index 539cb848ea..b7232045ab 100644
 --- a/packages/shared/src/threadLinks.test.ts
 +++ b/packages/shared/src/threadLinks.test.ts
-@@ -295,7 +295,9 @@ describe("hosted thread links", () => {
+@@ -301,7 +301,9 @@ describe("hosted thread links", () => {
    it("escapes every id character a sentence or path could claim, and reads it back", () => {
      const thread = ref("env.1", "thread:delegated/mcp%3A1.");
      const link = hostedThreadLink(thread);
@@ -5247,7 +6485,7 @@ index f1c381071a..4f2608840e 100644
      expect(parseThreadLinkHref(link)).toEqual({ ...thread, hosted: true });
      expect(hostedThreadLink(thread, "https://preview.t3.codes/")).toMatch(
        /^https:\/\/preview\.t3\.codes\/threads\//,
-@@ -303,7 +305,7 @@ describe("hosted thread links", () => {
+@@ -309,7 +311,7 @@ describe("hosted thread links", () => {
  
      const literal = ref("local", "task%3A1");
      const literalUrl = hostedThreadLink(literal);
@@ -5256,7 +6494,7 @@ index f1c381071a..4f2608840e 100644
      expect(threadLinkCandidates(parseThreadLinkHref(literalUrl)!, local)).toEqual([literal]);
      expect(threadLinkRefs(literalUrl, local)).toEqual([literal]);
      expect(relabelThreadLinks(literalUrl, local, titlesIn({ local: { "task:1": "Other" } }))).toBe(
-@@ -319,19 +321,23 @@ describe("hosted thread links", () => {
+@@ -325,19 +327,23 @@ describe("hosted thread links", () => {
    });
  
    it("reads only a bare thread path on the hosted app", () => {
@@ -5287,7 +6525,7 @@ index f1c381071a..4f2608840e 100644
      expect(parseThreadLinkHref("https://evil.test/threads/env-1/thread-1")).toBeNull();
    });
  
-@@ -340,23 +346,23 @@ describe("hosted thread links", () => {
+@@ -346,23 +352,23 @@ describe("hosted thread links", () => {
      expect(
        relabelThreadLinks(
          [
@@ -5328,7 +6566,7 @@ index f1c381071a..4f2608840e 100644
          ].join("\n"),
          local,
          title,
-@@ -367,35 +373,35 @@ describe("hosted thread links", () => {
+@@ -373,35 +379,35 @@ describe("hosted thread links", () => {
          "See [Dotted](t3-thread://v2/local/task.foo).",
          "Did you check [There](t3-thread://v2/there/t1)?",
          "([There](t3-thread://v2/there/t1)?)",
@@ -5383,10 +6621,10 @@ index f1c381071a..4f2608840e 100644
    });
  });
 diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
-index 300b6986f0..2c0a28ab37 100644
+index 51b95565d4..2dbfcefe19 100644
 --- a/pnpm-lock.yaml
 +++ b/pnpm-lock.yaml
-@@ -572,6 +572,9 @@ importers:
+@@ -576,6 +576,9 @@ importers:
        tldts:
          specifier: 'catalog:'
          version: 7.4.2
@@ -5396,7 +6634,7 @@ index 300b6986f0..2c0a28ab37 100644
      devDependencies:
        '@effect/vitest':
          specifier: 4.2.0
-@@ -5704,6 +5707,9 @@ packages:
+@@ -5869,6 +5872,9 @@ packages:
        '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
        '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
  
@@ -5406,7 +6644,7 @@ index 300b6986f0..2c0a28ab37 100644
    '@noble/ciphers@2.4.0':
      resolution: {integrity: sha512-AnjFn0Jv92laAkvMrghlFZq4qQCIN/4DxFV/eooqtC2YTjB7kBeLMS2T9KJX4Dn+ZVXLOwK0lSgqDtx9gvxtiw==}
      engines: {node: '>= 20.19.0'}
-@@ -14592,6 +14598,10 @@ packages:
+@@ -14844,6 +14850,10 @@ packages:
      resolution: {integrity: sha512-BNGbWLfd0eUPabhkXUVm0j8uuvREyTh5ovRa/dyow/BqAbZJyC+5fU+IzQOzmAKzYqYRAISoRhdQr3eIZ/PXqg==}
      engines: {node: '>= 0.8'}
  
@@ -5417,7 +6655,7 @@ index 300b6986f0..2c0a28ab37 100644
    verkit@0.4.1:
      resolution: {integrity: sha512-mMVzj0TXExtVdlDEq+Mzp0eyOuyznNpFobNM3uAqe3HVm/Ps2c+u17BligMkZjZCA6EiXpoon8iRTer3iu40SQ==}
      engines: {node: '>=18.12.0'}
-@@ -18007,6 +18017,8 @@ snapshots:
+@@ -18390,6 +18400,8 @@ snapshots:
        '@tybys/wasm-util': 0.10.4
      optional: true
  
@@ -5426,7 +6664,7 @@ index 300b6986f0..2c0a28ab37 100644
    '@noble/ciphers@2.4.0': {}
  
    '@noble/curves@1.9.1':
-@@ -27810,6 +27822,10 @@ snapshots:
+@@ -28222,6 +28234,10 @@ snapshots:
  
    vary@1.1.2: {}
  
@@ -5438,10 +6676,10 @@ index 300b6986f0..2c0a28ab37 100644
  
    vfile-location@5.0.3:
 diff --git a/scripts/build-desktop-artifact.ts b/scripts/build-desktop-artifact.ts
-index cc556e77b6..902bc86cfc 100644
+index c2668e68dd..7928cbcda8 100644
 --- a/scripts/build-desktop-artifact.ts
 +++ b/scripts/build-desktop-artifact.ts
-@@ -63,7 +63,7 @@ import { Command, Flag } from "effect/cli";
+@@ -65,7 +65,7 @@ import { Command, Flag } from "effect/cli";
  import { ChildProcess, ChildProcessSpawner } from "effect/process";
  
  const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
@@ -5450,7 +6688,7 @@ index cc556e77b6..902bc86cfc 100644
  const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
  
  const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
-@@ -2855,7 +2855,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+@@ -2928,7 +2928,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
      afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
      appId: DESKTOP_APP_ID,
      productName: resolveDesktopProductName(version),
@@ -5460,7 +6698,7 @@ index cc556e77b6..902bc86cfc 100644
      electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
      // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
      // binary as Node, and that mode still accepts inspector flags.
-@@ -2866,6 +2867,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+@@ -2939,6 +2940,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
      },
      files: [
        ...DESKTOP_FILE_EXCLUSIONS,
@@ -5471,7 +6709,7 @@ index cc556e77b6..902bc86cfc 100644
        ...(platform === "mac"
          ? resolveMacFileExclusions(arch)
          : platform === "linux"
-@@ -4119,7 +4124,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
+@@ -4195,7 +4200,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
        ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
        : undefined;
    const stagePackageJson: StagePackageJson = {
@@ -5480,7 +6718,7 @@ index cc556e77b6..902bc86cfc 100644
      version: appVersion,
      buildVersion: appVersion,
      t3codeCommitHash: commitHash,
-@@ -4128,10 +4133,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
+@@ -4204,10 +4209,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
      private: true,
      packageManager: rootPackageJson.packageManager,
      description:
@@ -5495,10 +6733,10 @@ index cc556e77b6..902bc86cfc 100644
      build: yield* createBuildConfig(
        options.platform,
 diff --git a/scripts/lib/desktop-external-packages.ts b/scripts/lib/desktop-external-packages.ts
-index 68af7f3251..3beccfb6bf 100644
+index bdfdc7e665..0ebda64b89 100644
 --- a/scripts/lib/desktop-external-packages.ts
 +++ b/scripts/lib/desktop-external-packages.ts
-@@ -8,6 +8,8 @@ const DESKTOP_RUNTIME_EXTERNAL_PREFIXES = [
+@@ -10,6 +10,8 @@ const DESKTOP_RUNTIME_EXTERNAL_PREFIXES = [
    "@yuuang/",
    // Playwright reads its runtime bundle/driver from disk; inlining cannot replace those files.
    "playwright-core",
@@ -5526,7 +6764,7 @@ index b094958628..acac80cdc3 100644
    if (process.env.T3CODE_DESKTOP_UNTRUSTED_BUNDLE === "true") {
      console.log("[server-compile-cache] Skipping untrusted bundle");
 diff --git a/third-party-licenses.config.json b/third-party-licenses.config.json
-index 419a2892d8..7cba9143bf 100644
+index 449c80ac45..768fa1e359 100644
 --- a/third-party-licenses.config.json
 +++ b/third-party-licenses.config.json
 @@ -811,6 +811,10 @@

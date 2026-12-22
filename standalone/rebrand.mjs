@@ -112,7 +112,7 @@ edit("apps/server/src/cloud/servicePreflight.ts", /install this exact CLI: \\`cu
 // Links that only make sense on our repository.
 for (const file of [
   "apps/desktop/src/app/DesktopStartupRecovery.ts",
-  "apps/web/src/components/GitHubStarPrompt.tsx",
+  "packages/client-runtime/src/githubStarPrompt.ts",
   "apps/web/src/components/desktopUpdate.logic.ts",
   "apps/web/src/lib/bootError.ts",
   "apps/server/src/triage/triagePrompt.ts",

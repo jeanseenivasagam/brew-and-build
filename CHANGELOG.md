@@ -4,6 +4,27 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.3.0 (2026-12-22)
+
+Now built from T3 Code 0.1.17 (it was 0.1.16), with more than 2,000 fixes and speed-ups from the T3 Code project.
+
+**Before you update:** the first start upgrades your thread database, and 1.2.5 may not be able to read it afterwards. If you want a way back, close the app and copy `%USERPROFILE%\.brewandbuild` somewhere safe first.
+
+### Added
+- **Fork from the message box.** Type `/fork` to start a new thread from the last finished reply.
+- **Record audio** in the message box, for models that can listen to it.
+- **Safer pasted keys.** When you paste text with API keys in it, the app can store them in a private file, one by one or all together, instead of sending them in your message.
+- **Pick a GitHub account** per owner or repository when you are signed in to more than one.
+- **Broadcast mode (beta)** hides sensitive details while you share your screen. It is in **Settings > Labs**.
+- **Database upgrade progress** on the start screen, if an upgrade takes a while.
+
+### Changed
+- **Claude in Chrome stays off unless you ask for it.** T3 Code 0.1.17 can turn it on by itself when the Chrome extension is installed. Brew & Build does not, so agents never use your signed-in browser on their own. To turn it on, add `--chrome` to the launch arguments of a Claude provider in **Settings > Providers**.
+- **Usage limits in the thread details** are grouped by provider, and each group folds away.
+
+### Removed
+- The last parts of the old mod updater. The app's own updates, the progress ring and **Restart now** work as before.
+
 ## 1.2.5 (2026-12-22)
 
 ### Fixed
