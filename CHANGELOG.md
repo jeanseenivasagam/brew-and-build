@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.2.4 (2026-12-22)
+
+### Added
+- **Paste original.** When a long paste turns into a `pasted-text.txt` attachment, a **Paste original** button beside it puts the full text back in the message box so you can edit it. Ctrl+Z brings the attachment back. The button is hidden after an app restart and for text over 120,000 bytes.
+
+### Changed
+- **Long pastes collapse sooner.** Pasted text of 4 KB or more now becomes an attachment (it was 32 KB). Use Ctrl+Shift+V to paste it inline instead.
+- **Pasted images stay in the thumbnail row.** Pasting an image after typing no longer also adds an `image.png` chip inside your text. Other files keep their chips.
+
 ## 1.2.3 (2026-12-19)
 
 ### Fixed
