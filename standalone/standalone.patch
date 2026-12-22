@@ -682,7 +682,7 @@ index b7e77c1aa8..2ff364690a 100644
    return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
 diff --git a/apps/desktop/src/electron/VelopackUpdater.ts b/apps/desktop/src/electron/VelopackUpdater.ts
 new file mode 100644
-index 0000000000..73a3414f41
+index 0000000000..3c02e66cdc
 --- /dev/null
 +++ b/apps/desktop/src/electron/VelopackUpdater.ts
 @@ -0,0 +1,132 @@
@@ -730,7 +730,7 @@ index 0000000000..73a3414f41
 +  if (hooked) return;
 +  hooked = true;
 +  const relaunch = Electron.app.relaunch.bind(Electron.app);
-+  // A relaunch starts the app again at once; Velopack then applies the update at that start.
++  // A relaunch starts the app again at once; standaloneStartup then applies the update at that start.
 +  Electron.app.relaunch = (options) => {
 +    relaunching = true;
 +    relaunch(options);
@@ -840,6 +840,99 @@ index 3cee374667..ac3dfc1422 100644
    ElectronWindow.layer,
    DesktopIpc.layer(Electron.ipcMain).pipe(Layer.provide(ElectronWindow.layer)),
  );
+diff --git a/apps/desktop/src/pendingUpdate.test.ts b/apps/desktop/src/pendingUpdate.test.ts
+new file mode 100644
+index 0000000000..27a94eaefb
+--- /dev/null
++++ b/apps/desktop/src/pendingUpdate.test.ts
+@@ -0,0 +1,46 @@
++import type { VelopackAsset } from "velopack";
++import { expect, it } from "vite-plus/test";
++
++import { applyPendingUpdateOnLock } from "./pendingUpdate.ts";
++
++const update = { Version: "1.2.5" } as VelopackAsset;
++
++function start(input: { first?: boolean; pending?: VelopackAsset | null; broken?: boolean }) {
++  const calls: Array<unknown> = [];
++  const app = {
++    requestSingleInstanceLock: () => input.first ?? true,
++    exit: (code?: number) => void calls.push(["exit", code]),
++  };
++  applyPendingUpdateOnLock(
++    app,
++    () => ({
++      getUpdatePendingRestart: () => (input.pending === undefined ? update : input.pending),
++      waitExitThenApplyUpdate: (...args) => {
++        if (input.broken) throw new Error("no Update.exe");
++        calls.push(["apply", ...args]);
++      },
++    }),
++    ["brewandbuild://link"],
++  );
++  expect(calls).toEqual([]);
++  return { opens: app.requestSingleInstanceLock(), calls };
++}
++
++it("applies a pending update silently and reopens with the same arguments", () => {
++  expect(start({})).toEqual({
++    opens: false,
++    calls: [
++      ["apply", update, true, true, ["brewandbuild://link"]],
++      ["exit", 0],
++    ],
++  });
++});
++
++it("leaves a running copy alone when the app is opened a second time", () => {
++  expect(start({ first: false })).toEqual({ opens: false, calls: [] });
++});
++
++it("opens normally with nothing pending, or when the updater cannot start", () => {
++  expect(start({ pending: null })).toEqual({ opens: true, calls: [] });
++  expect(start({ broken: true })).toEqual({ opens: true, calls: [] });
++});
+diff --git a/apps/desktop/src/pendingUpdate.ts b/apps/desktop/src/pendingUpdate.ts
+new file mode 100644
+index 0000000000..a0bd397652
+--- /dev/null
++++ b/apps/desktop/src/pendingUpdate.ts
+@@ -0,0 +1,35 @@
++/**
++ * Installs an update that was downloaded but not applied yet, such as when the app is reopened right
++ * after closing. Velopack can do this itself, but only with its own progress window, and without
++ * checking for a running copy, which it would then close.
++ * @module pendingUpdate
++ */
++import type { UpdateManager } from "velopack";
++
++interface App {
++  requestSingleInstanceLock: (data?: Record<string, unknown>) => boolean;
++  readonly exit: (code?: number) => void;
++}
++
++/** Applies the update once this process holds the app's instance lock, so no other copy is open. */
++export function applyPendingUpdateOnLock(
++  app: App,
++  createManager: () => Pick<UpdateManager, "getUpdatePendingRestart" | "waitExitThenApplyUpdate">,
++  args: ReadonlyArray<string>,
++): void {
++  const requestLock = app.requestSingleInstanceLock.bind(app);
++  app.requestSingleInstanceLock = (data) => {
++    if (!requestLock(data)) return false;
++    try {
++      const manager = createManager();
++      const pending = manager.getUpdatePendingRestart();
++      if (!pending) return true;
++      manager.waitExitThenApplyUpdate(pending, true, true, [...args]);
++    } catch {
++      // Not an installed copy, or the updater did not start: open the version that is here.
++      return true;
++    }
++    app.exit(0);
++    return false;
++  };
++}
 diff --git a/apps/desktop/src/preview/BrowserSession.test.ts b/apps/desktop/src/preview/BrowserSession.test.ts
 index 7bfdcc1887..2bd8596661 100644
 --- a/apps/desktop/src/preview/BrowserSession.test.ts
@@ -1355,10 +1448,10 @@ index 0000000000..ffe5124fc4
 +}
 diff --git a/apps/desktop/src/standaloneStartup.ts b/apps/desktop/src/standaloneStartup.ts
 new file mode 100644
-index 0000000000..6062a3ee9c
+index 0000000000..041b84134b
 --- /dev/null
 +++ b/apps/desktop/src/standaloneStartup.ts
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,79 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
 +/**
 + * Everything Brew & Build does before the app proper loads.
@@ -1367,8 +1460,9 @@ index 0000000000..6062a3ee9c
 +import * as Electron from "electron";
 +import * as NodeFS from "node:fs";
 +import * as NodePath from "node:path";
-+import { VelopackApp } from "velopack";
++import { UpdateManager, VelopackApp } from "velopack";
 +
++import { applyPendingUpdateOnLock } from "./pendingUpdate.ts";
 +import { needsImport, runImport } from "./standaloneImport.ts";
 +
 +/**
@@ -1414,12 +1508,26 @@ index 0000000000..6062a3ee9c
 +
 +/** True when the normal app should load in this process. */
 +export function startStandalone(): boolean {
++  let restartedByUpdater = false;
 +  // Install, update and uninstall launches are handled here and exit.
-+  VelopackApp.build().run();
++  VelopackApp.build()
++    .setAutoApplyOnStartup(false)
++    .onRestarted(() => {
++      restartedByUpdater = true;
++    })
++    .run();
 +  renameRootLauncher(process.execPath);
 +  removeInternalNameShortcut(process.execPath, Electron.app.getPath("appData"));
 +  dropInheritedSettings(process.env);
-+  if (!needsImport()) return true;
++  if (!needsImport()) {
++    // After a failed install the updater opens the old version; trying again would never end.
++    if (!restartedByUpdater) {
++      // The address is never contacted: finding and applying a downloaded update is all local.
++      const manager = () => new UpdateManager("https://localhost");
++      applyPendingUpdateOnLock(Electron.app, manager, process.argv.slice(1));
++    }
++    return true;
++  }
 +  void runImport(Electron);
 +  return false;
 +}
@@ -4129,6 +4237,106 @@ index 35a6f78069..4f67f4c592 100644
      </span>
    );
  }
+diff --git a/apps/web/src/components/sidebar/SidebarProviderStack.browser.test.tsx b/apps/web/src/components/sidebar/SidebarProviderStack.browser.test.tsx
+new file mode 100644
+index 0000000000..5e07d8bbec
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarProviderStack.browser.test.tsx
+@@ -0,0 +1,62 @@
++import appCss from "../../index.css?inline";
++import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
++import { expect, it } from "vite-plus/test";
++import { render } from "../../../test/render";
++
++import { makeThreadFixture } from "../../test-fixtures";
++import { SidebarProviderStack, type SidebarProviderEntry } from "./SidebarThreadRow";
++
++const entries = new Map<string, SidebarProviderEntry>(
++  [
++    ["codex", "codex", "Codex"],
++    ["claudeAgent", "claudeAgent", "Claude"],
++    ["antigravity", "antigravity", "Antigravity"],
++  ].map(([id, driver, displayName]) => [
++    id!,
++    {
++      instanceId: ProviderInstanceId.make(id!),
++      driverKind: ProviderDriverKind.make(driver!),
++      displayName: displayName!,
++    } as SidebarProviderEntry,
++  ]),
++);
++
++const row = (current: string, ...previous: ReadonlyArray<string>) => (
++  <div data-row={current} className="flex justify-end">
++    <SidebarProviderStack
++      thread={makeThreadFixture({
++        providerInstanceId: ProviderInstanceId.make(current),
++        providerInstanceHistory: previous.map((id) => ProviderInstanceId.make(id)),
++      })}
++      providerEntryByInstanceId={entries}
++    />
++  </div>
++);
++
++it("shows earlier providers as whole icons beside the current one", async () => {
++  using stack = new DisposableStack();
++  const style = document.createElement("style");
++  style.textContent = appCss;
++  document.head.append(style);
++  stack.defer(() => style.remove());
++  await using screen = await render(
++    <div data-testid="rows" className="flex w-24 flex-col gap-3 bg-sidebar p-3">
++      {row("claudeAgent", "codex")}
++      {row("antigravity", "claudeAgent")}
++      {row("claudeAgent", "codex", "antigravity")}
++    </div>,
++  );
++
++  for (const line of screen.container.querySelectorAll("[data-row]")) {
++    const icons = [...line.querySelectorAll("svg")];
++    expect(icons.length).toBeGreaterThan(1);
++    for (const [index, icon] of icons.entries()) {
++      expect(getComputedStyle(icon.parentElement!).maskImage).toBe("none");
++      const next = icons[index + 1];
++      if (next === undefined) continue;
++      expect(icon.getBoundingClientRect().right).toBeLessThanOrEqual(
++        next.getBoundingClientRect().left,
++      );
++    }
++  }
++});
+diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+index f0a905b18d..f041b21ce3 100644
+--- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
++++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
+@@ -252,7 +252,7 @@ const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
+ const DIMMED_PROJECT_ICON_CLASS_NAME =
+   "opacity-40 grayscale group-focus-within/sidebar-row:opacity-100 group-focus-within/sidebar-row:grayscale-0 group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0";
+ 
+-function SidebarProviderStack(props: {
++export function SidebarProviderStack(props: {
+   thread: SidebarThreadSummary;
+   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
+ }) {
+@@ -288,15 +288,14 @@ function SidebarProviderStack(props: {
+         return (
+           <ProviderInstanceIcon
+             key={instanceId}
+-            // The next icon overlaps this one. The mask cuts a circle around that icon's whole box
+-            // out of it, in rem so the cut follows the interface font size.
+-            className="-mr-1.5 [mask-image:radial-gradient(circle_at_0.78125rem_50%,transparent_0.5625rem,black_0.59375rem)]"
++            // Whole, beside the next icon: overlapped at this size, only an unreadable sliver shows.
++            className="mr-0.5"
+             driverKind={entry.driverKind}
+             instanceId={instanceId}
+             displayName={entry.displayName}
+             acpRegistryAgentId={entry.acpRegistryAgentId}
+             acpRegistryIconUrl={entry.acpRegistryIconUrl}
+-            iconClassName="size-3 opacity-35 grayscale"
++            iconClassName="size-3 opacity-50 grayscale"
+           />
+         );
+       })}
 diff --git a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
 index e3b2df64d6..2d57b7cba2 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx

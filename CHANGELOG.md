@@ -4,6 +4,13 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.2.5 (2026-12-22)
+
+### Fixed
+- **No more Windows progress window when you reopen the app during an update.** If you close Brew & Build with an update ready and open it again right away, the update now installs quietly and the app opens by itself. Nothing shows on screen for a few seconds while it finishes. This takes effect for updates after 1.2.5.
+- **Opening the app a second time no longer risks closing the running window.** A waiting update is only installed at startup when no other copy of Brew & Build is open.
+- **Earlier providers show as whole icons in the sidebar.** When a thread was handed from one provider to another, the earlier provider was cut down to a thin grey sliver beside the current icon. It is now a complete grey icon.
+
 ## 1.2.4 (2026-12-22)
 
 ### Added
