@@ -4117,6 +4117,604 @@ index 0000000000..4701a9c57b
 +  }
 +  return days;
 +}
+diff --git a/apps/server/src/workflows/brewOrchestrator.test.ts b/apps/server/src/workflows/brewOrchestrator.test.ts
+index 2670677812..be7ec05b8d 100644
+--- a/apps/server/src/workflows/brewOrchestrator.test.ts
++++ b/apps/server/src/workflows/brewOrchestrator.test.ts
+@@ -171,7 +171,11 @@ it.effect("passes over a low account and hands a limit stop to the next with its
+         yield* server.end(runId, "build-0-0-2", built);
+ 
+         const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+-        assert.deepStrictEqual(done.result, { summary: "Done.", open: [] });
++        assert.deepStrictEqual(done.result, {
++          "What changed": "Done.",
++          "What was checked": "• Builder: 1 passed\n• This run had no reviewer.",
++          "What needs you": "Nothing.",
++        });
+         assert.equal(server.starts.length, 3);
+       }),
+     );
+@@ -198,6 +202,7 @@ it.effect("returns review findings to the builder twice at most", () =>
+           if (round > 0) {
+             assert.equal(builder.thread, "thread-2");
+             assert.notInclude(builder.prompt, "## Plan");
++            assert.include(builder.prompt, "cover the whole run");
+           }
+           yield* server.end(runId, `build-${round}-0-0`, built);
+           const review = yield* server.started(runId, `review-${round}-0-0`);
+@@ -206,7 +211,12 @@ it.effect("returns review findings to the builder twice at most", () =>
+           yield* server.end(runId, `review-${round}-0-0`, changes);
+         }
+         const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+-        assert.deepStrictEqual(done.result, { summary: "Done.", open: ["Missing test"] });
++        assert.deepStrictEqual(done.result, {
++          "What changed": "Done.",
++          "What was checked":
++            "• Builder: 1 passed\n• The reviewer still had findings after the last round.",
++          "What needs you": "• Missing test",
++        });
+         assert.equal(server.starts.length, 7);
+       }),
+     );
+@@ -243,6 +253,74 @@ it.effect("gives a reviewer that takes over nothing but the plan, diff and tests
+   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+ );
+ 
++it.effect("sums up a real report: one item per check, and the notes of a review that passed", () =>
++  Effect.gen(function* () {
++    const server = yield* harness();
++    yield* server.boot(
++      Effect.gen(function* () {
++        const workflows = yield* Workflows.Workflows;
++        const { runId } = yield* workflows.start(
++          BREW_ORCHESTRATOR_WORKFLOW,
++          input(["first"], "critic"),
++          { idempotencyKey: "notes" },
++        );
++        yield* server.started(runId, "plan-0-0-0");
++        yield* server.end(runId, "plan-0-0-0", plan("multi-step"));
++        yield* server.started(runId, "build-0-0-0");
++        const tests =
++          "Command: node --test\nResult: pass 8\n\n- node notes.js list: No notes yet.\n- lint: clean\n";
++        yield* server.end(runId, "build-0-0-0", {
++          output: { ...built.output, summary: "- Saves notes.\n- Adds tests.\n", tests },
++        });
++        yield* server.started(runId, "review-0-0-0");
++        yield* server.end(runId, "review-0-0-0", {
++          output: { verdict: "pass", issues: ["The default path was not run."] },
++        });
++        const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
++        assert.deepStrictEqual(done.result, {
++          "What changed": "• Saves notes.\n• Adds tests.",
++          "What was checked": [
++            "• Builder: Command: node --test\nResult: pass 8",
++            "• Builder: node notes.js list: No notes yet.",
++            "• Builder: lint: clean",
++            "• The reviewer passed it and left notes.",
++          ].join("\n"),
++          "What needs you": "• Optional, from the reviewer: The default path was not run.",
++        });
++      }),
++    );
++  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
++);
++
++it.effect("says a build that stayed blocked did not finish, and why only once", () =>
++  Effect.gen(function* () {
++    const server = yield* harness();
++    yield* server.boot(
++      Effect.gen(function* () {
++        const workflows = yield* Workflows.Workflows;
++        const { runId } = yield* workflows.start(BREW_ORCHESTRATOR_WORKFLOW, input(["first"]), {
++          idempotencyKey: "blocked",
++        });
++        for (const round of [0, 1, 2]) {
++          yield* server.started(runId, `plan-${round}-0-0`);
++          yield* server.end(runId, `plan-${round}-0-0`, plan("multi-step"));
++          yield* server.started(runId, `build-${round}-0-0`);
++          yield* server.end(runId, `build-${round}-0-0`, {
++            output: { status: "blocked", summary: "No .env file.", tests: "" },
++          });
++        }
++        const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
++        assert.deepStrictEqual(done.result, {
++          "What changed": "The build did not finish. Part of the work may be in the folder.",
++          "What was checked":
++            "• The builder reported no checks.\n• Not reviewed, because the build did not finish.",
++          "What needs you": "• Still blocked: No .env file.",
++        });
++      }),
++    );
++  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
++);
++
+ it.effect("asks before building a task the planner calls single-turn", () =>
+   Effect.gen(function* () {
+     const server = yield* harness();
+@@ -262,3 +340,130 @@ it.effect("asks before building a task the planner calls single-turn", () =>
+     );
+   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+ );
++
++const decision = {
++  question: "How long should the clip be?",
++  options: [
++    { label: "30 seconds", tradeOff: "Quick to watch, but drops the interview." },
++    { label: "60 seconds", tradeOff: "Keeps the interview, but fewer people finish it." },
++  ],
++  recommended: "60 seconds",
++  why: "The interview is the point of the clip.",
++};
++const undecided = (changes: object = {}) => ({
++  output: {
++    status: "decision",
++    summary: "Cut the intro.",
++    tests: "",
++    decision: { ...decision, ...changes },
++  },
++});
++
++it.effect("asks the person what the builder should not guess, and goes on with the answer", () =>
++  Effect.gen(function* () {
++    const server = yield* harness();
++    yield* server.boot(
++      Effect.gen(function* () {
++        const workflows = yield* Workflows.Workflows;
++        const { runId } = yield* workflows.start(
++          BREW_ORCHESTRATOR_WORKFLOW,
++          input(["first"], "critic"),
++          { idempotencyKey: "decision" },
++        );
++        yield* server.started(runId, "plan-0-0-0");
++        yield* server.end(runId, "plan-0-0-0", plan("multi-step"));
++        yield* server.started(runId, "build-0-0-0");
++        yield* server.end(runId, "build-0-0-0", undecided());
++
++        yield* workflows.waitFor(runId, (run) => run.detail === "decision-0-0");
++        const questions = yield* workflows.questions;
++        const request = questions.find((question) => question.runId === runId)?.request as {
++          readonly title: string;
++          readonly choices: ReadonlyArray<string>;
++          readonly choiceDetails: ReadonlyArray<object>;
++          readonly data: { readonly body: string };
++        };
++        assert.equal(request.title, decision.question);
++        assert.deepStrictEqual(request.choices, ["30 seconds", "60 seconds", "Something else"]);
++        assert.deepStrictEqual(request.choiceDetails, [
++          { value: "60 seconds", description: "Recommended" },
++          { value: "Something else", description: "Type your answer below", requireReason: true },
++        ]);
++        for (const { tradeOff } of decision.options) assert.include(request.data.body, tradeOff);
++        assert.include(request.data.body, decision.why);
++        // Nothing is decided while the person is away.
++        yield* TestClock.adjust("10 minutes");
++        assert.equal(server.starts.length, 2);
++
++        yield* workflows.answer(runId, "decision-0-0", {
++          choice: "30 seconds",
++          reason: "Keep it light",
++        });
++        const second = yield* server.started(runId, "build-0-decided-1-0-0");
++        assert.equal(second.thread, "thread-2");
++        assert.include(second.prompt, "Answer: 30 seconds");
++        assert.include(second.prompt, "Note: Keep it light");
++        assert.notInclude(second.prompt, "## Plan");
++        yield* server.end(runId, "build-0-decided-1-0-0", undecided({ question: "Which music?" }));
++
++        yield* workflows.waitFor(runId, (run) => run.detail === "decision-0-1");
++        const empty = yield* Effect.exit(
++          workflows.answer(runId, "decision-0-1", { choice: "Something else" }),
++        );
++        assert.equal(empty._tag, "Failure");
++        yield* workflows.answer(runId, "decision-0-1", {
++          choice: "Something else",
++          reason: "No music at all",
++        });
++        const third = yield* server.started(runId, "build-0-decided-2-0-0");
++        assert.include(third.prompt, "Answer: No music at all");
++        yield* server.end(runId, "build-0-decided-2-0-0", built);
++
++        const review = yield* server.started(runId, "review-0-0-0");
++        assert.include(review.prompt, "Answer: 30 seconds");
++        assert.include(review.prompt, "Answer: No music at all");
++        yield* server.end(runId, "review-0-0-0", { output: { verdict: "pass", issues: [] } });
++        const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
++        assert.deepStrictEqual(done.result, {
++          "What changed": "Done.",
++          "What was checked": "• Builder: 1 passed\n• The reviewer found nothing to fix.",
++          "What needs you": "Nothing.",
++        });
++      }),
++    );
++  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
++);
++
++it.effect.each([
++  ["one option", { options: decision.options.slice(0, 1) }, "2 or 3 options"],
++  ["a recommendation that is no option", { recommended: "90 seconds" }, "recommended must be"],
++  [
++    "two options with one label",
++    { options: [decision.options[1]!, decision.options[1]!] },
++    "its own label",
++  ],
++  [
++    "a label on two lines",
++    { options: [{ ...decision.options[0]!, label: "Two\nlines" }, decision.options[1]!] },
++    "on one line",
++  ],
++  ["a blank reason", { why: " " }, "Fill in question"],
++] as const)("sends a decision with %s back to the builder", ([, changes, problem]) =>
++  Effect.gen(function* () {
++    const server = yield* harness();
++    yield* server.boot(
++      Effect.gen(function* () {
++        const workflows = yield* Workflows.Workflows;
++        const { runId } = yield* workflows.start(BREW_ORCHESTRATOR_WORKFLOW, input(["first"]), {
++          idempotencyKey: "bad-decision",
++        });
++        yield* server.started(runId, "plan-0-0-0");
++        yield* server.end(runId, "plan-0-0-0", plan("multi-step"));
++        yield* server.started(runId, "build-0-0-0");
++        yield* server.end(runId, "build-0-0-0", undecided(changes));
++        const again = yield* server.started(runId, "build-0-0-0/0/correct");
++        assert.include(again.prompt, problem);
++      }),
++    );
++  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
++);
+diff --git a/apps/server/src/workflows/brewOrchestrator.ts b/apps/server/src/workflows/brewOrchestrator.ts
+index cf2bfd1edc..4328317c32 100644
+--- a/apps/server/src/workflows/brewOrchestrator.ts
++++ b/apps/server/src/workflows/brewOrchestrator.ts
+@@ -54,24 +54,154 @@ const Plan = Schema.Struct({
+   plan: Schema.String,
+ });
+ 
++/** The way out of every decision card: the person's own answer, in the note. */
++const SOMETHING_ELSE = "Something else";
++
++const sameLabel = (left: string, right: string) =>
++  left.trim().toLowerCase() === right.trim().toLowerCase();
++
++const ShortLabel = Schema.String.check(
++  Schema.makeFilter(
++    (label: string) =>
++      /^.{1,40}$/.test(label.trim()) || "A label is a button: 1 to 40 characters on one line.",
++  ),
++);
++
++/** A choice the builder leaves to the person. */
++const Decision = Schema.Struct({
++  question: Schema.String,
++  options: Schema.Array(Schema.Struct({ label: ShortLabel, tradeOff: Schema.String })),
++  recommended: Schema.String,
++  why: Schema.String,
++}).check(
++  Schema.makeFilter((decision) => {
++    const texts = [decision.question, decision.why, ...decision.options.map((o) => o.tradeOff)];
++    if (texts.some((text) => text.trim() === "")) {
++      return "Fill in question, why and every tradeOff.";
++    }
++    const labels = decision.options.map((option) => option.label);
++    if (labels.length < 2 || labels.length > 3) return "Give 2 or 3 options.";
++    if (labels.some((label, at) => labels.slice(0, at).some((other) => sameLabel(label, other)))) {
++      return "Give every option its own label.";
++    }
++    if (labels.some((label) => sameLabel(label, SOMETHING_ELSE))) {
++      return `Leave out "${SOMETHING_ELSE}". It is always offered.`;
++    }
++    return (
++      labels.some((label) => sameLabel(label, decision.recommended)) ||
++      "recommended must be the label of one of the options."
++    );
++  }),
++);
++
+ const Built = Schema.Struct({
+-  status: Schema.Literals(["done", "blocked"]),
++  status: Schema.Literals(["done", "blocked", "decision"]),
+   summary: Schema.String,
+   tests: Schema.String,
+-});
++  decision: Schema.optional(Schema.NullOr(Decision)),
++}).check(
++  Schema.makeFilter(
++    (built) =>
++      built.status !== "decision" ||
++      built.decision != null ||
++      'Status "decision" needs the question and its options in decision.',
++  ),
++);
+ 
+ const Review = Schema.Struct({
+   verdict: Schema.Literals(["pass", "changes"]),
+   issues: Schema.Array(Schema.String),
+ });
+ 
++/** The names are what a person reads: every client shows a result as names and values. */
+ const Outcome = Schema.Struct({
+-  summary: Schema.String,
+-  /** What still needs a person, such as review findings left after the last return. */
+-  open: Schema.Array(Schema.String),
++  "What changed": Schema.String,
++  "What was checked": Schema.String,
++  "What needs you": Schema.String,
+ });
+ 
+-const plannerBrief = (task: string, blocked: { plan: string; why: string } | null) =>
++const bullets = (items: ReadonlyArray<string>) => items.map((item) => `• ${item}`).join("\n");
++
++/** One item per check. Agents part them with blank lines when a check takes several lines. */
++const reportedChecks = (tests: string) =>
++  tests
++    .split(/\n\s*\n/.test(tests.trim()) ? /\n\s*\n|\n(?=[ \t]*[-*•]\s)/ : /\n/)
++    .map((check) => check.trim().replace(/^[-*•]\s+/, ""))
++    .filter((check) => check !== "");
++
++/** `open` is what still needs a person, such as review findings left after the last return. */
++const finish = (
++  built: typeof Built.Type,
++  reviewed: string,
++  open: ReadonlyArray<string>,
++): typeof Outcome.Type => ({
++  "What changed":
++    built.summary
++      .trim()
++      .replaceAll(/\s*^[ \t]*[-*•] /gm, "\n• ")
++      .trim() || "The builder gave no summary.",
++  "What was checked": bullets([
++    ...(built.tests.trim() === ""
++      ? ["The builder reported no checks."]
++      : reportedChecks(built.tests).map((check) => `Builder: ${check}`)),
++    reviewed,
++  ]),
++  "What needs you": open.length === 0 ? "Nothing." : bullets(open),
++});
++
++/** The question as T3's card shows it: short buttons, and the trade-offs in the text above them. */
++const decisionCard = (decision: typeof Decision.Type) => {
++  const recommended = (label: string) => sameLabel(label, decision.recommended);
++  const best = decision.options.find(({ label }) => recommended(label))!.label.trim();
++  return {
++    kind: "decision",
++    title: decision.question,
++    data: {
++      // The rule and the list set the options apart from the question above them.
++      body: [
++        "---",
++        ...decision.options.map(
++          (option) =>
++            `- **${option.label.trim()}**${recommended(option.label) ? " (Recommended)" : ""}: ${option.tradeOff.trim().replaceAll(/\s*\n\s*/g, " ")}`,
++        ),
++        `**Why ${best} is recommended**\n\n${decision.why.trim()}`,
++        `None of these? Pick **${SOMETHING_ELSE}** and type your answer below. The run waits for your answer.`,
++      ].join("\n\n"),
++    },
++    choices: [
++      ...decision.options.map((option) => ({
++        value: option.label.trim(),
++        ...(recommended(option.label) ? { description: "Recommended" } : {}),
++      })),
++      { value: SOMETHING_ELSE, description: "Type your answer below", requireReason: true },
++    ],
++  };
++};
++
++const decidedText = (
++  decision: typeof Decision.Type,
++  answer: { readonly choice: string; readonly reason?: string },
++) => {
++  const note = answer.reason?.trim() ?? "";
++  if (answer.choice === SOMETHING_ELSE) return `${decision.question}\nAnswer: ${note}`;
++  const option = decision.options.find(({ label }) => sameLabel(label, answer.choice));
++  return [
++    `${decision.question}\nAnswer: ${answer.choice}`,
++    ...(option === undefined ? [] : [` (${option.tradeOff})`]),
++    ...(note === "" ? [] : [`\nNote: ${note}`]),
++  ].join("");
++};
++
++const decidedSection = (decided: ReadonlyArray<string>) =>
++  decided.length === 0
++    ? []
++    : [`## Decided by the person\n${decided.map((item) => `- ${item}`).join("\n")}`];
++
++const plannerBrief = (
++  task: string,
++  blocked: { plan: string; why: string } | null,
++  decided: ReadonlyArray<string>,
++) =>
+   [
+     "You are the planner. Do not edit any file. Read only what you need.",
+     "Write a compact plan for the builder: numbered steps, the files to touch, and how to test. Keep it under 400 words.",
+@@ -80,27 +210,43 @@ const plannerBrief = (task: string, blocked: { plan: string; why: string } | nul
+     ...(blocked === null
+       ? []
+       : [`## Your previous plan\n${blocked.plan}`, `## Why the builder stopped\n${blocked.why}`]),
++    ...decidedSection(decided),
+   ].join("\n\n");
+ 
++/** A returning builder otherwise sums up only its last round. */
++const WHOLE_RUN =
++  "In summary, cover the whole run, not only this round, in 2 to 5 short bullets, one line each.";
++
+ const fixes = (issues: ReadonlyArray<string>) =>
+-  `## Fix these review findings\n${issues.map((issue) => `- ${issue}`).join("\n")}\n\nThen run the tests again.`;
++  `## Fix these review findings\n${issues.map((issue) => `- ${issue}`).join("\n")}\n\nThen run the tests again. ${WHOLE_RUN}`;
+ 
+-const builderBrief = (task: string, plan: string, issues: ReadonlyArray<string>) =>
++const builderBrief = (
++  task: string,
++  plan: string,
++  issues: ReadonlyArray<string>,
++  decided: ReadonlyArray<string>,
++) =>
+   [
+     "You are the builder. Follow the plan, make the edits and run the tests it names.",
+     "Do not commit, push or delete work you did not make.",
+     'Report status "blocked" only when the plan cannot work as written, and say why in summary.',
+-    "In tests, give the commands you ran and their result lines.",
++    'When the task leaves open a choice that is the person\'s to make (look, wording, behavior or scope), do not guess: stop with status "decision" and fill in decision with one question, 2 or 3 options (label of 1 to 4 words, tradeOff in plain words), the recommended label and why. Settle technical details yourself.',
++    "In summary, say in plain words what changed in the whole run: 2 to 5 short bullets, one line each, no function names or test details, and nothing you left undone. In tests, give one line per check: the command, then its result.",
+     `## Task\n${task}`,
+     `## Plan\n${plan}`,
++    ...decidedSection(decided),
++    ...(decided.length === 0
++      ? []
++      : ["Part of the work may already be in the folder. Check before you redo it."]),
+     ...(issues.length === 0 ? [] : [fixes(issues)]),
+   ].join("\n\n");
+ 
+-const reviewerBrief = (plan: string, diff: string, tests: string) =>
++const reviewerBrief = (plan: string, diff: string, tests: string, decided: ReadonlyArray<string>) =>
+   [
+     "You are the reviewer. Judge only what is below: the plan, the diff and the test output. Do not run other tools or read other files. Do not edit anything.",
+     'Report real bugs, missed plan steps and failing tests. Skip style. Set verdict to "changes" only when something must be fixed.',
+     `## Plan\n${plan}`,
++    ...decidedSection(decided),
+     `## Test output\n${tests === "" ? "None reported." : tests}`,
+     `## Diff\n\`\`\`diff\n${diff}\n\`\`\``,
+   ].join("\n\n");
+@@ -133,7 +279,7 @@ export function makeBrewOrchestrator(host: BrewOrchestratorHost) {
+       version: 1,
+       payload: BrewOrchestratorInput,
+       returns: Outcome,
+-      asks: { account: "Account", size: "Task size" },
++      asks: { account: "Account", size: "Task size", decision: "Decision" },
+       // A project or thread deleted meanwhile leaves nothing to tidy, and must not hold the run.
+       onEnd: (input, end) =>
+         host.folder(input).pipe(
+@@ -241,12 +387,15 @@ export function makeBrewOrchestrator(host: BrewOrchestratorHost) {
+           }
+         });
+ 
++        /** What the person settled so far, for every brief that follows. */
++        const decided: string[] = [];
++
+         const planStage = (blocked: { plan: string; why: string } | null, round: number) =>
+           perform({
+             name: `plan-${round}`,
+             label: "planning",
+             role: input.planner,
+-            brief: plannerBrief(input.task, blocked),
++            brief: plannerBrief(input.task, blocked, decided),
+             returns: Plan,
+           });
+ 
+@@ -267,33 +416,57 @@ export function makeBrewOrchestrator(host: BrewOrchestratorHost) {
+         let issues: ReadonlyArray<string> = [];
+         let previous: Done<unknown> | undefined;
+         for (let bounce = 0; ; bounce++) {
+-          const built: Done<typeof Built.Type> = yield* perform(
+-            {
+-              name: `build-${bounce}`,
+-              label: "build",
+-              role: input.builder,
+-              brief: builderBrief(input.task, plan, issues),
+-              resumeBrief: fixes(issues),
+-              returns: Built,
+-            },
+-            previous,
+-          );
++          let built: Done<typeof Built.Type>;
++          let resumeBrief = fixes(issues);
++          // A question is not a return: each round waits for the person, so none runs on its own.
++          for (let asked = 0; ; asked++) {
++            built = yield* perform(
++              {
++                name: asked === 0 ? `build-${bounce}` : `build-${bounce}-decided-${asked}`,
++                label: "build",
++                role: input.builder,
++                brief: builderBrief(input.task, plan, issues, decided),
++                resumeBrief,
++                returns: Built,
++              },
++              previous,
++            );
++            const { status, decision } = built.value;
++            if (status !== "decision" || decision == null) break;
++            const answer = yield* ask(`decision-${bounce}-${asked}`, decisionCard(decision));
++            // A withdrawn question is not an answer, and nothing is picked for the person.
++            if (Option.isNone(answer)) {
++              return yield* stop(`Stopped at an unanswered question: ${decision.question}`);
++            }
++            const settled = decidedText(decision, answer.value);
++            decided.push(settled);
++            resumeBrief = `The person decided.\n\n${settled}\n\nGo on with the work from where you stopped. ${WHOLE_RUN}`;
++            previous = built;
++          }
+           const outcome = built.value;
+           const last = bounce >= MAX_BOUNCES;
+           if (outcome.status === "blocked") {
+             if (last)
+-              return { summary: outcome.summary, open: [`Still blocked: ${outcome.summary}`] };
++              return finish(
++                {
++                  ...outcome,
++                  summary: "The build did not finish. Part of the work may be in the folder.",
++                },
++                "Not reviewed, because the build did not finish.",
++                [`Still blocked: ${outcome.summary.trim() || "The builder gave no reason."}`],
++              );
+             plan = (yield* planStage({ plan, why: outcome.summary }, bounce + 1)).value.plan;
+             issues = [];
+             previous = undefined;
+             continue;
+           }
+-          if (input.reviewer === undefined) return { summary: outcome.summary, open: [] };
++          if (input.reviewer === undefined) {
++            return finish(outcome, "This run had no reviewer.", []);
++          }
+           if (!tracked) {
+-            return {
+-              summary: outcome.summary,
+-              open: ["Not reviewed: this folder is not a Git repository, so there is no diff."],
+-            };
++            return finish(outcome, "Not reviewed.", [
++              "Look over the changes yourself. This folder is not a Git repository, so the reviewer had no list of changes to read.",
++            ]);
+           }
+           const diff = yield* step(
+             `diff-${bounce}`,
+@@ -301,17 +474,34 @@ export function makeBrewOrchestrator(host: BrewOrchestratorHost) {
+             host.diff(folder, run.id),
+           );
+           if (diff.trim() === "") {
+-            return { summary: outcome.summary, open: ["Not reviewed: no file changed."] };
++            return finish(outcome, "Not reviewed.", [
++              "No file changed. Check that this is what you expected.",
++            ]);
+           }
+           const review = yield* perform({
+             name: `review-${bounce}`,
+             label: "review",
+             role: input.reviewer,
+-            brief: reviewerBrief(plan, diff, outcome.tests),
++            brief: reviewerBrief(plan, diff, outcome.tests, decided),
+             returns: Review,
+           });
+-          if (review.value.verdict === "pass") return { summary: outcome.summary, open: [] };
+-          if (last) return { summary: outcome.summary, open: review.value.issues };
++          if (review.value.verdict === "pass") {
++            const notes = review.value.issues;
++            return finish(
++              outcome,
++              notes.length === 0
++                ? "The reviewer found nothing to fix."
++                : "The reviewer passed it and left notes.",
++              notes.map((note) => `Optional, from the reviewer: ${note}`),
++            );
++          }
++          if (last) {
++            return finish(
++              outcome,
++              "The reviewer still had findings after the last round.",
++              review.value.issues,
++            );
++          }
+           issues = review.value.issues;
+           previous = built;
+         }
 diff --git a/apps/server/src/workflows/brewOrchestratorHost.ts b/apps/server/src/workflows/brewOrchestratorHost.ts
 index 95de3e729a..fd0efd8932 100644
 --- a/apps/server/src/workflows/brewOrchestratorHost.ts
@@ -4194,6 +4792,26 @@ index 3591a643f0..524d828276 100644
  
  function freeSlug(base: string, taken: (slug: string) => boolean): string {
    let slug = base;
+diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
+index 8121d24c98..8cfba71b7e 100644
+--- a/apps/web/src/appInit.tsx
++++ b/apps/web/src/appInit.tsx
+@@ -23,6 +23,7 @@ import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
+ import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
+ import { startKeybindingsUpdateToasts } from "./components/KeybindingsUpdateToast";
+ import { startThreadNotifications } from "./components/ThreadNotificationCoordinator";
++import { startWorkflowAlerts } from "./components/workflows/brewWorkflowAlerts";
+ import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
+ import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
+ import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
+@@ -292,6 +293,7 @@ export function startAppServices(): AppRouter {
+   void whenLocaleReady().then(() => startDocumentTitle(router));
+   startKeybindingsUpdateToasts();
+   startThreadNotifications(appAtomRegistry, router);
++  startWorkflowAlerts(appAtomRegistry, router);
+   startHostEnvironmentLookup();
+   appAtomRegistry.subscribe(primaryRelayTracingAllowedAtom, setServerRelayTelemetry, {
+     immediate: true,
 diff --git a/apps/web/src/branding.ts b/apps/web/src/branding.ts
 index cfee31019a..bb10c7daa7 100644
 --- a/apps/web/src/branding.ts
@@ -4764,6 +5382,80 @@ index 3277b5f2e3..e80a5255bf 100644
      setup(
        injectMcpAppDocumentBootstrap(
          `<script>
+diff --git a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
+index c4aa0b8aa6..287cbdd51b 100644
+--- a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
++++ b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
+@@ -51,6 +51,31 @@ describe("QuotaRows", () => {
+     expect(screen.container.querySelectorAll(".bg-warning")).toHaveLength(1);
+   });
+ 
++  it("says the pace in words, and marks a run-out time as an estimate", async () => {
++    const now = Date.parse("2099-12-06T02:00:00.000Z");
++    const limit = (id: string, usedPercent: number) => ({
++      id,
++      kind: "session" as const,
++      label: id,
++      usedPercent,
++      resetsAt: "2099-12-06T05:00:00.000Z",
++      windowDurationMins: 300,
++    });
++    await using _screen = await render(
++      <QuotaRows
++        driver={ProviderDriverKind.make("claudeAgent")}
++        now={now}
++        windows={[limit("fast", 80), limit("even", 41), limit("slow", 10), limit("spent", 100)]}
++      />,
++    );
++    await expect
++      .element(page.getByText(/^Running fast\. Estimate: out around .*\d:\d{2}.* at this pace\.$/))
++      .toBeVisible();
++    await expect.element(page.getByText("About on pace to last until the reset.")).toBeVisible();
++    await expect.element(page.getByText("Room to spare at this pace.")).toBeVisible();
++    expect(document.body.textContent?.match(/pace/g)).toHaveLength(3);
++  });
++
+   it.each(["dark", "light"] as const)(
+     "fits a spent Foam row and full reset timestamps inside the Subscription quota popover in %s mode without right-edge clipping",
+     async (theme) => {
+diff --git a/apps/web/src/components/chat/ThreadQuotaChip.tsx b/apps/web/src/components/chat/ThreadQuotaChip.tsx
+index 4abafbfc53..34a9f14b3c 100644
+--- a/apps/web/src/components/chat/ThreadQuotaChip.tsx
++++ b/apps/web/src/components/chat/ThreadQuotaChip.tsx
+@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
+ import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
+ import { UpdatedAgo } from "../usage/UpdatedAgo";
+ import { useShowUsed } from "../usage/useShowUsed";
++import { quotaPace } from "./brewQuotaPace";
+ 
+ /** From here a limit is spent, and its bar turns to beer foam. */
+ const FOAM_PERCENT = 98;
+@@ -81,6 +82,17 @@ export function QuotaRows(props: {
+           window.resetsAt && resetCountdown(window, props.now)?.kind === "in"
+             ? gt`Resets ${{ time: formatResetClock(window.resetsAt, timestampFormat, props.now) }}`
+             : formatResetsIn(window, props.now, m);
++        const pace = full ? null : quotaPace(window, props.now);
++        const paceText =
++          pace === null
++            ? null
++            : pace.kind === "under"
++              ? gt`Room to spare at this pace.`
++              : pace.kind === "on"
++                ? gt`About on pace to last until the reset.`
++                : pace.outAt === null
++                  ? gt`Running fast so far.`
++                  : gt`Running fast. Estimate: out around ${{ time: formatResetClock(pace.outAt, timestampFormat, props.now) }} at this pace.`;
+         return (
+           <div key={window.id} className="flex flex-col gap-1.5">
+             <div className="flex items-baseline justify-between gap-4">
+@@ -102,6 +114,7 @@ export function QuotaRows(props: {
+                 style={{ width: `${full ? 100 : usageLimitDisplayPercent(left, showUsed)}%` }}
+               />
+             </span>
++            {paceText === null ? null : <span className="text-muted-foreground">{paceText}</span>}
+           </div>
+         );
+       })}
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
 index 7ebd14127e..0d7f250f43 100644
 --- a/apps/web/src/components/chat/ThreadTelemetryBar.tsx
@@ -4807,6 +5499,93 @@ index 522c04b2b8..257d1ea524 100644
  import { useClientSettings } from "../../hooks/useSettings";
  import { formatShortcutLabel, shortcutLabelForCommand } from "../../keybindings";
  import { primaryServerKeybindingsAtom } from "../../state/server";
+diff --git a/apps/web/src/components/chat/brewQuotaPace.test.ts b/apps/web/src/components/chat/brewQuotaPace.test.ts
+new file mode 100644
+index 0000000000..adab1c1a51
+--- /dev/null
++++ b/apps/web/src/components/chat/brewQuotaPace.test.ts
+@@ -0,0 +1,45 @@
++import type { ServerProviderUsageWindow } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { quotaPace } from "./brewQuotaPace";
++
++const HOUR = 3_600_000;
++/** A 10-hour window that began at 0. */
++const window = (usedPercent: number, extra: Partial<ServerProviderUsageWindow> = {}) => ({
++  id: "w",
++  kind: "session" as const,
++  label: "Session",
++  usedPercent,
++  resetsAt: new Date(10 * HOUR).toISOString(),
++  windowDurationMins: 600,
++  ...extra,
++});
++
++describe("quotaPace", () => {
++  it("guesses when a fast limit runs out from its average so far", () => {
++    expect(quotaPace(window(80), 4 * HOUR)).toEqual({
++      kind: "ahead",
++      outAt: new Date(5 * HOUR).toISOString(),
++    });
++  });
++
++  it("gives no time early in a window", () => {
++    expect(quotaPace(window(20), 0.5 * HOUR)).toEqual({ kind: "ahead", outAt: null });
++    expect(quotaPace(window(2), 0.5 * HOUR)).toBeNull();
++  });
++
++  it("tells on pace from room to spare", () => {
++    expect(quotaPace(window(42), 4 * HOUR)).toEqual({ kind: "on" });
++    expect(quotaPace(window(10), 4 * HOUR)).toEqual({ kind: "under" });
++    expect(quotaPace(window(0), 4 * HOUR)).toEqual({ kind: "under" });
++  });
++
++  it("says nothing once spent or reset, or without a reset time or length", () => {
++    expect(quotaPace(window(100), 4 * HOUR)).toBeNull();
++    expect(quotaPace(window(80), 11 * HOUR)).toBeNull();
++    const { resetsAt: _, ...open } = window(80);
++    expect(quotaPace(open, 4 * HOUR)).toBeNull();
++    const { windowDurationMins: __, ...endless } = window(80);
++    expect(quotaPace(endless, 4 * HOUR)).toBeNull();
++  });
++});
+diff --git a/apps/web/src/components/chat/brewQuotaPace.ts b/apps/web/src/components/chat/brewQuotaPace.ts
+new file mode 100644
+index 0000000000..a8bb7a4c6e
+--- /dev/null
++++ b/apps/web/src/components/chat/brewQuotaPace.ts
+@@ -0,0 +1,30 @@
++import type { ServerProviderUsageWindow } from "@t3tools/contracts";
++import { elapsedShare, paceOf, resetCountdown } from "@t3tools/shared/usageLimits";
++
++export type QuotaPace =
++  /** `outAt` is null while too little of the window has passed to guess a time from. */
++  | { readonly kind: "ahead"; readonly outAt: string | null }
++  | { readonly kind: "on" }
++  | { readonly kind: "under" };
++
++/** Below this share of a window, one busy turn would move the guess by hours. */
++const MIN_ELAPSED = 0.1;
++
++/**
++ * How a limit is being spent against the time left until it resets. Null for a limit that is
++ * spent, has reset, or whose length is not known.
++ */
++export function quotaPace(window: ServerProviderUsageWindow, now: number): QuotaPace | null {
++  const pace = paceOf(window, now);
++  const elapsed = elapsedShare(window, now);
++  if (pace === null || elapsed === null || resetCountdown(window, now)?.kind !== "in") return null;
++  if (window.usedPercent >= 100) return null;
++  // Early on, a slow start says nothing yet. A fast one is worth knowing.
++  if (pace !== "ahead") return elapsed < MIN_ELAPSED ? null : { kind: pace };
++  const passed = elapsed * window.windowDurationMins! * 60_000;
++  const left = (passed * (100 - window.usedPercent)) / window.usedPercent;
++  return {
++    kind: "ahead",
++    outAt: elapsed < MIN_ELAPSED ? null : new Date(now + left).toISOString(),
++  };
++}
 diff --git a/apps/web/src/components/chat/threadJumpGuard.ts b/apps/web/src/components/chat/threadJumpGuard.ts
 index a2fe80513f..82c3352462 100644
 --- a/apps/web/src/components/chat/threadJumpGuard.ts
@@ -5878,6 +6657,779 @@ index 0000000000..b9842823ad
 +    ? hours.format(wholeHours)
 +    : `${hours.format(wholeHours)} ${minutes.format(rest)}`;
 +}
+diff --git a/apps/web/src/components/workflows/WorkflowRunProgress.tsx b/apps/web/src/components/workflows/WorkflowRunProgress.tsx
+index 92ff5c1058..66a2610265 100644
+--- a/apps/web/src/components/workflows/WorkflowRunProgress.tsx
++++ b/apps/web/src/components/workflows/WorkflowRunProgress.tsx
+@@ -7,17 +7,9 @@ import { useGT, useMessages } from "gt-react";
+ 
+ import { cn } from "../../lib/utils";
+ 
+-const SLOTS = 8;
+ // Past this long without a change, a run that says it is working is worth a second look.
+ const QUIET_MS = 15 * 60_000;
+ 
+-const DOT_TONE: Record<WorkflowRunTone, string> = {
+-  input: "bg-warning border-warning",
+-  failed: "bg-destructive border-destructive",
+-  working: "bg-info border-info",
+-  quiet: "bg-muted-foreground border-muted-foreground",
+-  done: "bg-success border-success",
+-};
+ export const WORKFLOW_TONE_TEXT: Record<WorkflowRunTone, string> = {
+   input: "text-warning-foreground",
+   failed: "text-destructive-foreground",
+@@ -26,7 +18,7 @@ export const WORKFLOW_TONE_TEXT: Record<WorkflowRunTone, string> = {
+   done: "text-muted-foreground",
+ };
+ 
+-/** A run's steps as a fixed-width track: done ones filled, the one it is on ringed. */
++/** The step a run is on, or how many it took. A run's total is not known before it ends. */
+ export function WorkflowRunTrack({
+   node,
+   className,
+@@ -34,29 +26,21 @@ export function WorkflowRunTrack({
+   readonly node: WorkflowRunNode;
+   readonly className?: string;
+ }) {
+-  const m = useMessages();
+-  const { tone } = workflowRunState(node, m);
+-  const ended = node.run.endedAt !== null;
+-  const filled = Math.min(node.run.progress?.done ?? 0, ended ? SLOTS : SLOTS - 1);
++  const gt = useGT();
++  const { progress, endedAt } = node.run;
++  // Holds its width without steps too, so the rows stay aligned.
++  if (progress === undefined) return <span className={cn("flex w-18 shrink-0", className)} />;
++  const { done, step } = progress;
++  const current = step === null || step.status === "completed" ? Math.max(done, 1) : done + 1;
+   return (
+-    <span
+-      aria-hidden
+-      className={cn("relative flex w-14 shrink-0 items-center justify-between", className)}
+-    >
+-      <span className="absolute inset-x-0.5 top-1/2 h-px -translate-y-1/2 bg-border" />
+-      {Array.from({ length: SLOTS }, (_, index) => (
+-        <span
+-          key={index}
+-          className={cn(
+-            "relative rounded-full border",
+-            !ended && index === filled
+-              ? cn("size-2 bg-background bg-clip-content p-px ring-2", DOT_TONE[tone])
+-              : index < filled
+-                ? cn("size-1.5", ended ? DOT_TONE[tone] : "border-foreground/70 bg-foreground/70")
+-                : "size-1.5 border-border bg-background",
+-          )}
+-        />
+-      ))}
++    <span className={cn("flex w-18 shrink-0", className)}>
++      <span className="truncate rounded-full bg-foreground/8 px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
++        {endedAt === null
++          ? gt`Step ${{ step: current }}`
++          : done === 1
++            ? gt`1 step`
++            : gt`${{ count: done }} steps`}
++      </span>
+     </span>
+   );
+ }
+diff --git a/apps/web/src/components/workflows/brewWorkflowAlerts.browser.test.ts b/apps/web/src/components/workflows/brewWorkflowAlerts.browser.test.ts
+new file mode 100644
+index 0000000000..e6c525ec7b
+--- /dev/null
++++ b/apps/web/src/components/workflows/brewWorkflowAlerts.browser.test.ts
+@@ -0,0 +1,240 @@
++import type { AnyRouter } from "@tanstack/react-router";
++import { EnvironmentId, type WorkflowRunsSnapshot } from "@t3tools/contracts";
++import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
++import { getMessages } from "gt-react";
++import { expect, it, vi } from "vite-plus/test";
++
++import { stubGlobal } from "../../../test/render";
++import { startWorkflowAlerts, type WorkflowAlertHost } from "./brewWorkflowAlerts";
++
++const HOME = EnvironmentId.make("home");
++
++class TestNotification extends EventTarget {
++  static permission = "granted";
++  static sent: TestNotification[] = [];
++  close = vi.fn();
++  constructor(
++    readonly title: string,
++    readonly options: NotificationOptions,
++  ) {
++    super();
++    TestNotification.sent.push(this);
++  }
++}
++
++const runs = (
++  options: { asks?: boolean; paused?: boolean; retries?: boolean; ended?: boolean } = {},
++): WorkflowRunsSnapshot => ({
++  workflows: [],
++  runs: [
++    {
++      runId: "run",
++      workflow: "brew-orchestrator",
++      version: 1,
++      title: "Orchestrate: cut the clip",
++      status: options.ended
++        ? "completed"
++        : options.paused
++          ? "paused"
++          : options.asks
++            ? "waiting"
++            : "running",
++      detail: null,
++      result: null,
++      pauses: options.paused ? 1 : 0,
++      retired: false,
++      resumesAt: options.retries ? "2026-12-23T10:10:00.000Z" : null,
++      parentRunId: null,
++      parentStep: null,
++      startedAt: "2026-12-23T10:00:00.000Z",
++      updatedAt: "2026-12-23T10:00:00.000Z",
++      endedAt: options.ended ? "2026-12-23T10:05:00.000Z" : null,
++    },
++  ],
++  questions: options.asks
++    ? [
++        {
++          runId: "run",
++          name: "decision-0-0",
++          request: { title: "How long should the clip be?", choices: ["30 seconds"] },
++          askedAt: "2026-12-23T10:01:00.000Z",
++          thread: null,
++        },
++      ]
++    : [],
++});
++
++type Mode = ReturnType<WorkflowAlertHost["settings"]>["notificationMode"];
++
++function setup(options: { focused: boolean; mode?: Mode; inApp?: boolean; enabled?: boolean }) {
++  TestNotification.sent = [];
++  const stack = new AsyncDisposableStack();
++  const registry = AtomRegistry.make();
++  stack.defer(() => registry.dispose());
++  const runsAtom = Atom.make<AsyncResult.AsyncResult<WorkflowRunsSnapshot, unknown>>(
++    AsyncResult.success(runs()),
++  ).pipe(Atom.keepAlive);
++  const settings = {
++    notificationMode: options.mode ?? "notifications",
++    inAppNotificationsEnabled: options.inApp ?? true,
++  };
++  const listeners = new Set<() => void>();
++  const toast = vi.fn((_toast: Parameters<WorkflowAlertHost["toasts"]["add"]>[0]) => "toast");
++  const closeToast = vi.fn();
++  const sound = vi.fn(async (_kind: "completion" | "input") => undefined);
++  const navigate = vi.fn();
++  stack.use(stubGlobal("Notification", TestNotification));
++  stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
++  stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => options.focused));
++  stack.use(vi.spyOn(document, "visibilityState", "get").mockImplementation(() => "visible"));
++  const location = { pathname: "/", search: {} as Record<string, string> };
++  stack.defer(
++    startWorkflowAlerts(registry, { state: { location }, navigate } as unknown as AnyRouter, {
++      environments: Atom.make(JSON.stringify(options.enabled === false ? [] : [HOME])),
++      runs: () => runsAtom,
++      settings: () => settings,
++      subscribeSettings: (listener) => {
++        listeners.add(listener);
++        return () => listeners.delete(listener);
++      },
++      playSound: sound,
++      toasts: { add: toast as WorkflowAlertHost["toasts"]["add"], close: closeToast },
++    }),
++  );
++  return {
++    toast,
++    closeToast,
++    sound,
++    navigate,
++    location,
++    send: (snapshot: WorkflowRunsSnapshot) => registry.set(runsAtom, AsyncResult.success(snapshot)),
++    changeMode: (mode: Mode) => {
++      settings.notificationMode = mode;
++      for (const listener of listeners) listener();
++    },
++    /** Alerts are shown once the messages are there, so after this a wrong one would be too. */
++    settle: async () => {
++      await getMessages();
++      await Promise.resolve();
++    },
++    [Symbol.asyncDispose]: () => stack.disposeAsync(),
++  };
++}
++const openedRun = { to: "/workflows", search: { env: HOME, run: "run" } };
++
++it("sends a desktop notification for a question, opens its run, and closes once answered", async () => {
++  await using app = setup({ focused: false });
++  app.send(runs({ asks: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
++  const notification = TestNotification.sent[0]!;
++  expect(notification.title).toBe("Needs you");
++  expect(notification.options.body).toBe("How long should the clip be?");
++  expect(app.toast).not.toHaveBeenCalled();
++  app.send(runs());
++  expect(notification.close).toHaveBeenCalledTimes(1);
++
++  app.send(runs({ ended: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
++  expect(TestNotification.sent[1]?.title).toBe("Run finished");
++  TestNotification.sent[1]?.dispatchEvent(new Event("click"));
++  expect(app.navigate).toHaveBeenCalledWith(openedRun);
++});
++
++it("tells a pause, opens its run, and closes once the run goes on", async () => {
++  await using app = setup({ focused: false });
++  app.send(runs({ paused: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
++  const notification = TestNotification.sent[0]!;
++  expect(notification.title).toBe("Needs you");
++  expect(notification.options.body).toBe(
++    "A step failed and the run is paused. Orchestrate: cut the clip",
++  );
++  app.send(runs());
++  expect(notification.close).toHaveBeenCalledTimes(1);
++
++  app.send(runs({ paused: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
++  TestNotification.sent[1]?.dispatchEvent(new Event("click"));
++  expect(app.navigate).toHaveBeenCalledWith(openedRun);
++});
++
++it("says Run paused, not Needs you, while the run tries again by itself", async () => {
++  await using app = setup({ focused: false, mode: "notifications-and-sound" });
++  app.send(runs({ paused: true, retries: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
++  const retrying = TestNotification.sent[0]!;
++  expect(retrying.title).toBe("Run paused");
++  expect(retrying.options.body).toBe(
++    "A step failed. It will try again by itself. Orchestrate: cut the clip",
++  );
++  expect(app.sound).toHaveBeenLastCalledWith("completion", expect.anything());
++
++  // Giving up takes the first one back and asks for the person.
++  app.send(runs({ paused: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
++  expect(retrying.close).toHaveBeenCalledTimes(1);
++  expect(TestNotification.sent[1]!.title).toBe("Needs you");
++  expect(app.sound).toHaveBeenLastCalledWith("input", expect.anything());
++});
++
++it("shows a toast while the app is in use, but not for the run on screen", async () => {
++  await using app = setup({ focused: true, mode: "notifications-and-sound" });
++  app.send(runs({ asks: true }));
++  await vi.waitFor(() => expect(app.toast).toHaveBeenCalledTimes(1));
++  const toast = app.toast.mock.calls[0]![0] as {
++    readonly title: string;
++    readonly actionProps: { readonly onClick: () => void };
++  };
++  expect(toast.title).toBe("Needs you");
++  toast.actionProps.onClick();
++  expect(app.navigate).toHaveBeenCalledWith(openedRun);
++  expect(app.closeToast).toHaveBeenCalledWith("toast");
++
++  Object.assign(app.location, { pathname: "/workflows", search: { env: HOME, run: "run" } });
++  app.sound.mockClear();
++  app.send(runs({ ended: true }));
++  await app.settle();
++  expect(app.sound).not.toHaveBeenCalled();
++  expect(app.toast).toHaveBeenCalledTimes(1);
++  expect(TestNotification.sent).toHaveLength(0);
++});
++
++it("follows the notification settings", async () => {
++  await using app = setup({ focused: false, mode: "sound", inApp: false });
++  app.send(runs({ asks: true }));
++  await vi.waitFor(() => expect(app.sound).toHaveBeenCalledWith("input", expect.anything()));
++  expect(TestNotification.sent).toHaveLength(0);
++
++  app.changeMode("off");
++  app.send(runs({ ended: true }));
++  await app.settle();
++  expect(app.sound).toHaveBeenCalledTimes(1);
++
++  // Turned on again, it starts from now.
++  app.changeMode("notifications");
++  await app.settle();
++  expect(TestNotification.sent).toHaveLength(0);
++});
++
++it("does not watch an environment with workflows off", async () => {
++  await using app = setup({ focused: false, enabled: false });
++  app.send(runs({ asks: true }));
++  await app.settle();
++  expect(TestNotification.sent).toHaveLength(0);
++});
++
++it("closes a waiting notification from Notification Center, but forgets a finished one", async () => {
++  await using app = setup({ focused: false });
++  app.send(runs({ asks: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
++  // Windows reports a close when it moves the banner into Notification Center.
++  TestNotification.sent[0]!.dispatchEvent(new Event("close"));
++  app.send(runs());
++  expect(TestNotification.sent[0]!.close).toHaveBeenCalledTimes(1);
++
++  app.send(runs({ ended: true }));
++  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
++  TestNotification.sent[1]!.dispatchEvent(new Event("close"));
++  app.changeMode("off");
++  expect(TestNotification.sent[1]!.close).not.toHaveBeenCalled();
++});
+diff --git a/apps/web/src/components/workflows/brewWorkflowAlerts.logic.test.ts b/apps/web/src/components/workflows/brewWorkflowAlerts.logic.test.ts
+new file mode 100644
+index 0000000000..297eef8061
+--- /dev/null
++++ b/apps/web/src/components/workflows/brewWorkflowAlerts.logic.test.ts
+@@ -0,0 +1,76 @@
++import type { WorkflowQuestion, WorkflowRun, WorkflowRunsSnapshot } from "@t3tools/contracts";
++import { expect, it } from "vite-plus/test";
++
++import { nextWorkflowAlerts } from "./brewWorkflowAlerts.logic";
++
++const run = (runId: string, changes: Partial<WorkflowRun> = {}): WorkflowRun => ({
++  runId,
++  workflow: "brew-orchestrator",
++  version: 1,
++  title: runId,
++  status: "running",
++  detail: null,
++  result: null,
++  pauses: 0,
++  retired: false,
++  resumesAt: null,
++  parentRunId: null,
++  parentStep: null,
++  startedAt: "2026-12-23T10:00:00.000Z",
++  updatedAt: "2026-12-23T10:00:00.000Z",
++  endedAt: null,
++  ...changes,
++});
++const ended = (runId: string, status: WorkflowRun["status"], changes: Partial<WorkflowRun> = {}) =>
++  run(runId, { status, endedAt: "2026-12-23T10:05:00.000Z", ...changes });
++const question = (runId: string, name: string): WorkflowQuestion => ({
++  runId,
++  name,
++  request: { title: "Which one?", choices: ["A", "B"] },
++  askedAt: "2026-12-23T10:01:00.000Z",
++  thread: null,
++});
++const snapshot = (
++  runs: ReadonlyArray<WorkflowRun>,
++  questions: ReadonlyArray<WorkflowQuestion> = [],
++): WorkflowRunsSnapshot => ({ workflows: [], runs, questions });
++const kinds = (from: WorkflowRunsSnapshot, to: WorkflowRunsSnapshot) =>
++  nextWorkflowAlerts(nextWorkflowAlerts(undefined, from).memory, to).alerts.map(
++    (alert) => alert.kind,
++  );
++
++it("stays silent on the first look", () => {
++  const first = snapshot([run("a"), ended("b", "completed")], [question("a", "q")]);
++  expect(nextWorkflowAlerts(undefined, first).alerts).toEqual([]);
++});
++
++it("tells each question once", () => {
++  const asked = snapshot([run("a")], [question("a", "q")]);
++  expect(kinds(snapshot([run("a")]), asked)).toEqual(["question"]);
++  expect(kinds(asked, asked)).toEqual([]);
++  expect(kinds(asked, snapshot([run("a")], [question("a", "q2")]))).toEqual(["question"]);
++});
++
++it("tells a pause when a step first fails and when the run gives up", () => {
++  const paused = (pauses: number, resumesAt: string | null) =>
++    snapshot([run("a", { status: "paused", pauses, resumesAt })]);
++  const later = "2026-12-23T10:10:00.000Z";
++  expect(kinds(snapshot([run("a")]), paused(1, later))).toEqual(["paused"]);
++  expect(kinds(paused(1, later), paused(1, later))).toEqual([]);
++  expect(kinds(snapshot([run("a", { pauses: 1 })]), paused(2, later))).toEqual([]);
++  expect(kinds(snapshot([run("a", { pauses: 3 })]), paused(4, null))).toEqual(["paused"]);
++  // Giving up without another try is news too.
++  expect(kinds(paused(2, later), paused(2, null))).toEqual(["paused"]);
++});
++
++it("tells a run's end once, and keeps quiet about ends nobody waits for", () => {
++  const going = snapshot([run("a")]);
++  expect(kinds(going, snapshot([ended("a", "completed")]))).toEqual(["finished"]);
++  expect(kinds(going, snapshot([ended("a", "stopped")]))).toEqual(["ended"]);
++  expect(kinds(going, snapshot([ended("a", "cancelled")]))).toEqual([]);
++  expect(kinds(going, snapshot([ended("a", "skipped")]))).toEqual([]);
++  expect(kinds(going, snapshot([ended("a", "completed", { parentRunId: "b" })]))).toEqual([]);
++  expect(kinds(snapshot([ended("a", "completed")]), snapshot([ended("a", "completed")]))).toEqual(
++    [],
++  );
++});
+diff --git a/apps/web/src/components/workflows/brewWorkflowAlerts.logic.ts b/apps/web/src/components/workflows/brewWorkflowAlerts.logic.ts
+new file mode 100644
+index 0000000000..5da22ac236
+--- /dev/null
++++ b/apps/web/src/components/workflows/brewWorkflowAlerts.logic.ts
+@@ -0,0 +1,64 @@
++import {
++  workflowQuestionKey,
++  type WorkflowQuestion,
++  type WorkflowRun,
++  type WorkflowRunsSnapshot,
++} from "@t3tools/contracts";
++
++/** What an environment's runs looked like when they were last read. */
++export interface WorkflowAlertMemory {
++  /** The questions open then, by key. */
++  readonly questions: ReadonlySet<string>;
++  /** The runs paused then, by run and pause. */
++  readonly paused: ReadonlySet<string>;
++  /** The runs that had not ended then. */
++  readonly active: ReadonlySet<string>;
++}
++
++export type WorkflowAlert =
++  | { readonly kind: "question"; readonly key: string; readonly question: WorkflowQuestion }
++  | {
++      readonly kind: "paused" | "finished" | "ended";
++      readonly key: string;
++      readonly run: WorkflowRun;
++    };
++
++// `pauses` counts up while a step keeps failing, so each pause has its own key. So has giving up.
++const pauseKey = (run: WorkflowRun) =>
++  `pause:${run.runId}:${run.pauses}${run.resumesAt === null ? ":waits" : ""}`;
++
++/**
++ * The runs that asked something, paused or came to their end since `before`. The first look is a silent
++ * baseline, so opening the app does not bring back old news. A run a person cancelled, one the
++ * workflow skipped and one that is only a part of another run end without a word. A run that tries
++ * again by itself is told when it first pauses and when it gives up, not at every try between.
++ */
++export function nextWorkflowAlerts(
++  before: WorkflowAlertMemory | undefined,
++  snapshot: WorkflowRunsSnapshot,
++): { readonly memory: WorkflowAlertMemory; readonly alerts: ReadonlyArray<WorkflowAlert> } {
++  const memory = {
++    questions: new Set(snapshot.questions.map(workflowQuestionKey)),
++    paused: new Set(snapshot.runs.filter((run) => run.status === "paused").map(pauseKey)),
++    active: new Set(snapshot.runs.filter((run) => run.endedAt === null).map((run) => run.runId)),
++  };
++  if (before === undefined) return { memory, alerts: [] };
++  const asked = snapshot.questions.flatMap((question): ReadonlyArray<WorkflowAlert> => {
++    const key = workflowQuestionKey(question);
++    return before.questions.has(key) ? [] : [{ kind: "question", key, question }];
++  });
++  const paused = snapshot.runs.flatMap((run): ReadonlyArray<WorkflowAlert> => {
++    if (run.status !== "paused" || (run.pauses > 1 && run.resumesAt !== null)) return [];
++    const key = pauseKey(run);
++    return before.paused.has(key) ? [] : [{ kind: "paused", key, run }];
++  });
++  const ended = snapshot.runs.flatMap((run): ReadonlyArray<WorkflowAlert> => {
++    if (!before.active.has(run.runId) || run.endedAt === null || run.parentRunId !== null)
++      return [];
++    if (run.status !== "completed" && run.status !== "stopped") return [];
++    return [
++      { kind: run.status === "completed" ? "finished" : "ended", key: `end:${run.runId}`, run },
++    ];
++  });
++  return { memory, alerts: [...asked, ...paused, ...ended] };
++}
+diff --git a/apps/web/src/components/workflows/brewWorkflowAlerts.ts b/apps/web/src/components/workflows/brewWorkflowAlerts.ts
+new file mode 100644
+index 0000000000..82ec92b71b
+--- /dev/null
++++ b/apps/web/src/components/workflows/brewWorkflowAlerts.ts
+@@ -0,0 +1,235 @@
++import { readWorkflowQuestion } from "@t3tools/client-runtime/workflows";
++import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
++import type { ClientSettings } from "@t3tools/contracts/settings";
++import type { AnyRouter } from "@tanstack/react-router";
++import * as Option from "effect/Option";
++import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
++import { getMessages, msg } from "gt-react";
++
++import { getClientSettings, subscribeClientSettings } from "../../hooks/useSettings";
++import type { MessageResolver } from "../../i18n/messages";
++import { isWindowsPlatform } from "../../lib/utils";
++import { environmentPresentations, environmentSummaries } from "../../state/presentation";
++import { serverEnvironment } from "../../state/server";
++import {
++  hasDesktopNotifications,
++  hasNotificationSound,
++  playNotificationSound,
++} from "../../threadNotifications";
++import { toastManager } from "../ui/toast";
++import {
++  nextWorkflowAlerts,
++  type WorkflowAlert,
++  type WorkflowAlertMemory,
++} from "./brewWorkflowAlerts.logic";
++
++/** The connected environments with workflows turned on, as one string that only changes with them. */
++const workflowEnvironmentsAtom = Atom.make((get) => {
++  const configs = get(environmentPresentations.serverConfigsAtom);
++  return JSON.stringify(
++    get(environmentSummaries.connectedEnvironmentIdsAtom).filter(
++      (id) => configs.get(id)?.settings.workflowsEnabled === true,
++    ),
++  );
++});
++
++/** What the alerts use of the app. Tests stand in for it. */
++const appHost = {
++  environments: workflowEnvironmentsAtom as Atom.Atom<string>,
++  runs: (
++    environmentId: EnvironmentId,
++  ): Atom.Atom<AsyncResult.AsyncResult<WorkflowRunsSnapshot, unknown>> =>
++    serverEnvironment.workflowsLive({ environmentId, input: {} }),
++  settings: (): Pick<ClientSettings, "notificationMode" | "inAppNotificationsEnabled"> =>
++    getClientSettings(),
++  subscribeSettings: (listener: () => void): (() => void) => subscribeClientSettings(listener),
++  playSound: playNotificationSound,
++  toasts: toastManager as Pick<typeof toastManager, "add" | "close">,
++};
++export type WorkflowAlertHost = typeof appHost;
++
++/** An alert that is over once its question is answered or its run goes on. */
++const isOpen = (alert: WorkflowAlert) => alert.kind === "question" || alert.kind === "paused";
++/** A pause that tries again by itself needs nobody yet. */
++const needsPerson = (alert: WorkflowAlert) =>
++  alert.kind === "question" || (alert.kind === "paused" && alert.run.resumesAt === null);
++/** Whether what an alert asked for is still open. An end stays news. */
++const stillWaits = (key: string, memory: WorkflowAlertMemory | undefined) =>
++  memory !== undefined && (memory.questions.has(key) || memory.paused.has(key));
++
++const alertTitle = (alert: WorkflowAlert, m: MessageResolver) =>
++  needsPerson(alert)
++    ? m(msg("Needs you"))
++    : alert.kind === "paused"
++      ? m(msg("Run paused"))
++      : alert.kind === "finished"
++        ? m(msg("Run finished"))
++        : m(msg("Run ended early"));
++
++/**
++ * Tells the person when a workflow run asks them something, pauses or ends, the way threads do: with the
++ * same settings, a toast while they use the app and a desktop notification while they do not.
++ * It reads the runs the app is sent anyway, so it costs no agent turn.
++ */
++export function startWorkflowAlerts(
++  registry: AtomRegistry.AtomRegistry,
++  router: AnyRouter,
++  host: WorkflowAlertHost = appHost,
++): () => void {
++  const watched = new Map<EnvironmentId, () => void>();
++  // Kept while an environment is away, so what it asked meanwhile is still told once it is back.
++  const memories = new Map<EnvironmentId, WorkflowAlertMemory>();
++  /** What closes each alert still on screen. */
++  const shown = new Map<string, { readonly waits: boolean; readonly close: () => void }>();
++  let stopped = false;
++  let sequence = 0;
++
++  const shownKey = (environmentId: EnvironmentId, key: string) => `${environmentId}:${key}`;
++  const dismiss = (key: string) => {
++    const entry = shown.get(key);
++    shown.delete(key);
++    entry?.close();
++  };
++  const dismissAll = () => {
++    for (const key of shown.keys()) dismiss(key);
++  };
++
++  const present = (environmentId: EnvironmentId, alert: WorkflowAlert, m: MessageResolver) => {
++    const { notificationMode: mode, inAppNotificationsEnabled } = host.settings();
++    const runId = alert.kind === "question" ? alert.question.runId : alert.run.runId;
++    const title = alertTitle(alert, m);
++    const body =
++      alert.kind === "question"
++        ? readWorkflowQuestion(alert.question).title
++        : alert.kind === "paused"
++          ? alert.run.resumesAt === null
++            ? m(msg`A step failed and the run is paused. ${{ title: alert.run.title }}`)
++            : m(msg`A step failed. It will try again by itself. ${{ title: alert.run.title }}`)
++          : alert.run.title;
++    const focused = document.visibilityState === "visible" && document.hasFocus();
++    const { pathname, search } = router.state.location;
++    // The run is already in front of them.
++    if (
++      focused &&
++      pathname === "/workflows" &&
++      search.env === environmentId &&
++      search.run === runId
++    ) {
++      return;
++    }
++    if (hasNotificationSound(mode)) {
++      void host.playSound(needsPerson(alert) ? "input" : "completion", () =>
++        hasNotificationSound(host.settings().notificationMode),
++      );
++    }
++    const key = shownKey(environmentId, alert.key);
++    const open = () => {
++      dismiss(key);
++      void router.navigate({ to: "/workflows", search: { env: environmentId, run: runId } });
++    };
++    if (focused) {
++      if (!inAppNotificationsEnabled) return;
++      const toastId = host.toasts.add({
++        type: isOpen(alert) ? "warning" : alert.kind === "finished" ? "success" : "info",
++        title,
++        description: body,
++        onRemove: () => void shown.delete(key),
++        data: { hideCopyButton: true },
++        actionProps: { children: m(msg("Open run")), onClick: open },
++      });
++      shown.set(key, {
++        waits: isOpen(alert),
++        close: () => host.toasts.close(toastId),
++      });
++      return;
++    }
++    if (
++      !hasDesktopNotifications(mode) ||
++      typeof Notification === "undefined" ||
++      Notification.permission !== "granted"
++    ) {
++      return;
++    }
++    try {
++      const notification = new Notification(title, {
++        body,
++        // Short and never reused: Windows drops long tags, and closes a toast that repeats one.
++        tag: `workflow-${(sequence += 1)}`,
++        silent: true,
++        // Windows drops clicks after a toast moves into Notification Center.
++        requireInteraction: isWindowsPlatform(navigator.platform),
++      });
++      shown.set(key, {
++        waits: isOpen(alert),
++        close: () => notification.close(),
++      });
++      // One that waits stays known, so it can still be taken out of Notification Center once settled.
++      if (!isOpen(alert)) {
++        notification.addEventListener("close", () => void shown.delete(key));
++      }
++      notification.addEventListener("click", () => {
++        window.focus();
++        void window.desktopBridge?.revealWindow().catch(() => undefined);
++        open();
++      });
++    } catch {
++      // Some browsers expose Notification but reject desktop presentation.
++    }
++  };
++
++  const watch = (environmentId: EnvironmentId) =>
++    registry.subscribe(
++      host.runs(environmentId),
++      (result) => {
++        const snapshot = Option.getOrUndefined(AsyncResult.value(result));
++        if (snapshot === undefined) return;
++        const { memory, alerts } = nextWorkflowAlerts(memories.get(environmentId), snapshot);
++        memories.set(environmentId, memory);
++        // A question answered or a run resumed anywhere needs nobody any more.
++        for (const [key, entry] of shown) {
++          if (!entry.waits || !key.startsWith(shownKey(environmentId, ""))) continue;
++          if (!stillWaits(key.slice(shownKey(environmentId, "").length), memory)) dismiss(key);
++        }
++        if (alerts.length === 0) return;
++        void getMessages().then((m) => {
++          for (const alert of alerts) {
++            const gone = isOpen(alert) && !stillWaits(alert.key, memories.get(environmentId));
++            if (stopped || gone) continue;
++            present(environmentId, alert, m);
++          }
++        });
++      },
++      { immediate: true },
++    );
++
++  const sync = () => {
++    const { notificationMode, inAppNotificationsEnabled } = host.settings();
++    const enabled = notificationMode !== "off" || inAppNotificationsEnabled;
++    const ids = enabled
++      ? (JSON.parse(registry.get(host.environments)) as ReadonlyArray<EnvironmentId>)
++      : [];
++    if (!enabled) {
++      dismissAll();
++      memories.clear();
++    }
++    for (const [id, unsubscribe] of watched) {
++      if (ids.includes(id)) continue;
++      unsubscribe();
++      watched.delete(id);
++    }
++    for (const id of ids) if (!watched.has(id)) watched.set(id, watch(id));
++  };
++
++  const unsubscribeEnvironments = registry.subscribe(host.environments, sync);
++  const unsubscribeSettings = host.subscribeSettings(sync);
++  sync();
++
++  return () => {
++    stopped = true;
++    unsubscribeEnvironments();
++    unsubscribeSettings();
++    for (const unsubscribe of watched.values()) unsubscribe();
++    watched.clear();
++    dismissAll();
++  };
++}
+diff --git a/apps/web/src/components/workflows/brewWorkflowRunTrack.browser.test.tsx b/apps/web/src/components/workflows/brewWorkflowRunTrack.browser.test.tsx
+new file mode 100644
+index 0000000000..8f7cecafb4
+--- /dev/null
++++ b/apps/web/src/components/workflows/brewWorkflowRunTrack.browser.test.tsx
+@@ -0,0 +1,53 @@
++import "../../index.css";
++
++import type { WorkflowRunNode } from "@t3tools/client-runtime/workflows";
++import { describe, expect, it } from "vite-plus/test";
++
++import { render } from "../../../test/render";
++import { WorkflowRunTrack } from "./WorkflowRunProgress";
++
++const node = (done: number | null, status = "running", endedAt: string | null = null) =>
++  ({
++    run: {
++      endedAt,
++      ...(done === null
++        ? {}
++        : {
++            progress: { done, failed: 0, step: { name: "s", kind: "step", status, startedAt: "" } },
++          }),
++    },
++    children: [],
++    questions: [],
++  }) as unknown as WorkflowRunNode;
++
++describe("WorkflowRunTrack", () => {
++  it.each([
++    [node(0), "Step 1"],
++    [node(6), "Step 7"],
++    // Between steps, the last one done is the one it is on.
++    [node(6, "completed"), "Step 6"],
++    [node(6, "failed"), "Step 7"],
++    [node(1, "completed", "2099-01-01"), "1 step"],
++    [node(15, "completed", "2099-01-01"), "15 steps"],
++    [node(0, "failed", "2099-01-01"), "0 steps"],
++    [node(null), ""],
++  ])("says the step in words", async (run, text) => {
++    await using screen = await render(<WorkflowRunTrack node={run} />);
++    expect(screen.container.textContent).toBe(text);
++  });
++
++  it("keeps every row the same width and fits a long run", async () => {
++    await using screen = await render(
++      <div className="flex flex-col items-start">
++        <WorkflowRunTrack node={node(null)} />
++        <WorkflowRunTrack node={node(8)} />
++        <WorkflowRunTrack node={node(888, "completed", "2099-01-01")} />
++      </div>,
++    );
++    const tracks = [...screen.container.firstElementChild!.children] as HTMLElement[];
++    expect(new Set(tracks.map((track) => track.getBoundingClientRect().width)).size).toBe(1);
++    for (const pill of screen.container.querySelectorAll<HTMLElement>(".truncate")) {
++      expect(pill.scrollWidth).toBeLessThanOrEqual(pill.clientWidth);
++    }
++  });
++});
 diff --git a/apps/web/src/hooks/useCopyToClipboard.test.ts b/apps/web/src/hooks/useCopyToClipboard.test.ts
 index 87d61c6aa6..08fa3c70f3 100644
 --- a/apps/web/src/hooks/useCopyToClipboard.test.ts

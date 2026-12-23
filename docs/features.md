@@ -88,7 +88,18 @@ For work with several steps that one account may not finish. Open **Thread → O
 - **Builder** makes the edits and runs the tests.
 - **Reviewer** (optional) is given only the plan, the diff and the test output, and is asked not to edit.
 
-Add fallback accounts to any step. An account that has this much of a limit left or less (the **safety floor**: 5%, 10% or 20%), or that fails, is passed over, and the next one takes over with notes about what is done. If no account is left for a step, the run stops and waits for you. The run shows in **Workflows**.
+Add fallback accounts to any step. An account that has this much of a limit left or less (the **safety floor**: 5%, 10% or 20%), or that fails, is passed over, and the next one takes over with notes about what is done. If no account is left for a step, the run stops and waits for you. The run shows in **Workflows**, with the step it is on.
+
+**Decision cards.** When a choice is yours to make, such as wording, look or scope, the builder is told to stop and ask instead of guessing. The card lists two or three options with their trade-offs and marks one as **Recommended**. Pick **Something else** to type your own answer. The run waits until you choose.
+
+**Alerts.** You are told when a workflow run needs you, finishes, ends early or pauses. Click the alert to open the run.
+
+- **Needs you**: the run has a question, or it stopped trying after a step kept failing.
+- **Run paused**: a step failed, and the run will try again by itself.
+
+Alerts follow your notification settings, and none is shown for a run you are already looking at.
+
+**The result** is a short summary: **What changed**, **What was checked** and **What needs you**. The checks are what the builder reported, so look over anything important yourself.
 
 <img src="images/orchestrate.png" alt="The Orchestrate a task window with a planner, builder and reviewer" width="480">
 
@@ -124,6 +135,8 @@ Your own messages are never paused. When it pauses, choose **Hand off**, or **Re
 ## Subscription quota
 
 The bar shows where the selected account stands against its limit and when that resets. **Match provider display** in **Settings → General** is on by default and reads Claude as % used and Antigravity as % left; turn it off to choose one reading with **Show usage consumed**. Click the chip for every limit window, each with its reset time over a full-width bar. The bars are green until 75% is used, amber from there, and red at 90% used or more. A limit that is 98% used or more turns to foam.
+
+Under each bar, a few words say how your use compares with the time left until the reset: room to spare, about on pace, or running fast. When you are running fast, it can also say about when the limit runs out. That time is an estimate from your average use so far, and it is left out early in a window, when there is too little to go on.
 
 The numbers are read again after a turn ends, when you open them, and when you switch accounts, at most about once a minute. **Updated … ago** shows how old they are. Google's figure for Antigravity can move by a point on its own.
 

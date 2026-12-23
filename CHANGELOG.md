@@ -4,6 +4,17 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.4.0 (2026-12-23)
+
+### Added
+- **Decision cards.** When an orchestrated task reaches a choice that is yours to make, the builder is told to stop and ask instead of guessing. The card shows two or three options with their trade-offs and marks one as **Recommended**. You can also pick **Something else** and type your own answer. The run waits until you choose.
+- **Run alerts.** Brew & Build tells you when a workflow run needs an answer, finishes, ends early or pauses. Click the alert to open that run. **Needs you** appears only when the run cannot go on without you. A pause that tries again by itself says **Run paused**. Alerts follow your existing notification settings and use no AI.
+- **Quota pace in words.** Each limit in the **Subscription quota** window now says whether you have room to spare, are about on pace, or are running fast. When you are running fast, it can also show about when the limit runs out. That time is always marked as an estimate.
+
+### Changed
+- **Step pills in Workflows.** The list now says **Step 7** while a run is going and **19 steps** once it has ended. This replaces a row of small dots that overlapped.
+- **Plainer finish summaries.** An orchestrated task now ends with **What changed**, **What was checked** and **What needs you**, in short points. Notes from the reviewer are listed as optional.
+
 ## 1.3.0 (2026-12-22)
 
 Now built from T3 Code 0.1.17 (it was 0.1.16), with more than 2,000 fixes and speed-ups from the T3 Code project.
