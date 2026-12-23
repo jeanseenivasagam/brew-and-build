@@ -4,7 +4,7 @@ What Brew & Build adds to the [T3 Code](https://github.com/pingdotgg/t3code) app
 
 ## All features in one place
 
-Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 13 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 14 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
 
 <!-- features:start -->
 | Feature | What it does | Where |
@@ -14,12 +14,13 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Context meter and handoff](#context-meter-and-handoff) | Carry a summary into a fresh thread. | Telemetry bar |
 | [Cheat sheet](#thread-menu-and-quick-reference) | When to hand off, and what the keys do. | Info button on the telemetry bar |
 | [Recover without AI](#recover-without-ai) | A fresh thread from local notes, even at 0% quota. | Thread menu |
-| [Orchestrate a task](#orchestrate-a-task) | Plan, build and review across your accounts. | Thread menu |
+| [Orchestrate a task](#orchestrate-a-task) | Plan, build and review across your accounts. | Telemetry bar and Thread menu |
 | [Send shortcuts](#sending-while-the-ai-works) | Queue, steer, or send and move on. | Settings → Keybindings |
 | [Auto-Guard](#auto-guard) | Pauses automated work past your limits. | Settings → Threads |
 | [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
 | [Cost by project](#cost-by-project) | Tokens and cost per project and thread. | Usage → Cost → Project |
 | [More accounts and models](#more-accounts-and-models) | Add a second account without signing out. | Settings → Providers |
+| [Tools](#tools) | Add MCP servers for your agents to use. | Settings → Tools |
 | [Draft & Malt theme](#draft--malt-theme) | Warm light and dark, one-click switch. | Settings → Appearance |
 | [Updates in the app](#updates-in-the-app) | You choose when to restart. | Settings → About |
 <!-- features:end -->
@@ -82,15 +83,27 @@ The notes are written on your PC from what is already stored, so no model is cal
 
 ### Orchestrate a task
 
-For work with several steps that one account may not finish. Open **Thread → Orchestrate a task**, describe the task and how to tell it works, and choose who does each part:
+For work with several steps that one account may not finish. Click **Orchestrator** on the telemetry bar, or use the Thread menu or `Ctrl+K`. Describe the task and how to tell it works, then choose **Start run**. The window shows who does each part, and **Change defaults** opens the settings.
+
+<img src="images/orchestrate.png" alt="The Orchestrate a task window with the task and one line of defaults" width="480">
+
+Set the defaults once in **Settings → Threads → Orchestrator**. They are saved on this device:
 
 - **Planner** writes a short plan. It is asked not to edit.
 - **Builder** makes the edits and runs the tests.
 - **Reviewer** (optional) is given only the plan, the diff and the test output, and is asked not to edit.
 
-Add fallback accounts to any step. An account that has this much of a limit left or less (the **safety floor**: 5%, 10% or 20%), or that fails, is passed over, and the next one takes over with notes about what is done. If no account is left for a step, the run stops and waits for you. The run shows in **Workflows**, with the step it is on.
+Leave Planner or Builder on **Automatic** to use the thread's own account. Add fallback accounts to any role. An account that has this much of a limit left or less (the **quota floor**: 5%, 10% or 20%), or that fails, is passed over, and the next one takes over with notes about what is done. A signed-out account stays in your list and is skipped until you sign in again. If no account is left for a step, the run stops and waits for you. The run shows in **Workflows**, with the step it is on.
+
+<img src="images/orchestrator-settings.png" alt="Orchestrator settings with a planner, builder and reviewer" width="640">
+
+**Back and forth.** While a workflow run is working or waiting for you, the button on the telemetry bar shows it, such as **Orchestrator: Step 4** or **Orchestrator: Needs you**. Click it in any thread that has started to open the run. In Workflows, **Back to threads** returns you to where you were. To start another run meanwhile, use the Thread menu or `Ctrl+K`.
+
+![The Orchestrator button while a run is working, and when it needs you](images/orchestrator-pill.png)
 
 **Decision cards.** When a choice is yours to make, such as wording, look or scope, the builder is told to stop and ask instead of guessing. The card lists two or three options with their trade-offs and marks one as **Recommended**. Pick **Something else** to type your own answer. The run waits until you choose.
+
+<img src="images/decision-card.png" alt="A decision card with three options, one marked Recommended" width="640">
 
 **Alerts.** You are told when a workflow run needs you, finishes, ends early or pauses. Click the alert to open the run.
 
@@ -100,8 +113,6 @@ Add fallback accounts to any step. An account that has this much of a limit left
 Alerts follow your notification settings, and none is shown for a run you are already looking at.
 
 **The result** is a short summary: **What changed**, **What was checked** and **What needs you**. The checks are what the builder reported, so look over anything important yourself.
-
-<img src="images/orchestrate.png" alt="The Orchestrate a task window with a planner, builder and reviewer" width="480">
 
 Good to know:
 
@@ -140,7 +151,7 @@ Under each bar, a few words say how your use compares with the time left until t
 
 The numbers are read again after a turn ends, when you open them, and when you switch accounts, at most about once a minute. **Updated … ago** shows how old they are. Google's figure for Antigravity can move by a point on its own.
 
-<img src="images/quota-popover.png" alt="Subscription quota with a green, an amber and a red bar" width="450">
+<img src="images/quota-popover.png" alt="Subscription quota with a green, an amber and a red bar, each with its pace in words" width="450">
 
 Claude needs a signed-in Claude Code. Antigravity needs a signed-in `agy` command line and shows that account. Plans without a personal limit say so.
 
@@ -165,6 +176,37 @@ It counts work run in Brew & Build threads only, so it can total less than your 
 - A local DeepSeek agent that you already run shows its own icon, and you can add more accounts for it.
 
 <img src="images/antigravity-orchestrator.png" alt="Choosing the model and thinking level for Antigravity Orchestrator" width="300">
+
+### Use an API key instead of a subscription
+
+You can use models from OpenRouter, DeepSeek or Google AI Studio with your own key. The provider bills that key for what you use. Your subscription sign-ins stay as they are.
+
+> These steps follow each provider's own guide and have not been tested with a live key by us. If a provider changes its address or model names, its guide is right.
+
+**OpenRouter or DeepSeek**, through Claude Code:
+
+1. Open **Settings → Providers**, add a provider and choose **Claude**. Give it a name such as `OpenRouter`.
+2. On the **Config** step, set **CLAUDE_CONFIG_DIR path** to a new folder of its own, such as `~/.claude_openrouter`, so it does not share your Claude sign-in.
+3. Under **Environment → Variables**, add the rows below. New variables start as sensitive; keep that on for the key.
+4. Under **Models**, choose **Add custom model** and enter the model name from the provider's list.
+5. Pick the new account and model in the model picker, and send a short test message.
+
+| Variable | OpenRouter | DeepSeek |
+| --- | --- | --- |
+| `ANTHROPIC_BASE_URL` | `https://openrouter.ai/api` | `https://api.deepseek.com/anthropic` |
+| `ANTHROPIC_AUTH_TOKEN` | Your OpenRouter key | Your DeepSeek key |
+| `ANTHROPIC_API_KEY` | Add it and leave the value empty | Add it and leave the value empty |
+
+- DeepSeek answers to Claude's model names too: names that start with `claude-opus` run on its Pro model, and other Claude names run on its Flash model. The two have different prices.
+- Guides: [OpenRouter](https://openrouter.ai/docs/guides/coding-agents/claude-code-integration), [DeepSeek](https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code).
+
+**Gemini (Google AI Studio)**, through Antigravity: open the Antigravity provider in **Settings → Providers**, choose **Gemini API key** as the sign-in, and enter your key.
+
+**Where keys are kept.** A value marked as sensitive is stored in its own file on your PC, apart from your settings, and is not shown again in the app. Brew & Build does not encrypt that file, so anyone who can read your Windows user folder can read the key. A value you do not mark as sensitive is saved as plain text in your settings.
+
+## Tools
+
+**Settings → Tools** is where you add MCP servers, which give your agents extra tools. You can add one yourself or bring in one that your agents already use, and see any that failed to start. Signing in to a server from this page needs the **MCP gateway**, which you turn on in **Settings → Labs**.
 
 ## Draft & Malt theme
 

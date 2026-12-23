@@ -5296,6 +5296,55 @@ index 0000000000..d2512cb638
 +    </div>
 +  );
 +}
+diff --git a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
+index 35c964af26..f0371013e3 100644
+--- a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
++++ b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
+@@ -14,6 +14,7 @@ import {
+   ShieldCheckIcon,
+   TimerIcon,
+   UsersIcon,
++  WrenchIcon,
+ } from "lucide-react";
+ 
+ import { BREW_HUB_GROUP, ITEM_ICON_CLASS, type CommandPaletteGroup } from "../CommandPalette.logic";
+@@ -40,6 +41,7 @@ export const BREW_FEATURE_ICONS = {
+   "refresh-cw": RefreshCwIcon,
+   lifebuoy: LifeBuoyIcon,
+   network: NetworkIcon,
++  wrench: WrenchIcon,
+ } satisfies Record<string, LucideIcon>;
+ 
+ export type BrewFeatureIcon = keyof typeof BREW_FEATURE_ICONS;
+diff --git a/apps/web/src/components/brew/brewFeatures.json b/apps/web/src/components/brew/brewFeatures.json
+index 2492ce3cb1..10eff35091 100644
+--- a/apps/web/src/components/brew/brewFeatures.json
++++ b/apps/web/src/components/brew/brewFeatures.json
+@@ -49,7 +49,7 @@
+     "icon": "network",
+     "title": "Orchestrate a task",
+     "summary": "Plan, build and review across your accounts.",
+-    "where": "Thread menu",
++    "where": "Telemetry bar and Thread menu",
+     "docs": "orchestrate-a-task",
+     "open": { "type": "thread-menu", "item": "orchestrate" }
+   },
+@@ -98,6 +98,15 @@
+     "docs": "more-accounts-and-models",
+     "open": { "type": "settings", "to": "/settings/providers", "anchor": "providers" }
+   },
++  {
++    "id": "tools",
++    "icon": "wrench",
++    "title": "Tools",
++    "summary": "Add MCP servers for your agents to use.",
++    "where": "Settings → Tools",
++    "docs": "tools",
++    "open": { "type": "settings", "to": "/settings/tools", "anchor": "mcp-servers" }
++  },
+   {
+     "id": "theme",
+     "icon": "palette",
 diff --git a/apps/web/src/components/brew/brewRequests.ts b/apps/web/src/components/brew/brewRequests.ts
 index 1a3020de89..7d5e615337 100644
 --- a/apps/web/src/components/brew/brewRequests.ts
@@ -5382,6 +5431,761 @@ index 3277b5f2e3..e80a5255bf 100644
      setup(
        injectMcpAppDocumentBootstrap(
          `<script>
+diff --git a/apps/web/src/components/chat/OrchestrateButton.tsx b/apps/web/src/components/chat/OrchestrateButton.tsx
+new file mode 100644
+index 0000000000..dcac07ece0
+--- /dev/null
++++ b/apps/web/src/components/chat/OrchestrateButton.tsx
+@@ -0,0 +1,95 @@
++import { useNavigate } from "@tanstack/react-router";
++import { T, useGT } from "gt-react";
++import { NetworkIcon } from "lucide-react";
++import type { ReactElement } from "react";
++
++import type { LiveRun } from "../workflows/brewLiveRun.logic";
++import { useBrewLiveRun } from "../workflows/useBrewLiveRun";
++import { Button } from "../ui/button";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++
++function Hinted(props: { readonly label: string; readonly children: ReactElement }) {
++  return (
++    <Tooltip>
++      <TooltipTrigger render={props.children} />
++      <TooltipPopup side="top">{props.label}</TooltipPopup>
++    </Tooltip>
++  );
++}
++
++/** While a run is under way: what it is doing, and one click back to it. */
++function LiveRunPill({ run }: { readonly run: LiveRun }) {
++  const gt = useGT();
++  const navigate = useNavigate();
++  const status =
++    run.state === "needs-you"
++      ? gt`Needs you`
++      : run.state === "retrying"
++        ? gt`Retrying`
++        : run.step === null
++          ? gt`Starting`
++          : gt`Step ${{ step: run.step }}`;
++  const hint = gt`Open run: ${{ title: run.title }}`;
++  return (
++    <Hinted
++      label={run.others === 0 ? hint : `${hint} (${gt`+${{ count: run.others }} more under way`})`}
++    >
++      <Button
++        size="micro"
++        variant={run.state === "needs-you" ? "warning-outline" : "outline"}
++        className="@min-[47.5rem]:@max-[56rem]:-mx-2"
++        aria-label={gt`Orchestrator: ${{ status }}. Open run`}
++        onClick={() =>
++          void navigate({
++            to: "/workflows",
++            search: { env: run.environmentId, run: run.runId },
++          })
++        }
++      >
++        {/* The words take the icon's place where both would crowd the quota text. */}
++        <NetworkIcon aria-hidden className="@min-[47.5rem]:@max-[56rem]:hidden" />
++        <span className="whitespace-nowrap tabular-nums">
++          <span className="hidden @min-[47.5rem]:inline">
++            <T>Orchestrator:</T>{" "}
++          </span>
++          {status}
++        </span>
++      </Button>
++    </Hinted>
++  );
++}
++
++/** Starts a run, or leads back to the one under way. Ctrl+K and the Thread menu always start one. */
++export function OrchestrateButton(props: {
++  readonly available: boolean;
++  /** A turn runs in this thread, and a new run would edit the same folder. */
++  readonly busy: boolean;
++  readonly onLaunch: () => void;
++}) {
++  const gt = useGT();
++  const run = useBrewLiveRun();
++  if (run !== null) return <LiveRunPill run={run} />;
++  if (!props.available) return null;
++  return (
++    <Hinted
++      label={
++        props.busy
++          ? gt`The Orchestrator edits the same folder, so it waits until the turn ends.`
++          : gt`Plan, build and review a task in steps.`
++      }
++    >
++      <Button
++        size="micro"
++        variant="ghost-muted"
++        disabled={props.busy}
++        aria-label={gt`Orchestrate a task`}
++        onClick={props.onLaunch}
++      >
++        <NetworkIcon aria-hidden />
++        <span className="hidden @min-[47.5rem]:inline">
++          <T>Orchestrator</T>
++        </span>
++      </Button>
++    </Hinted>
++  );
++}
+diff --git a/apps/web/src/components/chat/OrchestratorDialog.browser.test.tsx b/apps/web/src/components/chat/OrchestratorDialog.browser.test.tsx
+new file mode 100644
+index 0000000000..4782fff5f0
+--- /dev/null
++++ b/apps/web/src/components/chat/OrchestratorDialog.browser.test.tsx
+@@ -0,0 +1,175 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The dialog starts a run on a live environment, which a browser render cannot provide.
++import "../../index.css";
++
++import {
++  DEFAULT_UNIFIED_SETTINGS,
++  EnvironmentId,
++  ProjectId,
++  ProviderDriverKind,
++  ProviderInstanceId,
++  type ServerProvider,
++  ThreadId,
++} from "@t3tools/contracts";
++import type { ReactNode } from "react";
++import { describe, expect, it, vi } from "vite-plus/test";
++import { userEvent } from "vite-plus/test/browser";
++
++import { render } from "../../../test/render";
++import { providerInstanceEntriesFor } from "../../providerInstances";
++import { OrchestratorSettings } from "../settings/OrchestratorSettings";
++import { ORCHESTRATOR_ROLES_KEY } from "./brewOrchestratorRoles";
++import { OrchestratorDialog } from "./OrchestratorDialog";
++
++const state = vi.hoisted(() => ({ start: vi.fn(), navigate: vi.fn() }));
++vi.mock(import("@tanstack/react-router"), async (original) => ({
++  ...(await original()),
++  useNavigate: (() => state.navigate) as never,
++  Link: ((props: { children: ReactNode; to: string; hash?: string; onClick?: () => void }) => (
++    <button data-to={`${props.to}#${props.hash ?? ""}`} onClick={props.onClick}>
++      {props.children}
++    </button>
++  )) as never,
++}));
++vi.mock(import("../../state/use-atom-command"), async (original) => ({
++  ...(await original()),
++  useAtomCommand: (() => state.start) as never,
++}));
++vi.mock(import("../../state/server"), async (original) => {
++  const actual = await original();
++  const { Atom } = await import("effect/reactivity");
++  const allowed = Atom.make(true);
++  return {
++    ...actual,
++    serverEnvironment: {
++      ...actual.serverEnvironment,
++      startOrchestrator: { permissionAtom: () => allowed },
++    } as never,
++  };
++});
++vi.mock(import("../../hooks/useSettings"), async (original) => ({
++  ...(await original()),
++  useEnvironmentSettings: (() => ({ workflowsEnabled: true })) as never,
++}));
++
++const environmentId = EnvironmentId.make("env-1");
++const account = (id: string, driver: string, model: string, name: string, signedIn = true) =>
++  ({
++    instanceId: ProviderInstanceId.make(id),
++    driver: ProviderDriverKind.make(driver),
++    displayName: id,
++    enabled: true,
++    installed: true,
++    status: signedIn ? "ready" : "error",
++    version: "1",
++    auth: { status: signedIn ? "authenticated" : "unauthenticated" },
++    checkedAt: "2026-12-01T00:00:00.000Z",
++    models: [{ slug: model, name, isCustom: false, capabilities: null }],
++    slashCommands: [],
++    skills: [],
++  }) as unknown as ServerProvider;
++const claude = account("claudeAgent", "claudeAgent", "claude-opus-5-5", "Claude Opus 5.5");
++const codexOut = account("codex", "codex", "gpt-6", "GPT-6", false);
++const providers = [claude, codexOut];
++const pick = (instanceId: string, model: string) => ({ instanceId, model });
++
++const save = (roles: object) =>
++  localStorage.setItem(
++    ORCHESTRATOR_ROLES_KEY,
++    JSON.stringify({ planner: [], builder: [], reviewer: [], minPercentLeft: 10, ...roles }),
++  );
++const saved = () => JSON.parse(localStorage.getItem(ORCHESTRATOR_ROLES_KEY)!);
++
++const dialog = (open = true, onOpenChange: (open: boolean) => void = () => {}) => (
++  <OrchestratorDialog
++    open={open}
++    onOpenChange={onOpenChange}
++    target={{
++      environmentId,
++      projectId: ProjectId.make("project-1"),
++      threadId: ThreadId.make("thread-1"),
++      providers: providerInstanceEntriesFor(providers, DEFAULT_UNIFIED_SETTINGS, null),
++      selection: { instanceId: claude.instanceId, model: "claude-opus-5-5" },
++    }}
++  />
++);
++
++function fresh(roles: object = {}): Disposable {
++  save(roles);
++  state.start.mockReset().mockResolvedValue({ _tag: "Success", value: { runId: "run-1" } });
++  state.navigate.mockReset();
++  return { [Symbol.dispose]: () => localStorage.removeItem(ORCHESTRATOR_ROLES_KEY) };
++}
++
++describe("OrchestratorDialog", () => {
++  it("starts with the saved defaults and leaves a signed-out fallback out of the run only", async () => {
++    using _ = fresh({
++      planner: [pick("codex", "gpt-6"), pick("claudeAgent", "claude-opus-5-5")],
++      reviewer: [pick("claudeAgent", "claude-opus-5-5")],
++      minPercentLeft: 20,
++    });
++    const before = saved();
++    await using screen = await render(dialog());
++    await screen.getByRole("textbox", { name: "Task" }).fill("Add a help command");
++    await userEvent.keyboard("{Control>}{Enter}{/Control}");
++    await vi.waitFor(() => expect(state.navigate).toHaveBeenCalled());
++    expect(state.start).toHaveBeenCalledTimes(1);
++    expect(state.start.mock.calls[0]![0].input.input).toMatchObject({
++      task: "Add a help command",
++      planner: [pick("claudeAgent", "claude-opus-5-5")],
++      builder: [pick("claudeAgent", "claude-opus-5-5")],
++      reviewer: [pick("claudeAgent", "claude-opus-5-5")],
++      minPercentLeft: 20,
++    });
++    expect(saved()).toEqual(before);
++  });
++
++  it("says which role has no ready account instead of using another one", async () => {
++    using _ = fresh({ builder: [pick("codex", "gpt-6")] });
++    await using screen = await render(dialog());
++    await screen.getByRole("textbox", { name: "Task" }).fill("Add a help command");
++    await expect.element(screen.getByText(/chosen for the Builder is ready/)).toBeVisible();
++    await expect.element(screen.getByRole("button", { name: "Start run" })).toBeDisabled();
++  });
++
++  it("keeps the task text while the defaults are changed", async () => {
++    using _ = fresh();
++    const onOpenChange = vi.fn();
++    await using screen = await render(dialog(true, onOpenChange));
++    await screen.getByRole("textbox", { name: "Task" }).fill("Half a thought");
++    await screen.getByRole("button", { name: "Change defaults" }).click();
++    expect(onOpenChange).toHaveBeenCalledWith(false);
++    await screen.rerender(dialog(false));
++    await screen.rerender(dialog());
++    await expect
++      .element(screen.getByRole("textbox", { name: "Task" }))
++      .toHaveValue("Half a thought");
++  });
++});
++
++describe("OrchestratorSettings", () => {
++  it("keeps a signed-out fallback when something else changes", async () => {
++    using _ = fresh({ planner: [pick("claudeAgent", "claude-opus-5-5"), pick("codex", "gpt-6")] });
++    await using screen = await render(
++      <OrchestratorSettings
++        environmentId={environmentId}
++        settings={DEFAULT_UNIFIED_SETTINGS}
++        providers={providers}
++      />,
++    );
++    await expect.element(screen.getByText("Signed out, skipped for now")).toBeVisible();
++    await screen.getByRole("combobox", { name: "Quota floor" }).click();
++    await screen.getByRole("option", { name: "20%" }).click();
++    await vi.waitFor(() => expect(saved().minPercentLeft).toBe(20));
++    expect(saved().planner).toHaveLength(2);
++
++    await screen.getByRole("button", { name: "Move Planner fallback 1 up" }).click();
++    await vi.waitFor(() =>
++      expect(saved().planner.map((entry: { model: string }) => entry.model)).toEqual([
++        "gpt-6",
++        "claude-opus-5-5",
++      ]),
++    );
++    await screen.getByRole("button", { name: "Reset Planner to default" }).click();
++    await vi.waitFor(() => expect(saved().planner).toEqual([]));
++  });
++});
+diff --git a/apps/web/src/components/chat/OrchestratorDialog.tsx b/apps/web/src/components/chat/OrchestratorDialog.tsx
+index e042a37850..59cd20f7c0 100644
+--- a/apps/web/src/components/chat/OrchestratorDialog.tsx
++++ b/apps/web/src/components/chat/OrchestratorDialog.tsx
+@@ -1,22 +1,12 @@
+ import { useAtomValue } from "@effect/atom-react";
+-import { isReasoningSelect } from "@t3tools/client-runtime/model-traits";
+-import {
+-  BrewOrchestratorCandidate,
+-  type EnvironmentId,
+-  type ProjectId,
+-  ProviderInstanceId,
+-  type ThreadId,
+-} from "@t3tools/contracts";
++import type { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+ import { Link, useNavigate } from "@tanstack/react-router";
+-import * as Schema from "effect/Schema";
+ import { T, useGT } from "gt-react";
+-import { PlusIcon, XIcon } from "lucide-react";
+ import { useState } from "react";
+ 
+-import { useLocalStorage } from "../../hooks/useLocalStorage";
+ import { useEnvironmentSettings } from "../../hooks/useSettings";
+ import { randomUUID } from "../../lib/utils";
+-import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
++import type { ProviderInstanceEntry } from "../../providerInstances";
+ import { serverEnvironment } from "../../state/server";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import { Button } from "../ui/button";
+@@ -29,8 +19,17 @@ import {
+   DialogPopup,
+   DialogTitle,
+ } from "../ui/dialog";
+-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+ import { Textarea } from "../ui/textarea";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import {
++  candidateModelLabel,
++  isReadyAccount,
++  ORCHESTRATOR_ROLES,
++  type OrchestratorRole,
++  rolesForRun,
++  useOrchestratorRoles,
++} from "./brewOrchestratorRoles";
++import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+ 
+ /** What the thread menu needs to start a run beside this thread. */
+ export type OrchestratorTarget = {
+@@ -41,155 +40,15 @@ export type OrchestratorTarget = {
+   readonly selection: { readonly instanceId: ProviderInstanceId; readonly model: string } | null;
+ };
+ 
+-const Roles = Schema.Struct({
+-  planner: Schema.Array(BrewOrchestratorCandidate),
+-  builder: Schema.Array(BrewOrchestratorCandidate),
+-  reviewer: Schema.Array(BrewOrchestratorCandidate),
+-  minPercentLeft: Schema.Number,
+-});
+-type Roles = typeof Roles.Type;
+-type Role = "planner" | "builder" | "reviewer";
+-
+-const UNSAVED: Roles = { planner: [], builder: [], reviewer: [], minPercentLeft: 10 };
+-const DEFAULT_REASONING = "default";
+-const FLOORS = [5, 10, 20];
+-
+-/** Only accounts that can run a turn now; one that signs in later shows up by itself. */
+-const readyAccounts = (providers: ReadonlyArray<ProviderInstanceEntry>) =>
+-  providers.filter(
+-    (entry) =>
+-      entry.installed &&
+-      isProviderInstancePickerReady(entry) &&
+-      entry.snapshot.auth.status !== "unauthenticated" &&
+-      entry.models.length > 0,
+-  );
+-
+-const defaultModel = (entry: ProviderInstanceEntry, prefer?: string) =>
+-  (prefer === undefined ? undefined : entry.models.find((model) => model.slug.includes(prefer))) ??
+-  entry.models.find((model) => model.isDefault && !model.isCustom) ??
+-  entry.models[0]!;
+-
+-function suggest(
+-  accounts: ReadonlyArray<ProviderInstanceEntry>,
+-  selection: OrchestratorTarget["selection"],
+-  role: Role,
+-): BrewOrchestratorCandidate[] {
+-  const entry =
+-    accounts.find((account) => account.instanceId === selection?.instanceId) ?? accounts[0];
+-  if (entry === undefined) return [];
+-  const current =
+-    entry.instanceId === selection?.instanceId ? selection.model : defaultModel(entry).slug;
+-  // Planning is where a stronger model pays for itself.
+-  const model = role === "planner" ? defaultModel(entry, "opus").slug : current;
+-  return [{ instanceId: entry.instanceId, model }];
+-}
+-
+-function Choice(props: {
+-  readonly label: string;
+-  readonly value: string;
+-  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
+-  readonly onChange: (value: string) => void;
+-}) {
+-  return (
+-    <Select
+-      value={props.value}
+-      onValueChange={(value) => {
+-        if (typeof value === "string") props.onChange(value);
+-      }}
+-    >
+-      <SelectTrigger size="sm" className="min-w-0 flex-1" aria-label={props.label}>
+-        <SelectValue>
+-          {(value: string) =>
+-            props.options.find((option) => option.value === value)?.label ?? value
+-          }
+-        </SelectValue>
+-      </SelectTrigger>
+-      <SelectPopup alignItemWithTrigger={false}>
+-        {props.options.map((option) => (
+-          <SelectItem key={option.value} value={option.value}>
+-            {option.label}
+-          </SelectItem>
+-        ))}
+-      </SelectPopup>
+-    </Select>
+-  );
+-}
+-
+-function CandidateRow(props: {
+-  readonly accounts: ReadonlyArray<ProviderInstanceEntry>;
+-  readonly candidate: BrewOrchestratorCandidate;
+-  readonly onChange: (candidate: BrewOrchestratorCandidate) => void;
+-  readonly onRemove: (() => void) | null;
+-}) {
+-  const gt = useGT();
+-  const { candidate } = props;
+-  const entry = props.accounts.find((account) => account.instanceId === candidate.instanceId)!;
+-  const model = entry.models.find((option) => option.slug === candidate.model);
+-  const reasoning = model?.capabilities?.optionDescriptors?.find(isReasoningSelect);
+-  const chosen = Array.isArray(candidate.options)
+-    ? candidate.options.find((option) => option.id === reasoning?.id)?.value
+-    : undefined;
+-  return (
+-    <div className="flex items-center gap-1.5">
+-      <Choice
+-        label={gt`Account`}
+-        value={candidate.instanceId}
+-        options={props.accounts.map((account) => ({
+-          value: account.instanceId,
+-          label: account.displayName,
+-        }))}
+-        onChange={(instanceId) => {
+-          const next = props.accounts.find((account) => account.instanceId === instanceId)!;
+-          props.onChange({
+-            instanceId: ProviderInstanceId.make(instanceId),
+-            model: defaultModel(next).slug,
+-          });
+-        }}
+-      />
+-      <Choice
+-        label={gt`Model`}
+-        value={candidate.model}
+-        options={entry.models.map((option) => ({ value: option.slug, label: option.name }))}
+-        onChange={(slug) => props.onChange({ instanceId: candidate.instanceId, model: slug })}
+-      />
+-      {reasoning === undefined ? null : (
+-        <Choice
+-          label={gt`Reasoning`}
+-          value={typeof chosen === "string" ? chosen : DEFAULT_REASONING}
+-          options={[
+-            { value: DEFAULT_REASONING, label: gt`Default reasoning` },
+-            ...reasoning.options.map((option) => ({ value: option.id, label: option.label })),
+-          ]}
+-          onChange={(value) =>
+-            props.onChange({
+-              instanceId: candidate.instanceId,
+-              model: candidate.model,
+-              ...(value === DEFAULT_REASONING ? {} : { options: [{ id: reasoning.id, value }] }),
+-            })
+-          }
+-        />
+-      )}
+-      {props.onRemove === null ? null : (
+-        <Button
+-          size="icon-xs"
+-          variant="ghost-muted"
+-          aria-label={gt`Remove`}
+-          onClick={props.onRemove}
+-        >
+-          <XIcon aria-hidden />
+-        </Button>
+-      )}
+-    </div>
+-  );
+-}
+-
+ function OrchestratorForm(props: {
+   readonly target: OrchestratorTarget;
++  readonly task: string;
++  readonly onTaskChange: (task: string) => void;
+   readonly onClose: () => void;
+ }) {
+   const gt = useGT();
+   const navigate = useNavigate();
+-  const { target } = props;
++  const { target, task } = props;
+   const enabled = useEnvironmentSettings(target.environmentId).workflowsEnabled;
+   const allowed = useAtomValue(
+     serverEnvironment.startOrchestrator.permissionAtom(target.environmentId),
+@@ -197,32 +56,15 @@ function OrchestratorForm(props: {
+   const start = useAtomCommand(serverEnvironment.startOrchestrator, {
+     label: "start orchestrator",
+   });
+-  const [saved, setSaved] = useLocalStorage("t3code:brew-orchestrator-roles:v1", UNSAVED, Roles);
+-  const [task, setTask] = useState("");
++  const [saved] = useOrchestratorRoles();
+   const [busy, setBusy] = useState(false);
+   // One id per opening, so a double click starts one run.
+   const [requestId] = useState(() => randomUUID());
+ 
+-  const accounts = readyAccounts(target.providers);
+-  const usable = (candidate: BrewOrchestratorCandidate) =>
+-    accounts.some((account) => account.instanceId === candidate.instanceId);
+-  const shown = (role: Role) => {
+-    const kept = saved[role].filter(usable);
+-    return kept.length > 0 || role === "reviewer"
+-      ? kept
+-      : suggest(accounts, target.selection, role);
+-  };
+-  const roles = {
+-    planner: shown("planner"),
+-    builder: shown("builder"),
+-    reviewer: shown("reviewer"),
+-  };
+-  const change = (role: Role, candidates: ReadonlyArray<BrewOrchestratorCandidate>) =>
+-    setSaved({ ...saved, ...roles, [role]: candidates });
+-
+-  const [planner, ...plannerRest] = roles.planner;
+-  const [builder, ...builderRest] = roles.builder;
+-  const [reviewer, ...reviewerRest] = roles.reviewer;
++  const roles = rolesForRun(saved, target.providers, target.selection);
++  const [planner, ...plannerRest] = roles.planner.candidates;
++  const [builder, ...builderRest] = roles.builder.candidates;
++  const [reviewer, ...reviewerRest] = roles.reviewer.candidates;
+   const ready =
+     enabled &&
+     allowed &&
+@@ -251,6 +93,7 @@ function OrchestratorForm(props: {
+     });
+     setBusy(false);
+     if (result._tag !== "Success") return;
++    props.onTaskChange("");
+     props.onClose();
+     await navigate({
+       to: "/workflows",
+@@ -258,14 +101,35 @@ function OrchestratorForm(props: {
+     });
+   };
+ 
+-  const titles: Record<Role, { readonly name: string; readonly does: string }> = {
+-    planner: { name: gt`Planner`, does: gt`Writes a short plan. Asked not to edit.` },
+-    builder: { name: gt`Builder`, does: gt`Makes the edits and runs the tests.` },
+-    reviewer: {
+-      name: gt`Reviewer (optional)`,
+-      does: gt`Is given only the plan, the diff and the test output. Asked not to edit.`,
+-    },
++  const names: Record<OrchestratorRole, string> = {
++    planner: gt`Planner`,
++    builder: gt`Builder`,
++    reviewer: gt`Reviewer`,
+   };
++  const anyReady = target.providers.some(isReadyAccount);
++  const problem = !enabled ? (
++    <T>
++      This runs on Workflows, which is off. Turn it on in{" "}
++      <Link
++        to="/settings/labs"
++        className="underline underline-offset-2"
++        onClick={() => props.onClose()}
++      >
++        Settings → Labs
++      </Link>
++      .
++    </T>
++  ) : !allowed ? (
++    <T>This connection is not allowed to start runs.</T>
++  ) : !anyReady ? (
++    <T>No signed-in account is ready. Sign in under Settings → Providers.</T>
++  ) : roles.planner.unavailable ? (
++    <T>No account chosen for the Planner is ready. Sign in, or change the defaults.</T>
++  ) : roles.builder.unavailable ? (
++    <T>No account chosen for the Builder is ready. Sign in, or change the defaults.</T>
++  ) : roles.reviewer.unavailable ? (
++    <T>No account chosen for the Reviewer is ready, so this run would not be reviewed.</T>
++  ) : null;
+ 
+   return (
+     <>
+@@ -274,97 +138,78 @@ function OrchestratorForm(props: {
+           <T>Orchestrate a task</T>
+         </DialogTitle>
+         <DialogDescription>
+-          <T>
+-            For work that takes several steps. It uses at least two agent turns, so send a small
+-            change as a normal message.
+-          </T>
++          <T>Planned, built and checked in steps. For a small change, send a message instead.</T>
+         </DialogDescription>
+       </DialogHeader>
+       <DialogPanel>
+-        <div className="space-y-4">
+-          {enabled ? null : (
+-            <p className="rounded-md bg-warning-surface px-2 py-1.5 text-warning-foreground text-sm">
+-              <T>
+-                This runs on Workflows, which is off. Turn it on in{" "}
+-                <Link to="/settings/labs" className="underline underline-offset-2">
+-                  Settings → Labs
+-                </Link>
+-                .
+-              </T>
+-            </p>
+-          )}
++        <div className="space-y-3">
+           <Textarea
+             aria-label={gt`Task`}
++            rows={5}
+             placeholder={gt`What should be done, and how to tell it works`}
+             value={task}
+-            onChange={(event) => setTask(event.target.value)}
++            onChange={(event) => props.onTaskChange(event.target.value)}
++            onKeyDown={(event) => {
++              if (event.key !== "Enter" || !(event.ctrlKey || event.metaKey)) return;
++              event.preventDefault();
++              void run();
++            }}
+           />
+-          {(["planner", "builder", "reviewer"] as const).map((role) => (
+-            <section key={role} className="space-y-1.5">
+-              <h3 className="font-medium text-sm">{titles[role].name}</h3>
+-              <p className="text-muted-foreground text-xs">{titles[role].does}</p>
+-              {roles[role].map((candidate, index) => (
+-                <CandidateRow
+-                  // oxlint-disable-next-line react/no-array-index-key -- the order is the identity.
+-                  key={index}
+-                  accounts={accounts}
+-                  candidate={candidate}
+-                  onChange={(next) =>
+-                    change(
+-                      role,
+-                      roles[role].map((other, at) => (at === index ? next : other)),
+-                    )
+-                  }
+-                  onRemove={
+-                    role === "reviewer" || roles[role].length > 1
+-                      ? () =>
+-                          change(
+-                            role,
+-                            roles[role].filter((_, at) => at !== index),
+-                          )
+-                      : null
+-                  }
+-                />
+-              ))}
+-              <Button
+-                size="xs"
+-                variant="ghost-muted"
+-                disabled={accounts.length === 0}
+-                onClick={() =>
+-                  change(role, [...roles[role], ...suggest(accounts, target.selection, role)])
+-                }
+-              >
+-                <PlusIcon aria-hidden />
+-                {roles[role].length === 0 ? <T>Add a reviewer</T> : <T>Add a fallback</T>}
+-              </Button>
+-            </section>
+-          ))}
+-          <div className="flex items-center gap-2 text-sm">
+-            <span className="flex-1">
+-              <T>Pass over an account with this much of a limit left, or less</T>
+-            </span>
+-            <div className="flex w-24">
+-              <Choice
+-                label={gt`Safety floor`}
+-                value={String(saved.minPercentLeft)}
+-                options={FLOORS.map((floor) => ({ value: String(floor), label: `${floor}%` }))}
+-                onChange={(floor) =>
+-                  setSaved({ ...saved, ...roles, minPercentLeft: Number(floor) })
+-                }
+-              />
+-            </div>
+-          </div>
+-          {accounts.length === 0 ? (
+-            <p className="text-muted-foreground text-sm">
+-              <T>No signed-in account is ready.</T>
++          <ul
++            aria-label={gt`Who does what`}
++            className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1.5 text-xs"
++          >
++            {ORCHESTRATOR_ROLES.map((role) => {
++              const first = roles[role].candidates[0];
++              if (first === undefined) return null;
++              const entry = target.providers.find(
++                (account) => account.instanceId === first.instanceId,
++              );
++              return (
++                <li key={role} className="flex min-w-0 items-center gap-1.5">
++                  <span className="text-muted-foreground">{names[role]}</span>
++                  {entry === undefined ? null : (
++                    <Tooltip>
++                      <TooltipTrigger render={<span className="flex shrink-0" />}>
++                        <ProviderInstanceIcon
++                          driverKind={entry.driverKind}
++                          instanceId={entry.instanceId}
++                          displayName={entry.displayName}
++                          accentColor={entry.accentColor}
++                          acpRegistryIconUrl={entry.acpRegistryIconUrl}
++                          className="size-3.5"
++                          iconClassName="size-3.5"
++                        />
++                      </TooltipTrigger>
++                      <TooltipPopup side="top">{entry.displayName}</TooltipPopup>
++                    </Tooltip>
++                  )}
++                  <span className="truncate font-medium text-foreground">
++                    {candidateModelLabel(first, entry)}
++                  </span>
++                </li>
++              );
++            })}
++          </ul>
++          {problem === null ? null : (
++            <p
++              role="status"
++              className="rounded-md bg-warning-surface px-2.5 py-1.5 text-warning-foreground text-xs"
++            >
++              {problem}
+             </p>
+-          ) : null}
++          )}
+         </div>
+       </DialogPanel>
+       <DialogFooter>
+-        <Button variant="outline" onClick={props.onClose}>
+-          <T>Cancel</T>
+-        </Button>
++        <Link
++          to="/settings/threads"
++          hash="orchestrator"
++          className="me-auto self-center rounded-sm text-xs text-muted-foreground underline underline-offset-2 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
++          onClick={() => props.onClose()}
++        >
++          <T>Change defaults</T>
++        </Link>
+         <Button disabled={!ready} onClick={() => void run()}>
+           {busy ? <T>Starting…</T> : <T>Start run</T>}
+         </Button>
+@@ -378,10 +223,17 @@ export function OrchestratorDialog(props: {
+   readonly open: boolean;
+   readonly onOpenChange: (open: boolean) => void;
+ }) {
++  // Outlives the closed dialog, so a look at the defaults in Settings does not lose the text.
++  const [task, setTask] = useState("");
+   return (
+     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+       <DialogPopup>
+-        <OrchestratorForm target={props.target} onClose={() => props.onOpenChange(false)} />
++        <OrchestratorForm
++          target={props.target}
++          task={task}
++          onTaskChange={setTask}
++          onClose={() => props.onOpenChange(false)}
++        />
+       </DialogPopup>
+     </Dialog>
+   );
 diff --git a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
 index c4aa0b8aa6..287cbdd51b 100644
 --- a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
@@ -5456,8 +6260,79 @@ index 4abafbfc53..34a9f14b3c 100644
            </div>
          );
        })}
+diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
+index 8c34acd1c3..7e4f464d34 100644
+--- a/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
++++ b/apps/web/src/components/chat/ThreadTelemetryBar.layout.browser.test.tsx
+@@ -7,6 +7,12 @@ import { render } from "../../../test/render";
+ import { Button } from "../ui/button";
+ import { ThreadTelemetryBar, type ThreadTelemetryBarModel } from "./ThreadTelemetryBar";
+ 
++const live = vi.hoisted(() => ({ run: null as unknown, navigate: vi.fn() }));
++vi.mock("../workflows/useBrewLiveRun", () => ({ useBrewLiveRun: () => live.run }));
++vi.mock(import("@tanstack/react-router"), async (original) => ({
++  ...(await original()),
++  useNavigate: (() => live.navigate) as never,
++}));
+ vi.mock("../../hooks/useNowSecond", () => ({ useNowSecond: () => 0 }));
+ 
+ const model = {
+@@ -27,7 +33,13 @@ const model = {
+   providerDriver: null,
+   providerCommands: new Set<string>(),
+   recovery: null,
+-  orchestrator: null,
++  orchestrator: {
++    environmentId: "env-1",
++    projectId: "project-1",
++    threadId: "t",
++    providers: [],
++    selection: null,
++  },
+   onCacheTtlChange: () => {},
+   onAutoGuardChange: () => {},
+   onNudge: () => {},
+@@ -92,6 +104,38 @@ describe("ThreadTelemetryBar layout", () => {
+     assertFitsWithoutClipping(bar, rows);
+   });
+ 
++  it.each([
++    [360, 2, "needs-you"],
++    [480, 2, "working"],
++    [720, 2, "needs-you"],
++    [768, 1, "working"],
++    [784, 1, "working"],
++    [790, 1, "needs-you"],
++    [960, 1, "needs-you"],
++    [1280, 1, "working"],
++  ])("fits the run pill at %ipx on %i row(s) (%s)", async (width, rows, state) => {
++    const run = { environmentId: "env-1", runId: "run-1", title: "Add help", step: 23, others: 1 };
++    live.run = { ...run, state };
++    using _ = { [Symbol.dispose]: () => void (live.run = null) };
++    const container = document.createElement("div");
++    container.style.width = `${width}px`;
++    // A turn runs here too: the way back must stay open, unlike the launch button.
++    await using screen = await render(
++      <ThreadTelemetryBar {...model} running orchestrator={null} cost={cost} />,
++      { container },
++    );
++    assertFitsWithoutClipping(
++      screen.container.querySelector<HTMLElement>("[data-thread-telemetry-bar]")!,
++      rows,
++    );
++    const status = state === "needs-you" ? "Needs you" : "Step 23";
++    await screen.getByRole("button", { name: `Orchestrator: ${status}. Open run` }).click();
++    expect(live.navigate).toHaveBeenLastCalledWith({
++      to: "/workflows",
++      search: { env: "env-1", run: "run-1" },
++    });
++  });
++
+   it.each([
+     [360, 2, "light", false],
+     [480, 2, "light", false],
 diff --git a/apps/web/src/components/chat/ThreadTelemetryBar.tsx b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
-index 7ebd14127e..0d7f250f43 100644
+index 7ebd14127e..174aaec06b 100644
 --- a/apps/web/src/components/chat/ThreadTelemetryBar.tsx
 +++ b/apps/web/src/components/chat/ThreadTelemetryBar.tsx
 @@ -13,7 +13,7 @@ import {
@@ -5469,15 +6344,37 @@ index 7ebd14127e..0d7f250f43 100644
  import {
    ArrowRightLeftIcon,
    ChevronDownIcon,
-@@ -32,7 +32,6 @@ import { useNowSecond } from "../../hooks/useNowSecond";
+@@ -32,7 +32,7 @@ import { useNowSecond } from "../../hooks/useNowSecond";
  import { cn } from "~/lib/utils";
  import { formatContextWindowTokens } from "../../lib/contextWindow";
  import { useFormattingLocale } from "../../i18n/I18nProvider";
 -import { m } from "../../i18n/messages";
++import { OrchestrateButton } from "./OrchestrateButton";
  import { OrchestratorDialog, type OrchestratorTarget } from "./OrchestratorDialog";
  import { ThreadTelemetryAnnouncer } from "./ThreadTelemetryAnnouncer";
  import {
-@@ -592,7 +591,7 @@ export const ThreadTelemetryBar = memo(function ThreadTelemetryBar(
+@@ -331,6 +331,11 @@ function ThreadMenu(props: ThreadTelemetryBarModel) {
+   };
+   return (
+     <>
++      <OrchestrateButton
++        available={props.orchestrator !== null}
++        busy={props.running}
++        onLaunch={() => setOrchestrating(true)}
++      />
+       <Menu onOpenChange={(open) => !open && disarm()}>
+         <MenuTrigger
+           data-brew-thread-menu
+@@ -377,7 +382,7 @@ function ThreadMenu(props: ThreadTelemetryBarModel) {
+               <span className="flex flex-col">
+                 <T>Orchestrate a task…</T>
+                 <MenuItemDetail>
+-                  <T>Plan, build and review on the accounts you choose.</T>
++                  <T>Plan, build and review with your saved defaults.</T>
+                 </MenuItemDetail>
+               </span>
+             </MenuItem>
+@@ -592,7 +597,7 @@ export const ThreadTelemetryBar = memo(function ThreadTelemetryBar(
                    aria-label={gt`Turn on Auto-Guard`}
                    onClick={() => {
                      props.onAutoGuardChange(true);
@@ -5499,6 +6396,215 @@ index 522c04b2b8..257d1ea524 100644
  import { useClientSettings } from "../../hooks/useSettings";
  import { formatShortcutLabel, shortcutLabelForCommand } from "../../keybindings";
  import { primaryServerKeybindingsAtom } from "../../state/server";
+diff --git a/apps/web/src/components/chat/brewOrchestratorRoles.test.ts b/apps/web/src/components/chat/brewOrchestratorRoles.test.ts
+new file mode 100644
+index 0000000000..3416590148
+--- /dev/null
++++ b/apps/web/src/components/chat/brewOrchestratorRoles.test.ts
+@@ -0,0 +1,78 @@
++import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { deriveProviderInstanceEntries } from "../../providerInstances";
++import { candidateModelLabel, moveUp, rolesForRun, type SavedRoles } from "./brewOrchestratorRoles";
++
++const account = (id: string, signedIn = true) =>
++  ({
++    instanceId: ProviderInstanceId.make(id),
++    driver: ProviderDriverKind.make("claudeAgent"),
++    enabled: true,
++    installed: true,
++    version: null,
++    status: signedIn ? "ready" : "error",
++    auth: { status: signedIn ? "authenticated" : "unauthenticated" },
++    checkedAt: "2026-12-23T00:00:00.000Z",
++    models: [
++      { slug: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", isCustom: false, isDefault: true },
++      { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false },
++    ].map((model) => ({ ...model, capabilities: null })),
++    slashCommands: [],
++    skills: [],
++  }) as unknown as ServerProvider;
++const on = (id: string, model = "claude-sonnet-5-5") => ({
++  instanceId: ProviderInstanceId.make(id),
++  model,
++});
++const saved = (roles: Partial<SavedRoles>): SavedRoles => ({
++  planner: [],
++  builder: [],
++  reviewer: [],
++  minPercentLeft: 10,
++  ...roles,
++});
++const entries = (...providers: ServerProvider[]) => deriveProviderInstanceEntries(providers);
++
++describe("rolesForRun", () => {
++  it("skips a signed-out fallback for the run and brings it back in place after signing in", () => {
++    const roles = saved({ builder: [on("a"), on("b"), on("c")] });
++    const before = structuredClone(roles);
++    const run = rolesForRun(roles, entries(account("a"), account("b", false), account("c")), null);
++    expect(run.builder.candidates).toEqual([on("a"), on("c")]);
++    expect(roles).toEqual(before);
++    expect(
++      rolesForRun(roles, entries(account("a"), account("b"), account("c")), null).builder,
++    ).toEqual({ candidates: [on("a"), on("b"), on("c")], unavailable: false });
++  });
++
++  it("reports a role whose chosen accounts are all out instead of using another account", () => {
++    const run = rolesForRun(
++      saved({ planner: [on("b")], reviewer: [on("gone")] }),
++      entries(account("a"), account("b", false)),
++      on("a"),
++    );
++    expect(run.planner).toEqual({ candidates: [], unavailable: true });
++    expect(run.reviewer).toEqual({ candidates: [], unavailable: true });
++    expect(run.builder).toEqual({ candidates: [on("a")], unavailable: false });
++  });
++
++  it("uses the thread's account by default, with Opus for the plan and no reviewer", () => {
++    const run = rolesForRun(saved({}), entries(account("a"), account("b")), on("b"));
++    expect(run.planner.candidates).toEqual([on("b", "claude-opus-5-5")]);
++    expect(run.builder.candidates).toEqual([on("b")]);
++    expect(run.reviewer).toEqual({ candidates: [], unavailable: false });
++  });
++});
++
++it("moves a fallback up one place and leaves the first alone", () => {
++  const list = [on("a"), on("b"), on("c")];
++  expect(moveUp(list, 2)).toEqual([on("a"), on("c"), on("b")]);
++  expect(moveUp(list, 0)).toBe(list);
++});
++
++it("names a model that is gone by what was saved", () => {
++  const [entry] = entries(account("a"));
++  expect(candidateModelLabel(on("a", "retired"), entry)).toBe("retired");
++  expect(candidateModelLabel(on("x", "other"), undefined)).toBe("other");
++});
+diff --git a/apps/web/src/components/chat/brewOrchestratorRoles.ts b/apps/web/src/components/chat/brewOrchestratorRoles.ts
+new file mode 100644
+index 0000000000..b7dad39bcc
+--- /dev/null
++++ b/apps/web/src/components/chat/brewOrchestratorRoles.ts
+@@ -0,0 +1,119 @@
++import { BrewOrchestratorCandidate, type ProviderInstanceId } from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
++
++import { useLocalStorage } from "../../hooks/useLocalStorage";
++import { isProviderInstancePickerReady, type ProviderInstanceEntry } from "../../providerInstances";
++import { getTriggerDisplayModelName } from "./providerIconUtils";
++
++/** Who plans, builds and reviews. An empty role was never chosen, or was reset. */
++const SavedRoles = Schema.Struct({
++  planner: Schema.Array(BrewOrchestratorCandidate),
++  builder: Schema.Array(BrewOrchestratorCandidate),
++  reviewer: Schema.Array(BrewOrchestratorCandidate),
++  minPercentLeft: Schema.Number,
++});
++export type SavedRoles = typeof SavedRoles.Type;
++
++export const ORCHESTRATOR_ROLES = ["planner", "builder", "reviewer"] as const;
++export type OrchestratorRole = (typeof ORCHESTRATOR_ROLES)[number];
++
++export const ORCHESTRATOR_FLOORS = [5, 10, 20] as const;
++export const DEFAULT_ORCHESTRATOR_FLOOR = 10;
++export const ORCHESTRATOR_ROLES_KEY = "t3code:brew-orchestrator-roles:v1";
++
++const UNSAVED: SavedRoles = {
++  planner: [],
++  builder: [],
++  reviewer: [],
++  minPercentLeft: DEFAULT_ORCHESTRATOR_FLOOR,
++};
++
++/** The defaults from Settings → Threads → Orchestrator, kept on this device. */
++export const useOrchestratorRoles = () =>
++  useLocalStorage(ORCHESTRATOR_ROLES_KEY, UNSAVED, SavedRoles);
++
++/** Whether an account can run a turn now. One that signs in later counts again by itself. */
++export const isReadyAccount = (entry: ProviderInstanceEntry) =>
++  entry.installed &&
++  isProviderInstancePickerReady(entry) &&
++  entry.snapshot.auth.status !== "unauthenticated" &&
++  entry.models.length > 0;
++
++export function candidateModelLabel(
++  candidate: BrewOrchestratorCandidate,
++  entry: ProviderInstanceEntry | undefined,
++): string {
++  const model = entry?.models.find((option) => option.slug === candidate.model);
++  return model === undefined
++    ? candidate.model
++    : getTriggerDisplayModelName(model, entry?.driverKind);
++}
++
++/** Swaps a candidate with the one before it, so it is tried earlier. */
++export const moveUp = (
++  candidates: ReadonlyArray<BrewOrchestratorCandidate>,
++  index: number,
++): ReadonlyArray<BrewOrchestratorCandidate> =>
++  index <= 0 || index >= candidates.length
++    ? candidates
++    : candidates.map((candidate, at) =>
++        at === index - 1 ? candidates[index]! : at === index ? candidates[index - 1]! : candidate,
++      );
++
++const defaultModel = (entry: ProviderInstanceEntry, prefer?: string) =>
++  (prefer === undefined ? undefined : entry.models.find((model) => model.slug.includes(prefer))) ??
++  entry.models.find((model) => model.isDefault && !model.isCustom) ??
++  entry.models[0]!;
++
++/** What Automatic means: this thread's account and model, with a stronger model for the plan. */
++function automatic(
++  accounts: ReadonlyArray<ProviderInstanceEntry>,
++  selection: { readonly instanceId: ProviderInstanceId; readonly model: string } | null,
++  role: "planner" | "builder",
++): BrewOrchestratorCandidate[] {
++  const entry =
++    accounts.find((account) => account.instanceId === selection?.instanceId) ?? accounts[0];
++  if (entry === undefined) return [];
++  const current =
++    entry.instanceId === selection?.instanceId ? selection.model : defaultModel(entry).slug;
++  // Planning is where a stronger model pays for itself.
++  const model = role === "planner" ? defaultModel(entry, "opus").slug : current;
++  return [{ instanceId: entry.instanceId, model }];
++}
++
++export type RunRole = {
++  /** In the order they are tried. Empty when nobody can take the role. */
++  readonly candidates: ReadonlyArray<BrewOrchestratorCandidate>;
++  /** Accounts were chosen in Settings, and none of them can run now. */
++  readonly unavailable: boolean;
++};
++
++/**
++ * Who a run would use now. Accounts that cannot run are left out of the run only: the saved list is
++ * never touched, so a signed-out fallback is back in its place after signing in. A role whose saved
++ * accounts are all out is reported, not moved to an account the person did not choose.
++ */
++export function rolesForRun(
++  saved: SavedRoles,
++  providers: ReadonlyArray<ProviderInstanceEntry>,
++  selection: { readonly instanceId: ProviderInstanceId; readonly model: string } | null,
++): Readonly<Record<OrchestratorRole, RunRole>> {
++  const accounts = providers.filter(isReadyAccount);
++  const resolve = (role: OrchestratorRole): RunRole => {
++    if (saved[role].length === 0) {
++      return {
++        candidates: role === "reviewer" ? [] : automatic(accounts, selection, role),
++        unavailable: false,
++      };
++    }
++    const candidates = saved[role].filter((candidate) =>
++      accounts.some((account) => account.instanceId === candidate.instanceId),
++    );
++    return { candidates, unavailable: candidates.length === 0 };
++  };
++  return {
++    planner: resolve("planner"),
++    builder: resolve("builder"),
++    reviewer: resolve("reviewer"),
++  };
++}
 diff --git a/apps/web/src/components/chat/brewQuotaPace.test.ts b/apps/web/src/components/chat/brewQuotaPace.test.ts
 new file mode 100644
 index 0000000000..adab1c1a51
@@ -5990,8 +7096,383 @@ index 2586f23026..ef07d6a029 100644
                  ? renderConnectionModeCard({
                      mode: "ssh",
                      title: SSH_PROTOCOL_NAME,
+diff --git a/apps/web/src/components/settings/OrchestratorSettings.tsx b/apps/web/src/components/settings/OrchestratorSettings.tsx
+new file mode 100644
+index 0000000000..12777ff1c0
+--- /dev/null
++++ b/apps/web/src/components/settings/OrchestratorSettings.tsx
+@@ -0,0 +1,329 @@
++import type {
++  BrewOrchestratorCandidate,
++  EnvironmentId,
++  ProviderInstanceId,
++  ServerProvider,
++} from "@t3tools/contracts";
++import type { UnifiedSettings } from "@t3tools/contracts/settings";
++import { T, useGT } from "gt-react";
++import { ArrowUpIcon, PlusIcon, XIcon } from "lucide-react";
++import { useState } from "react";
++
++import { getCustomModelOptionsByInstance } from "../../modelSelection";
++import { type ProviderInstanceEntry, providerInstanceEntriesFor } from "../../providerInstances";
++import {
++  candidateModelLabel,
++  DEFAULT_ORCHESTRATOR_FLOOR,
++  isReadyAccount,
++  moveUp,
++  ORCHESTRATOR_FLOORS,
++  ORCHESTRATOR_ROLES,
++  type OrchestratorRole,
++  useOrchestratorRoles,
++} from "../chat/brewOrchestratorRoles";
++import { ProviderModelPicker } from "../chat/ProviderModelPicker";
++import { TraitsPicker } from "../chat/TraitsPicker";
++import { Button } from "../ui/button";
++import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
++import {
++  SETTINGS_PICKER_TRIGGER_CLASSNAME,
++  SettingResetButton,
++  SettingsRow,
++  SettingsSection,
++} from "./settingsLayout";
++
++type Accounts = {
++  readonly environmentId: EnvironmentId | null;
++  readonly settings: UnifiedSettings;
++  readonly providers: ReadonlyArray<ServerProvider>;
++  readonly entries: ReadonlyArray<ProviderInstanceEntry>;
++};
++
++/** The app's own model picker, with a label when there is no choice yet. */
++function RolePicker(
++  props: Accounts & {
++    readonly candidate: BrewOrchestratorCandidate | null;
++    readonly label: string;
++    readonly emptyLabel: string;
++    readonly onPick: (instanceId: ProviderInstanceId, model: string) => void;
++  },
++) {
++  const { candidate, entries } = props;
++  const entry = entries.find((account) => account.instanceId === candidate?.instanceId);
++  // The picker needs a place to open at, also before anything is chosen.
++  const at = entry ?? entries.find(isReadyAccount) ?? entries[0];
++  if (at === undefined) return null;
++  const known = entry?.models.some((model) => model.slug === candidate?.model) === true;
++  return (
++    <ProviderModelPicker
++      environmentId={props.environmentId}
++      activeInstanceId={candidate?.instanceId ?? at.instanceId}
++      model={candidate?.model ?? ""}
++      lockedProvider={null}
++      instanceEntries={entries}
++      modelOptionsByInstance={getCustomModelOptionsByInstance(
++        props.settings,
++        props.providers,
++        candidate?.instanceId,
++        candidate?.model,
++      )}
++      triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
++      // Also names a model or account that is gone, which the picker would show as another one.
++      {...(known
++        ? {}
++        : {
++            triggerLabel:
++              candidate === null ? props.emptyLabel : candidateModelLabel(candidate, entry),
++          })}
++      triggerAriaLabel={props.label}
++      onInstanceModelChange={props.onPick}
++    />
++  );
++}
++
++function CandidateLine(
++  props: Accounts & {
++    readonly candidate: BrewOrchestratorCandidate;
++    readonly label: string;
++    readonly index: number;
++    readonly count: number;
++    readonly onChange: (candidate: BrewOrchestratorCandidate) => void;
++    readonly onMoveUp: () => void;
++    readonly onRemove: () => void;
++  },
++) {
++  const gt = useGT();
++  const { candidate, index, label } = props;
++  const entry = props.entries.find((account) => account.instanceId === candidate.instanceId);
++  return (
++    <li className="flex flex-wrap items-center justify-end gap-1.5">
++      {entry !== undefined && isReadyAccount(entry) ? null : (
++        <span className="text-warning-foreground text-xs">
++          {entry === undefined ? (
++            <T>Account removed, skipped</T>
++          ) : entry.snapshot.auth.status === "unauthenticated" ? (
++            <T>Signed out, skipped for now</T>
++          ) : (
++            <T>Not ready, skipped for now</T>
++          )}
++        </span>
++      )}
++      {props.count > 1 ? (
++        <span aria-hidden className="w-3 text-end text-muted-foreground text-xs tabular-nums">
++          {index + 1}
++        </span>
++      ) : null}
++      <RolePicker
++        environmentId={props.environmentId}
++        settings={props.settings}
++        providers={props.providers}
++        entries={props.entries}
++        candidate={candidate}
++        label={label}
++        emptyLabel=""
++        onPick={(instanceId, model) => props.onChange({ instanceId, model })}
++      />
++      {entry === undefined ? null : (
++        <TraitsPicker
++          provider={entry.driverKind}
++          models={entry.models}
++          model={candidate.model}
++          modelOptions={candidate.options}
++          allowPromptInjectedEffort={false}
++          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
++          onModelOptionsChange={(options) =>
++            props.onChange({
++              instanceId: candidate.instanceId,
++              model: candidate.model,
++              ...(options === undefined ? {} : { options }),
++            })
++          }
++        />
++      )}
++      {props.count > 1 ? (
++        <>
++          <Button
++            size="icon-xs"
++            variant="ghost-muted"
++            aria-label={gt`Move ${{ label }} up`}
++            disabled={index === 0}
++            onClick={props.onMoveUp}
++          >
++            <ArrowUpIcon aria-hidden />
++          </Button>
++          <Button
++            size="icon-xs"
++            variant="ghost-muted"
++            aria-label={gt`Remove ${{ label }}`}
++            onClick={props.onRemove}
++          >
++            <XIcon aria-hidden />
++          </Button>
++        </>
++      ) : null}
++    </li>
++  );
++}
++
++function RoleControl(
++  props: Accounts & {
++    readonly name: string;
++    readonly emptyLabel: string;
++    readonly candidates: ReadonlyArray<BrewOrchestratorCandidate>;
++    readonly onChange: (candidates: ReadonlyArray<BrewOrchestratorCandidate>) => void;
++  },
++) {
++  const gt = useGT();
++  const { candidates, name, onChange, ...accounts } = props;
++  const [adding, setAdding] = useState(false);
++  const add = (instanceId: ProviderInstanceId, model: string) => {
++    setAdding(false);
++    onChange([...candidates, { instanceId, model }]);
++  };
++  if (props.entries.length === 0) {
++    return (
++      <span className="text-muted-foreground text-sm">
++        <T>No accounts yet.</T>
++      </span>
++    );
++  }
++  if (candidates.length === 0) {
++    return <RolePicker {...accounts} candidate={null} label={name} onPick={add} />;
++  }
++  return (
++    <div className="flex flex-col items-end gap-1.5">
++      <ol className="flex flex-col items-end gap-1.5">
++        {candidates.map((candidate, index) => (
++          <CandidateLine
++            // oxlint-disable-next-line react/no-array-index-key -- the order is the identity.
++            key={index}
++            {...accounts}
++            candidate={candidate}
++            index={index}
++            count={candidates.length}
++            label={index === 0 ? name : gt`${{ role: name }} fallback ${{ number: index }}`}
++            onChange={(next) =>
++              onChange(candidates.map((other, at) => (at === index ? next : other)))
++            }
++            onMoveUp={() => onChange(moveUp(candidates, index))}
++            onRemove={() => onChange(candidates.filter((_, at) => at !== index))}
++          />
++        ))}
++      </ol>
++      {adding ? (
++        <RolePicker
++          {...accounts}
++          candidate={null}
++          label={gt`New ${{ role: name }} fallback`}
++          emptyLabel={gt`Choose a fallback`}
++          onPick={add}
++        />
++      ) : (
++        <Button size="xs" variant="ghost-muted" onClick={() => setAdding(true)}>
++          <PlusIcon aria-hidden />
++          <T>Add fallback</T>
++        </Button>
++      )}
++    </div>
++  );
++}
++
++/** Settings → Threads → Orchestrator: who plans, builds and reviews when a run starts. */
++export function OrchestratorSettings(props: {
++  readonly environmentId: EnvironmentId | null;
++  readonly settings: UnifiedSettings;
++  readonly providers: ReadonlyArray<ServerProvider>;
++}) {
++  const gt = useGT();
++  const [saved, setSaved] = useOrchestratorRoles();
++  const accounts: Accounts = {
++    ...props,
++    entries: providerInstanceEntriesFor(props.providers, props.settings, null),
++  };
++  const rows: Record<
++    OrchestratorRole,
++    { readonly name: string; readonly does: string; readonly empty: string }
++  > = {
++    planner: {
++      name: gt`Planner`,
++      does: gt`Writes a short plan. Automatic uses Opus on the thread's account when it has it.`,
++      empty: gt`Automatic`,
++    },
++    builder: {
++      name: gt`Builder`,
++      does: gt`Makes the edits and runs the tests. Automatic uses the thread's own model.`,
++      empty: gt`Automatic`,
++    },
++    reviewer: {
++      name: gt`Reviewer`,
++      does: gt`Optional. Checks the plan, the diff and the test output.`,
++      empty: gt`No review`,
++    },
++  };
++  return (
++    <SettingsSection
++      id="orchestrator"
++      title={gt`Orchestrator`}
++      description={gt`Defaults for Orchestrate a task. Fallbacks are tried in order. Saved on this device.`}
++    >
++      {ORCHESTRATOR_ROLES.map((role) => (
++        <SettingsRow
++          key={role}
++          title={rows[role].name}
++          description={rows[role].does}
++          resetAction={
++            saved[role].length === 0 ? null : (
++              <SettingResetButton
++                ariaLabel={gt`Reset ${{ role: rows[role].name }} to default`}
++                onClick={() => setSaved((current) => ({ ...current, [role]: [] }))}
++              />
++            )
++          }
++          control={
++            <RoleControl
++              {...accounts}
++              name={rows[role].name}
++              emptyLabel={rows[role].empty}
++              candidates={saved[role]}
++              onChange={(candidates) => setSaved((current) => ({ ...current, [role]: candidates }))}
++            />
++          }
++        />
++      ))}
++      <SettingsRow
++        title={gt`Quota floor`}
++        description={gt`Skip an account with this much of a limit left, or less.`}
++        resetAction={
++          saved.minPercentLeft === DEFAULT_ORCHESTRATOR_FLOOR ? null : (
++            <SettingResetButton
++              ariaLabel={gt`Reset quota floor to default`}
++              onClick={() =>
++                setSaved((current) => ({ ...current, minPercentLeft: DEFAULT_ORCHESTRATOR_FLOOR }))
++              }
++            />
++          )
++        }
++        control={
++          <Select
++            value={String(saved.minPercentLeft)}
++            onValueChange={(value) => {
++              if (value === null) return;
++              setSaved((current) => ({ ...current, minPercentLeft: Number(value) }));
++            }}
++          >
++            <SelectTrigger size="sm" className="w-full sm:w-24" aria-label={gt`Quota floor`}>
++              <SelectValue>{`${saved.minPercentLeft}%`}</SelectValue>
++            </SelectTrigger>
++            <SelectPopup align="end" alignItemWithTrigger={false}>
++              {ORCHESTRATOR_FLOORS.map((floor) => (
++                <SelectItem hideIndicator key={floor} value={String(floor)}>
++                  {`${floor}%`}
++                </SelectItem>
++              ))}
++            </SelectPopup>
++          </Select>
++        }
++      />
++    </SettingsSection>
++  );
++}
+diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
+index caf7062b18..0176c24217 100644
+--- a/apps/web/src/components/settings/SettingsPanels.tsx
++++ b/apps/web/src/components/settings/SettingsPanels.tsx
+@@ -71,6 +71,7 @@ import {
+   useUpdateScopedSettings,
+ } from "./useScopedSettings";
+ import { useScopedModelDisabledReason } from "./useScopedModelAvailability";
++import { OrchestratorSettings } from "./OrchestratorSettings";
+ import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
+ import { localSidebarRowLayoutSetAt } from "../../hooks/useDefaultTheme";
+ import { scopedIdleCompaction } from "./scopedSettings";
+@@ -2285,6 +2286,14 @@ export function ThreadsSettingsPanel() {
+         />
+       </SettingsSection>
+ 
++      {!isProjectScope ? (
++        <OrchestratorSettings
++          environmentId={environmentId}
++          settings={settings}
++          providers={serverProviders}
++        />
++      ) : null}
++
+       <SettingsSection id="token-telemetry" title={gt`Token telemetry`}>
+         <SettingsRow
+           {...setting("telemetry-bar")}
+diff --git a/apps/web/src/components/settings/settingsSearch.test.ts b/apps/web/src/components/settings/settingsSearch.test.ts
+index b45f2927a0..dbde02bfd4 100644
+--- a/apps/web/src/components/settings/settingsSearch.test.ts
++++ b/apps/web/src/components/settings/settingsSearch.test.ts
+@@ -82,7 +82,7 @@ describe("searchSettings", () => {
+     }
+   });
+ 
+-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
++  it("shows the Tools page in nav and search only when an environment can use it", () => {
+     for (const enabled of [false, true]) {
+       const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
+       const searchPaths = searchSettings(
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index abff0b9767..3b29c5865f 100644
+index abff0b9767..8d87e7dc0c 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -101,6 +101,9 @@ export interface SettingsSearchAvailability {
@@ -6004,7 +7485,29 @@ index abff0b9767..3b29c5865f 100644
  export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
    "/settings/diagnostics": msg("Diagnostics"),
    "/settings/projects": msg("Projects"),
-@@ -1158,9 +1161,9 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -184,7 +187,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
+ 
+ /**
+  * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
+- * Tools when an environment has MCP servers to manage or the Labs gateway on.
++ * Tools when an environment is there to add MCP servers to.
+  */
+ export function settingsNavGroups(
+   hasSecretProvidersEnvironment: boolean,
+@@ -542,6 +545,12 @@ const SETTINGS_SEARCH_ITEMS = [
+     environmentOnly: true,
+     scope: "environment-defaults",
+   },
++  {
++    id: "orchestrator",
++    title: msg("Orchestrator"),
++    to: "/settings/threads",
++    searchTerms: [msg("orchestrate task planner builder reviewer fallback model quota floor")],
++  },
+   {
+     id: "telemetry-bar",
+     title: msg("Telemetry bar"),
+@@ -1158,9 +1167,9 @@ const SETTINGS_SEARCH_ITEMS = [
    },
    {
      id: "app-version",
@@ -6016,7 +7519,7 @@ index abff0b9767..3b29c5865f 100644
    },
    {
      id: "update-track",
-@@ -1949,7 +1952,8 @@ export function settingsForThisPlatform(
+@@ -1949,7 +1958,8 @@ export function settingsForThisPlatform(
    return items.filter(
      (item) =>
        (isElectron || item.desktopOnly !== true) &&
@@ -6026,6 +7529,46 @@ index abff0b9767..3b29c5865f 100644
        (!item.macOnly || isMacPlatform(platform)) &&
        (!item.windowsOnly || isWindowsPlatform(platform)),
    );
+diff --git a/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts b/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
+index b94b9f9276..8f513cd709 100644
+--- a/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
++++ b/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
+@@ -1,4 +1,3 @@
+-import { useAtomValue } from "@effect/atom-react";
+ import { useMessages } from "gt-react";
+ import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
+ import { AuthEnvironmentMaintainScope } from "@t3tools/contracts";
+@@ -10,7 +9,6 @@ import { isLocalEnvironmentDisabled } from "~/localEnvironment";
+ import { desktopWslStateAtom } from "~/state/desktopWslState";
+ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
+ import { usePeerLinkHosts } from "~/state/peerLinks";
+-import { hasMcpFailuresAtom } from "~/state/presentation";
+ import { useEnvironmentQuery } from "~/state/query";
+ import { useEnvironmentScope } from "~/state/session";
+ import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
+@@ -28,20 +26,10 @@ export function useHasSecretProvidersEnvironment() {
+   );
+ }
+ 
+-/** Keep Tools reachable after removal so the user can turn an agent's server back on. */
++/** Tools is where the first MCP server is added, so it shows before there is one. */
+ export function useHasMcpGatewayEnvironment() {
+   const { environments } = useEnvironments();
+-  const hasFailures = useAtomValue(hasMcpFailuresAtom);
+-  return (
+-    hasFailures ||
+-    environments.some(
+-      ({ serverConfig }) =>
+-        serverConfig !== null &&
+-        (serverConfig.settings.mcpGatewayEnabled ||
+-          serverConfig.settings.disabledAgentMcpServers.length > 0 ||
+-          Object.keys(serverConfig.settings.mcpServers).length > 0),
+-    )
+-  );
++  return environments.some(({ serverConfig }) => serverConfig !== null);
+ }
+ 
+ export function useAvailableSettingsSearchItems() {
 diff --git a/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx b/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
 index 35a6f78069..4f67f4c592 100644
 --- a/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
@@ -6658,10 +8201,15 @@ index 0000000000..b9842823ad
 +    : `${hours.format(wholeHours)} ${minutes.format(rest)}`;
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowRunProgress.tsx b/apps/web/src/components/workflows/WorkflowRunProgress.tsx
-index 92ff5c1058..66a2610265 100644
+index 92ff5c1058..9f45ff4a7e 100644
 --- a/apps/web/src/components/workflows/WorkflowRunProgress.tsx
 +++ b/apps/web/src/components/workflows/WorkflowRunProgress.tsx
-@@ -7,17 +7,9 @@ import { useGT, useMessages } from "gt-react";
+@@ -3,21 +3,14 @@ import {
+   type WorkflowRunNode,
+   type WorkflowRunTone,
+ } from "@t3tools/client-runtime/workflows";
++import type { WorkflowRunProgress } from "@t3tools/contracts";
+ import { useGT, useMessages } from "gt-react";
  
  import { cn } from "../../lib/utils";
  
@@ -6679,16 +8227,20 @@ index 92ff5c1058..66a2610265 100644
  export const WORKFLOW_TONE_TEXT: Record<WorkflowRunTone, string> = {
    input: "text-warning-foreground",
    failed: "text-destructive-foreground",
-@@ -26,7 +18,7 @@ export const WORKFLOW_TONE_TEXT: Record<WorkflowRunTone, string> = {
+@@ -26,7 +19,11 @@ export const WORKFLOW_TONE_TEXT: Record<WorkflowRunTone, string> = {
    done: "text-muted-foreground",
  };
  
 -/** A run's steps as a fixed-width track: done ones filled, the one it is on ringed. */
++/** The number of the step a run is on. */
++export const workflowRunStep = ({ done, step }: WorkflowRunProgress) =>
++  step === null || step.status === "completed" ? Math.max(done, 1) : done + 1;
++
 +/** The step a run is on, or how many it took. A run's total is not known before it ends. */
  export function WorkflowRunTrack({
    node,
    className,
-@@ -34,29 +26,21 @@ export function WorkflowRunTrack({
+@@ -34,29 +31,21 @@ export function WorkflowRunTrack({
    readonly node: WorkflowRunNode;
    readonly className?: string;
  }) {
@@ -6700,8 +8252,8 @@ index 92ff5c1058..66a2610265 100644
 +  const { progress, endedAt } = node.run;
 +  // Holds its width without steps too, so the rows stay aligned.
 +  if (progress === undefined) return <span className={cn("flex w-18 shrink-0", className)} />;
-+  const { done, step } = progress;
-+  const current = step === null || step.status === "completed" ? Math.max(done, 1) : done + 1;
++  const { done } = progress;
++  const current = workflowRunStep(progress);
    return (
 -    <span
 -      aria-hidden
@@ -6732,6 +8284,216 @@ index 92ff5c1058..66a2610265 100644
      </span>
    );
  }
+diff --git a/apps/web/src/components/workflows/WorkflowsPage.tsx b/apps/web/src/components/workflows/WorkflowsPage.tsx
+index bd8c201a3d..d56729c226 100644
+--- a/apps/web/src/components/workflows/WorkflowsPage.tsx
++++ b/apps/web/src/components/workflows/WorkflowsPage.tsx
+@@ -3,7 +3,7 @@ import { workflowReferenceThreadId } from "@t3tools/client-runtime/workflows";
+ import { EnvironmentId, type WorkflowRunSubject } from "@t3tools/contracts";
+ import { Link, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
+ import { T, useGT, useMessages } from "gt-react";
+-import { FileCode2Icon } from "lucide-react";
++import { ArrowLeftIcon, FileCode2Icon } from "lucide-react";
+ import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent } from "react";
+ 
+ import { isElectron } from "~/env";
+@@ -31,6 +31,7 @@ import {
+   WorkspaceBreadcrumbText,
+ } from "../WorkspaceBreadcrumb";
+ import { WorkspacePageHeader } from "../WorkspacePageHeader";
++import { useNavigateToMainApp } from "../sidebar/mainAppLocation";
+ import { WorkflowsEmpty } from "./WorkflowsEmpty";
+ import { WorkflowInbox } from "./WorkflowInbox";
+ import {
+@@ -131,6 +132,7 @@ export function WorkflowsPage() {
+       router.history.back();
+     } else select({ ...env, ...scopeView, ...run });
+   };
++  const backToThreads = useNavigateToMainApp();
+   const sidebar = useSidebar();
+   // Workflows wants the width the threads sidebar takes, in either view; leaving gives it back.
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- collapses the app sidebar while Workflows is open and restores it after
+@@ -220,6 +222,17 @@ export function WorkflowsPage() {
+       <div className="flex min-h-0 min-w-0 flex-1">
+         <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+           <WorkspacePageHeader electron={isElectron} className="border-b">
++            <Button
++              size="sm"
++              variant="outline"
++              aria-label={gt`Back to threads`}
++              onClick={() => void backToThreads()}
++            >
++              <ArrowLeftIcon />
++              <span className="hidden sm:inline">
++                <T>Back to threads</T>
++              </span>
++            </Button>
+             <WorkspaceBreadcrumb ariaLabel={gt`Workflows breadcrumb`} className="flex-1">
+               <WorkspaceBreadcrumbItem current={!editing}>
+                 {editing ? (
+diff --git a/apps/web/src/components/workflows/brewLiveRun.logic.test.ts b/apps/web/src/components/workflows/brewLiveRun.logic.test.ts
+new file mode 100644
+index 0000000000..49ed18b56f
+--- /dev/null
++++ b/apps/web/src/components/workflows/brewLiveRun.logic.test.ts
+@@ -0,0 +1,82 @@
++import {
++  EnvironmentId,
++  type WorkflowQuestion,
++  type WorkflowRun,
++  type WorkflowRunsSnapshot,
++} from "@t3tools/contracts";
++import { expect, it } from "vite-plus/test";
++
++import { liveRun } from "./brewLiveRun.logic";
++
++const env = EnvironmentId.make("env-1");
++const run = (runId: string, changes: Partial<WorkflowRun> = {}): WorkflowRun => ({
++  runId,
++  workflow: "brew-orchestrator",
++  version: 1,
++  title: runId,
++  status: "running",
++  detail: null,
++  result: null,
++  pauses: 0,
++  retired: false,
++  resumesAt: null,
++  parentRunId: null,
++  parentStep: null,
++  startedAt: "2026-12-23T10:00:00.000Z",
++  updatedAt: "2026-12-23T10:00:00.000Z",
++  endedAt: null,
++  ...changes,
++});
++const progress = (done: number): NonNullable<WorkflowRun["progress"]> => ({
++  done,
++  failed: 0,
++  step: { name: "build", kind: "agent", status: "running", startedAt: "2026-12-23T10:00:00.000Z" },
++});
++const question = (runId: string): WorkflowQuestion => ({
++  runId,
++  name: "q",
++  request: { title: "Which one?" },
++  askedAt: "2026-12-23T10:01:00.000Z",
++  thread: null,
++});
++const live = (runs: ReadonlyArray<WorkflowRun>, questions: ReadonlyArray<WorkflowQuestion> = []) =>
++  liveRun([[env, { workflows: [], runs, questions } satisfies WorkflowRunsSnapshot]]);
++
++it("says nothing when no run is under way", () => {
++  expect(live([])).toBeNull();
++  expect(live([run("a", { status: "completed", endedAt: "2026-12-23T10:05:00.000Z" })])).toBeNull();
++});
++
++it("names the step of the run at work, also while its agent works", () => {
++  const waiting = run("a", { status: "waiting", detail: "agent build", progress: progress(22) });
++  expect(live([waiting])).toMatchObject({ runId: "a", state: "working", step: 23, others: 0 });
++});
++
++it("puts a run that asks before a newer one at work", () => {
++  const newer = run("new", { startedAt: "2026-12-23T11:00:00.000Z" });
++  expect(live([newer, run("old")], [question("old")])).toMatchObject({
++    runId: "old",
++    state: "needs-you",
++    others: 1,
++  });
++});
++
++it("opens the inner run that asks", () => {
++  const parent = run("parent", { status: "waiting", detail: "child" });
++  const child = run("child", { parentRunId: "parent", status: "waiting" });
++  expect(live([child, parent], [question("child")])).toMatchObject({
++    runId: "child",
++    state: "needs-you",
++    title: "parent",
++  });
++});
++
++it("tells a pause that retries by itself from one that waits for the person", () => {
++  const later = "2026-12-23T10:10:00.000Z";
++  expect(live([run("a", { status: "paused", resumesAt: later })])?.state).toBe("retrying");
++  expect(live([run("a", { status: "paused" })])?.state).toBe("needs-you");
++});
++
++it("leaves the button alone while a run sleeps", () => {
++  expect(live([run("a", { status: "waiting", detail: "sleep night" })])).toBeNull();
++});
+diff --git a/apps/web/src/components/workflows/brewLiveRun.logic.ts b/apps/web/src/components/workflows/brewLiveRun.logic.ts
+new file mode 100644
+index 0000000000..048eff91c0
+--- /dev/null
++++ b/apps/web/src/components/workflows/brewLiveRun.logic.ts
+@@ -0,0 +1,69 @@
++import { groupWorkflowRuns, type WorkflowRunNode } from "@t3tools/client-runtime/workflows";
++import type { EnvironmentId, WorkflowRunsSnapshot } from "@t3tools/contracts";
++
++import { workflowRunStep } from "./WorkflowRunProgress";
++
++/** The run worth going back to, and what it is doing. */
++export interface LiveRun {
++  readonly environmentId: EnvironmentId;
++  readonly runId: string;
++  readonly title: string;
++  readonly state: "needs-you" | "working" | "retrying";
++  /** The step it is on. Null before its first step. */
++  readonly step: number | null;
++  /** How many other runs are under way too. */
++  readonly others: number;
++}
++
++/** The run in this tree a person has to act on. A pause that tries again by itself needs nobody yet. */
++const asking = (node: WorkflowRunNode): string | null =>
++  node.questions.length > 0 || (node.run.status === "paused" && node.run.resumesAt === null)
++    ? node.run.runId
++    : node.children.reduce<string | null>((found, child) => found ?? asking(child), null);
++
++// A run that sleeps or waits for an event can do so for days, so it does not take over the button.
++const working = ({ run, children }: WorkflowRunNode): boolean =>
++  run.status === "running" ||
++  (run.status === "waiting" && /^(agent|queue) /.test(run.detail ?? "")) ||
++  children.some(working);
++
++const RANK = { "needs-you": 0, working: 1, retrying: 2 } as const;
++
++/** What waits on the person first, then the newest run at work. */
++export function liveRun(
++  snapshots: ReadonlyArray<readonly [EnvironmentId, WorkflowRunsSnapshot]>,
++): LiveRun | null {
++  const live = snapshots
++    .flatMap(([environmentId, { workflows, runs, questions }]) => {
++      const groups = groupWorkflowRuns(workflows, runs, questions);
++      return [...groups.needsYou, ...groups.workflows.flatMap((section) => section.active)].flatMap(
++        (node) => {
++          const asks = asking(node);
++          const state =
++            asks !== null
++              ? ("needs-you" as const)
++              : working(node)
++                ? ("working" as const)
++                : node.run.status === "paused"
++                  ? ("retrying" as const)
++                  : null;
++          if (state === null) return [];
++          return [{ environmentId, runId: asks ?? node.run.runId, state, run: node.run }];
++        },
++      );
++    })
++    .toSorted(
++      (a, b) =>
++        RANK[a.state] - RANK[b.state] || Date.parse(b.run.startedAt) - Date.parse(a.run.startedAt),
++    );
++  const [first] = live;
++  if (first === undefined) return null;
++  return {
++    environmentId: first.environmentId,
++    runId: first.runId,
++    title: first.run.title,
++    state: first.state,
++    step: first.run.progress === undefined ? null : workflowRunStep(first.run.progress),
++    others: live.length - 1,
++  };
++}
 diff --git a/apps/web/src/components/workflows/brewWorkflowAlerts.browser.test.ts b/apps/web/src/components/workflows/brewWorkflowAlerts.browser.test.ts
 new file mode 100644
 index 0000000000..e6c525ec7b
@@ -7430,6 +9192,52 @@ index 0000000000..8f7cecafb4
 +    }
 +  });
 +});
+diff --git a/apps/web/src/components/workflows/useBrewLiveRun.ts b/apps/web/src/components/workflows/useBrewLiveRun.ts
+new file mode 100644
+index 0000000000..37e914e37a
+--- /dev/null
++++ b/apps/web/src/components/workflows/useBrewLiveRun.ts
+@@ -0,0 +1,27 @@
++import { useAtomValue } from "@effect/atom-react";
++import * as Option from "effect/Option";
++import { AsyncResult, Atom } from "effect/reactivity";
++
++import { serverEnvironment } from "../../state/server";
++import { liveRun, type LiveRun } from "./brewLiveRun.logic";
++import { workflowEnvironmentIdsAtom } from "./useWorkflowEnvironmentIds";
++
++// As a string, so the bar only draws again when what it says changes. The runs come from the
++// subscription the run alerts already hold.
++const liveRunAtom = Atom.make((get) =>
++  JSON.stringify(
++    liveRun(
++      get(workflowEnvironmentIdsAtom).flatMap((environmentId) => {
++        const runs = get(serverEnvironment.workflowsLive({ environmentId, input: {} }));
++        return Option.match(AsyncResult.value(runs), {
++          onNone: () => [],
++          onSome: (snapshot) => [[environmentId, snapshot] as const],
++        });
++      }),
++    ),
++  ),
++);
++
++/** The workflow run that is at work or waits on the person, on any connected environment. */
++export const useBrewLiveRun = (): LiveRun | null =>
++  JSON.parse(useAtomValue(liveRunAtom)) as LiveRun | null;
+diff --git a/apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts b/apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts
+index 45eafbbe05..1e36220786 100644
+--- a/apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts
++++ b/apps/web/src/components/workflows/useWorkflowEnvironmentIds.ts
+@@ -14,7 +14,7 @@ import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+ import { expectsPrimaryEnvironment } from "../../state/shell";
+ import { environmentStarting } from "./workflowsStartup.logic";
+ 
+-const workflowEnvironmentIdsAtom = Atom.make((get) => {
++export const workflowEnvironmentIdsAtom = Atom.make((get) => {
+   const connectedIds = get(environmentSummaries.connectedEnvironmentIdsAtom);
+   const configs = get(environmentPresentations.serverConfigsAtom);
+   return connectedIds.filter((id) => configs.get(id)?.settings.workflowsEnabled === true);
 diff --git a/apps/web/src/hooks/useCopyToClipboard.test.ts b/apps/web/src/hooks/useCopyToClipboard.test.ts
 index 87d61c6aa6..08fa3c70f3 100644
 --- a/apps/web/src/hooks/useCopyToClipboard.test.ts

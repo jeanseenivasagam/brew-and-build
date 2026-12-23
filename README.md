@@ -78,11 +78,20 @@ Pauses background work that no person started once the context or turn limit is 
 <br>
 
 <p align="center">
-  <img src="docs/promo/feature-costs-quota.png" alt="Cost by project and the subscription quota popover" width="100%">
+  <img src="docs/promo/feature-costs-quota.png" alt="Cost by project, and the subscription quota popover with the pace in words" width="100%">
 </p>
 
 ### Costs and quota
-What each project and thread used, plus where your Claude or Antigravity limit stands and when it resets. [Costs →](docs/features.md#cost-by-project) · [Quota →](docs/features.md#subscription-quota)
+What each project and thread used, plus where your Claude or Antigravity limit stands, when it resets, and whether you are using it too fast. [Costs →](docs/features.md#cost-by-project) · [Quota →](docs/features.md#subscription-quota)
+
+<br>
+
+<p align="center">
+  <img src="docs/promo/feature-orchestrator.png" alt="A decision card with three options, and the Orchestrator button showing a step and Needs you" width="100%">
+</p>
+
+### Orchestrator
+Hand over a job with several steps. One AI plans, one builds, and one can review, with fallback accounts when a limit runs low. When a choice is yours to make, it is told to stop and ask you. The button under the composer shows the step it is on and takes you back to the run. [How it works →](docs/features.md#orchestrate-a-task)
 
 <br>
 
@@ -107,8 +116,9 @@ The info button on the bar says when to use `/clear`, Hand off, `/compact`, and 
 Also included:
 
 - [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
-- [Orchestrate a task](docs/features.md#orchestrate-a-task): a planner, a builder and an optional reviewer, with fallback accounts when one runs low.
 - [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
+- [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
+- [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 
 Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew`, for the [full list](docs/features.md).
 

@@ -4,6 +4,22 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.5.0 (2026-12-23)
+
+### Added
+- **Orchestrator settings.** Choose who plans, builds and reviews once, in **Settings > Threads > Orchestrator**, with fallback accounts and the quota floor. Choices you already saved are kept.
+- **Orchestrator button on the telemetry bar.** Start a run without opening a menu. The Thread menu and `Ctrl+K` still work.
+- **A way back to a running task.** While a workflow run is working or waiting for you, the button shows it, such as **Orchestrator: Step 4** or **Orchestrator: Needs you**. Click it from any thread that has started to open the run.
+- **Back to threads** button in Workflows.
+- **Tools in `Ctrl+K`.** The Tools page, where you add MCP servers, is now in the feature list, in the Settings sidebar and in the settings search. Before, it stayed hidden until a server was set up.
+- **Guide: use an API key.** [Features](docs/features.md#use-an-api-key-instead-of-a-subscription) explains how to use OpenRouter, DeepSeek or Gemini with your own key. We have not tested these steps with a live key.
+
+### Changed
+- **A smaller Orchestrate window.** It now asks only for the task and shows your saved choices on one line, with a link to change them.
+
+### Fixed
+- **Signed-out fallback accounts are no longer lost.** They stay in your Orchestrator list, marked as signed out, and are skipped until you sign in again.
+
 ## 1.4.0 (2026-12-23)
 
 ### Added
