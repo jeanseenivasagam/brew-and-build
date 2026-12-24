@@ -522,7 +522,7 @@ index dd925e1b8c..febad7b273 100644
      linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
      linuxApplicationsDir,
 diff --git a/apps/desktop/src/app/DesktopLegacyLocalStorage.ts b/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
-index 90043d9398..236e39238b 100644
+index 90043d9398..f651b7076c 100644
 --- a/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
 +++ b/apps/desktop/src/app/DesktopLegacyLocalStorage.ts
 @@ -6,7 +6,6 @@ import * as Option from "effect/Option";
@@ -554,6 +554,32 @@ index 90043d9398..236e39238b 100644
        Effect.provideService(FileSystem.FileSystem, fs),
        Effect.provideService(Path.Path, path),
        Effect.tapError((error) =>
+@@ -92,7 +92,24 @@ const make = Effect.gen(function* () {
+       directory,
+       keys: read.value.size,
+     });
+-    yield* Ref.set(items, Option.some(Object.fromEntries(read.value)));
++    // Unsent drafts are stored under the old install's ID; this app's copy has its own.
++    const readId = (stateDir: string) =>
++      fs.readFileString(path.join(stateDir, "environment-id")).pipe(
++        Effect.map((id) => id.trim()),
++        Effect.orElseSucceed(() => ""),
++      );
++    const oldId = yield* readId(path.join(environment.homeDirectory, ".t3", "userdata"));
++    const newId = yield* readId(environment.stateDir);
++    const withNewId = (text: string) =>
++      oldId === "" || newId === "" ? text : text.replaceAll(oldId, newId);
++    yield* Ref.set(
++      items,
++      Option.some(
++        Object.fromEntries(
++          [...read.value].map(([key, value]) => [withNewId(key), withNewId(value)]),
++        ),
++      ),
++    );
+   });
+ 
+   return DesktopLegacyLocalStorage.of({
 diff --git a/apps/desktop/src/app/DesktopLifecycle.test.ts b/apps/desktop/src/app/DesktopLifecycle.test.ts
 index 3b6fb127cb..5581092c73 100644
 --- a/apps/desktop/src/app/DesktopLifecycle.test.ts
@@ -1178,12 +1204,53 @@ index 7d57d08a56..b72779a3ff 100644
          () => Effect.void,
        ),
      );
+diff --git a/apps/desktop/src/standaloneImport.test.ts b/apps/desktop/src/standaloneImport.test.ts
+new file mode 100644
+index 0000000000..c4883de958
+--- /dev/null
++++ b/apps/desktop/src/standaloneImport.test.ts
+@@ -0,0 +1,35 @@
++// oxlint-disable effecttsgo/node-builtin-import -- the import runs before any Effect runtime exists
++import * as NodeFS from "node:fs";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++import * as NodeSqlite from "node:sqlite";
++
++import { assert, it } from "@effect/vitest";
++
++import { copyData } from "./standaloneImport.ts";
++
++// A phone tells computers apart by this ID, so sharing it blocks pairing with the second app.
++it("gives the copied data its own machine ID and leaves the source as it was", () => {
++  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "standalone-import-"));
++  try {
++    const source = NodePath.join(root, ".t3", "userdata");
++    NodeFS.mkdirSync(source, { recursive: true });
++    NodeFS.writeFileSync(NodePath.join(source, "environment-id"), "old-machine\n");
++    NodeFS.writeFileSync(NodePath.join(source, "keybindings.json"), "[]");
++    const db = new NodeSqlite.DatabaseSync(NodePath.join(source, "statev2.sqlite"));
++    db.exec("CREATE TABLE threads (id TEXT)");
++    db.close();
++    const targetBase = NodePath.join(root, ".brewandbuild");
++
++    copyData({ source, sourceWorktrees: NodePath.join(root, ".t3", "worktrees"), targetBase });
++
++    const read = (directory: string, name: string) =>
++      NodeFS.readFileSync(NodePath.join(directory, name), "utf8");
++    const target = NodePath.join(targetBase, "userdata");
++    assert.match(read(target, "environment-id"), /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\n$/);
++    assert.equal(read(target, "keybindings.json"), "[]");
++    assert.equal(read(source, "environment-id"), "old-machine\n");
++  } finally {
++    NodeFS.rmSync(root, { recursive: true, force: true });
++  }
++});
 diff --git a/apps/desktop/src/standaloneImport.ts b/apps/desktop/src/standaloneImport.ts
 new file mode 100644
-index 0000000000..ffe5124fc4
+index 0000000000..afd2506ebf
 --- /dev/null
 +++ b/apps/desktop/src/standaloneImport.ts
-@@ -0,0 +1,205 @@
+@@ -0,0 +1,207 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
 +/**
 + * The one-time copy of an existing data folder of the upstream app into Brew & Build's own.
@@ -1192,6 +1259,7 @@ index 0000000000..ffe5124fc4
 + */
 +import { UNOFFICIAL_FORK_NOTICE } from "@t3tools/shared/brandNotice";
 +import type * as ElectronModule from "electron";
++import * as NodeCrypto from "node:crypto";
 +import * as NodeFS from "node:fs";
 +import * as NodeOS from "node:os";
 +import * as NodePath from "node:path";
@@ -1207,7 +1275,6 @@ index 0000000000..ffe5124fc4
 +  "saved-environments.json",
 +  "keybindings.json",
 +  "keybindings-migrations",
-+  "environment-id",
 +  "compacted-at-v2",
 +  "model-manifest.json",
 +];
@@ -1308,6 +1375,8 @@ index 0000000000..ffe5124fc4
 +  for (const name of NodeFS.readdirSync(paths.source)) {
 +    if (USAGE_CACHE.test(name)) copy(name);
 +  }
++  // A new ID, not the copied one: phones refuse a second app that claims to be a saved computer.
++  NodeFS.writeFileSync(NodePath.join(staging, "environment-id"), `${NodeCrypto.randomUUID()}\n`);
 +  checkDatabase(NodePath.join(staging, "statev2.sqlite"));
 +  keepOldWorktreesManaged(NodePath.join(staging, "settings.json"), paths.sourceWorktrees);
 +  if (NodeFS.existsSync(target)) NodeFS.renameSync(target, `${target}.before-import-${Date.now()}`);
@@ -3186,19 +3255,32 @@ index fda1e240e5..c2ceb4d197 100644
  
  export const layer = Layer.effect(AnalyticsService, make);
 diff --git a/apps/server/src/usage/WorkUsage.test.ts b/apps/server/src/usage/WorkUsage.test.ts
-index 0fce98254b..c367e61b87 100644
+index 0fce98254b..aa01301b2c 100644
 --- a/apps/server/src/usage/WorkUsage.test.ts
 +++ b/apps/server/src/usage/WorkUsage.test.ts
-@@ -1,7 +1,7 @@
+@@ -1,7 +1,20 @@
  import { describe, expect, it } from "@effect/vitest";
++import type { WorkUsageInput } from "@t3tools/contracts";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as SqlClient from "effect/sql/SqlClient";
  
++import * as Sqlite from "../persistence/Sqlite.ts";
  import { createOverrideRateTable, parseRateTable } from "./usagePricing.ts";
 -import { aggregateWorkUsage, type WorkUsageTurn } from "./WorkUsage.ts";
-+import { aggregateWorkUsage, buildWorkTime, type WorkUsageTurn } from "./WorkUsage.ts";
++import {
++  aggregateWorkUsage,
++  buildWorkTime,
++  make,
++  periodAround,
++  promptPreview,
++  WorkUsage,
++  type WorkUsageTurn,
++} from "./WorkUsage.ts";
  
  const rates = parseRateTable({
    "anthropic/claude-opus-5-5": {
-@@ -192,3 +192,79 @@ describe("aggregateWorkUsage", () => {
+@@ -192,3 +205,264 @@ describe("aggregateWorkUsage", () => {
      ]);
    });
  });
@@ -3278,8 +3360,193 @@ index 0fce98254b..c367e61b87 100644
 +    expect(time.total).toEqual({ activeSeconds: 0, agentRuntimeSeconds: 0, spanSeconds: 0 });
 +  });
 +});
++
++it("cuts a period to the window, with weeks from Monday to Sunday", () => {
++  expect(periodAround("2026-12-06", "week", null, "2026-12-31")).toEqual({
++    periodStart: "2026-11-30",
++    periodEnd: "2026-12-06",
++  });
++  expect(periodAround("2028-02-10", "month", "2028-02-03", "2028-12-31")).toEqual({
++    periodStart: "2028-02-03",
++    periodEnd: "2028-02-29",
++  });
++  expect(periodAround("2026-12-06", "year", null, "2026-12-24")).toEqual({
++    periodStart: "2026-01-01",
++    periodEnd: "2026-12-24",
++  });
++});
++
++it("previews a message on one line and never cuts an emoji in half", () => {
++  expect(promptPreview("Fix\n\n  the   login")).toBe("Fix the login");
++  expect(promptPreview("☕🫘".repeat(150))).toBe(`${"☕🫘".repeat(100)}…`);
++});
++
++describe("WorkUsage.read", () => {
++  const usage = JSON.stringify(opusTurn("t1", "").usage);
++  const layer = Layer.effect(
++    WorkUsage,
++    make(
++      Effect.succeed({
++        rates,
++        overrides: noOverrides,
++        aliases: new Map(),
++        pricing: { status: "fresh", source: "test", fetchedAt: null, knownModels: 1 },
++      }),
++    ),
++  ).pipe(Layer.provideMerge(Sqlite.layerMemory));
++  /** One turn per question, each asked and answered at `startedAt`. */
++  const seed = (
++    turns: ReadonlyArray<{
++      readonly id: string;
++      readonly startedAt: string;
++      readonly completedAt: string;
++      readonly text: string;
++      readonly createdBy: string;
++    }>,
++  ) =>
++    Effect.gen(function* () {
++      const sql = yield* SqlClient.SqlClient;
++      yield* sql`INSERT INTO projection_projects
++        (project_id, title, workspace_root, scripts_json, created_at, updated_at)
++        VALUES ('p1', 'Web app', '/w', '[]', '', '')`;
++      yield* sql`INSERT INTO orchestration_v2_projection_threads
++        (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
++          created_at, updated_at, payload_json)
++        VALUES ('t1', 'p1', 'Build login', '', '', '', '', '', '{}')`;
++      for (const [ordinal, turn] of turns.entries()) {
++        const message = JSON.stringify({ text: turn.text, createdBy: turn.createdBy });
++        const run = JSON.stringify({ userMessageId: `message-${turn.id}` });
++        yield* sql`INSERT INTO orchestration_v2_projection_messages
++          (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
++          VALUES (${`message-${turn.id}`}, 't1', ${turn.id}, 'user', 0, ${turn.startedAt}, '',
++            ${message})`;
++        yield* sql`INSERT INTO orchestration_v2_projection_runs
++          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
++          VALUES (${turn.id}, 't1', ${ordinal}, '', 'completed', '', ${run})`;
++        yield* sql`INSERT INTO orchestration_v2_projection_run_attempts
++          (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
++            provider_thread_id, status, payload_json)
++          VALUES (${`attempt-${turn.id}`}, 't1', ${turn.id}, 1, '', '', '', 'completed', '{}')`;
++        yield* sql`INSERT INTO orchestration_v2_projection_provider_turns
++          (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal,
++            status, started_at, completed_at, payload_json)
++          VALUES (${`turn-${turn.id}`}, 't1', '', '', ${`attempt-${turn.id}`}, ${ordinal}, 'completed',
++            ${turn.startedAt}, ${turn.completedAt},
++            ${`{"status":"completed","nativeTurnRef":{"driver":"claudeAgent"},"turnTokenUsage":${usage}}`})`;
++      }
++    });
++  const read = (input: WorkUsageInput, canReadThreads = true) =>
++    WorkUsage.pipe(Effect.flatMap((service) => service.read(input, canReadThreads)));
++
++  it.effect("splits cost and time by local period and ends both at the window's end", () =>
++    Effect.gen(function* () {
++      yield* seed([
++        // 23:50 to 00:20 in New York, so its runtime crosses from November into December.
++        {
++          id: "a",
++          startedAt: "2026-12-01T04:50:00.000Z",
++          completedAt: "2026-12-01T05:20:00.000Z",
++          text: "one",
++          createdBy: "user",
++        },
++        {
++          id: "b",
++          startedAt: "2026-12-10T15:00:00.000Z",
++          completedAt: "2026-12-10T15:10:00.000Z",
++          text: "two",
++          createdBy: "user",
++        },
++        {
++          id: "late",
++          startedAt: "2026-12-20T15:00:00.000Z",
++          completedAt: "2026-12-20T15:10:00.000Z",
++          text: "three",
++          createdBy: "user",
++        },
++      ]);
++      const window = {
++        sinceTime: "2026-11-01T05:00:00.000Z",
++        untilTime: "2026-12-15T05:00:00.000Z",
++      };
++      const whole = yield* read({ groupBy: "project", ...window });
++      expect(whole.groups[0]?.models[0]?.turns).toBe(2);
++
++      const months = yield* read({
++        groupBy: "project",
++        ...window,
++        period: "month",
++        timeZone: "America/New_York",
++      });
++      expect(
++        months.groups.map((group) => [
++          group.periodStart,
++          group.periodEnd,
++          group.models[0]?.turns,
++          (group.time?.agentRuntimeSeconds ?? 0) / 60,
++        ]),
++      ).toEqual([
++        ["2026-12-01", "2026-12-14", 1, 30],
++        ["2026-11-01", "2026-11-30", 1, 10],
++      ]);
++
++      // December 1 only carries over runtime, yet its row keeps the days adding up.
++      const days = yield* read({
++        groupBy: "project",
++        ...window,
++        period: "day",
++        timeZone: "America/New_York",
++      });
++      expect(
++        days.groups.map((group) => [
++          group.periodStart,
++          group.costUsd > 0,
++          group.time?.agentRuntimeSeconds,
++        ]),
++      ).toEqual([
++        ["2026-12-10", true, 600],
++        ["2026-12-01", false, 1200],
++        ["2026-11-30", true, 600],
++      ]);
++      const badZone = yield* Effect.flip(
++        read({ groupBy: "project", period: "day", timeZone: "Nowhere/Else" }),
++      );
++      expect(badZone.reason).toBe("invalidWindow");
++    }).pipe(Effect.provide(layer)),
++  );
++
++  it.effect("returns a thread's newest questions first, and hides their text without access", () =>
++    Effect.gen(function* () {
++      const at = (hour: number) => ({
++        startedAt: `2026-12-01T0${hour}:00:00.000Z`,
++        completedAt: `2026-12-01T0${hour}:05:00.000Z`,
++      });
++      yield* seed([
++        { id: "a", ...at(1), text: "Fix the\nlogin", createdBy: "user" },
++        { id: "b", ...at(2), text: "Check the tests", createdBy: "agent" },
++        { id: "c", ...at(3), text: "Ship it", createdBy: "user" },
++      ]);
++      const thread = {
++        groupBy: "question",
++        threadId: "t1",
++        untilTime: "2026-12-02T00:00:00.000Z",
++      } as const;
++      const page = yield* read({ ...thread, limit: 2 });
++      expect(page.totalGroups).toBe(3);
++      expect(
++        page.groups.map((group) => [group.title, group.askedBy, group.time?.agentRuntimeSeconds]),
++      ).toEqual([
++        ["Ship it", "user", 300],
++        ["Check the tests", "agent", 300],
++      ]);
++      expect(page.groups[0]?.costUsd).toBeCloseTo(4.925, 6);
++
++      const hidden = yield* read(thread, false);
++      expect(hidden.groups.map(({ title }) => title)).toEqual(["", "", ""]);
++    }).pipe(Effect.provide(layer)),
++  );
++});
 diff --git a/apps/server/src/usage/WorkUsage.ts b/apps/server/src/usage/WorkUsage.ts
-index de33cb7b86..7794ad35a2 100644
+index de33cb7b86..b52faa9358 100644
 --- a/apps/server/src/usage/WorkUsage.ts
 +++ b/apps/server/src/usage/WorkUsage.ts
 @@ -1,4 +1,5 @@
@@ -3288,23 +3555,207 @@ index de33cb7b86..7794ad35a2 100644
    type TurnTokenUsage,
    type UsageCostSource,
    UsageReadError,
-@@ -7,6 +8,7 @@ import {
+@@ -6,8 +7,13 @@ import {
+   type WorkUsageGroup,
    type WorkUsageInput,
    type WorkUsageModel,
++  type WorkUsagePeriod,
    type WorkUsageReport,
 +  type WorkTimeTotals,
++  UsageDay,
  } from "@t3tools/contracts";
++import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
++import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
  import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
  import * as Context from "effect/Context";
-@@ -17,6 +19,7 @@ import * as SqlClient from "effect/sql/SqlClient";
+ import * as DateTime from "effect/DateTime";
+@@ -17,9 +23,17 @@ import * as SqlClient from "effect/sql/SqlClient";
  
  import { lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
  import { UsageService } from "./UsageService.ts";
-+import { computeWorkTime, WORK_TIME_LOOKBACK_MS, type Interval } from "./workTime.ts";
++import {
++  computeWorkTime,
++  makeLocalDays,
++  secondsByLocalDay,
++  WORK_TIME_LOOKBACK_MS,
++  type Interval,
++} from "./workTime.ts";
  
  export interface WorkUsageTurn {
    readonly threadId: string;
-@@ -247,6 +250,134 @@ export function aggregateWorkUsage(args: {
++  readonly runId?: string | null;
+   readonly startedAt: string | null;
+   readonly driver: string | null;
+   readonly turnModel: string | null;
+@@ -54,12 +68,82 @@ interface GroupAccumulator {
+   readonly id: string;
+   readonly title: string;
+   readonly projectId: string | undefined;
++  readonly period: PeriodDays | undefined;
+   lastActivityAt: string | null;
+   readonly models: Map<string, ModelAccumulator>;
+   partialTurns: number;
+   unrecordedTurns: number;
+ }
+ 
++interface PeriodDays {
++  readonly periodStart: UsageDay;
++  readonly periodEnd: UsageDay;
++}
++
++const utcDay = (year: number, month: number, day: number) =>
++  UsageDay.make(DateTime.formatIsoDateUtc(DateTime.makeUnsafe(Date.UTC(year, month, day))));
++
++/** The calendar period around a local day (weeks start on Monday), cut to the window's days. */
++export function periodAround(
++  day: string,
++  period: WorkUsagePeriod,
++  first: string | null,
++  last: string,
++): PeriodDays {
++  const [year = 1970, month = 1, date = 1] = day.split("-").map(Number);
++  const monday =
++    date -
++    ((DateTime.getPartUtc(DateTime.makeUnsafe(Date.UTC(year, month - 1, date)), "weekDay") + 6) %
++      7);
++  const [start, end] = {
++    day: () => [utcDay(year, month - 1, date), utcDay(year, month - 1, date)] as const,
++    week: () => [utcDay(year, month - 1, monday), utcDay(year, month - 1, monday + 6)] as const,
++    month: () => [utcDay(year, month - 1, 1), utcDay(year, month, 0)] as const,
++    year: () => [utcDay(year, 0, 1), utcDay(year, 11, 31)] as const,
++  }[period]();
++  return {
++    periodStart: first !== null && first > start ? UsageDay.make(first) : start,
++    periodEnd: last < end ? UsageDay.make(last) : end,
++  };
++}
++
++/** Finds the period of an instant; days are looked up once and shared by cost and time. */
++export function makePeriods(args: {
++  readonly period: WorkUsagePeriod;
++  readonly timeZone: string;
++  /** Null start means the window has none. */
++  readonly window: readonly [number | null, number];
++}) {
++  const localDays = makeLocalDays(args.timeZone);
++  const first = args.window[0] === null ? null : localDays(args.window[0]).day;
++  const last = localDays(args.window[1] - 1).day;
++  const byDay = new Map<string, PeriodDays>();
++  const ofDay = (day: string): PeriodDays => {
++    let found = byDay.get(day);
++    if (found === undefined) {
++      found = periodAround(day, args.period, first, last);
++      byDay.set(day, found);
++    }
++    return found;
++  };
++  return {
++    at: (ms: number) => ofDay(localDays(ms).day),
++    /** Seconds per period start. */
++    seconds: (intervals: readonly Interval[]) => {
++      const totals = new Map<UsageDay, number>();
++      for (const [day, seconds] of secondsByLocalDay(intervals, localDays)) {
++        const { periodStart } = ofDay(day);
++        totals.set(periodStart, (totals.get(periodStart) ?? 0) + seconds);
++      }
++      return totals;
++    },
++    ofDay,
++  };
++}
++type Periods = ReturnType<typeof makePeriods>;
++
++const periodKey = (id: string, periodStart: string) => `${id}\0${periodStart}`;
++
+ function totalsFromInput(input: {
+   inputTokens: number;
+   cachedInputTokens: number;
+@@ -114,36 +198,41 @@ export function aggregateWorkUsage(args: {
+   readonly overrides: RateTable;
+   readonly aliases?: ReadonlyMap<string, string>;
+   readonly drivers?: ReadonlyArray<string> | undefined;
++  /** Splits every group by period; turns that never started have none and are left out. */
++  readonly periods?: Periods | undefined;
+ }): WorkUsageGroup[] {
+   const groups = new Map<string, GroupAccumulator>();
+-  const groupFor = (threadId: string): GroupAccumulator | null => {
+-    const thread = args.threads.get(threadId);
++  const groupFor = (turn: WorkUsageTurn): GroupAccumulator | null => {
++    const thread = args.threads.get(turn.threadId);
+     if (thread === undefined) return null;
+-    const project = args.projects.get(thread.projectId);
+-    const id = args.groupBy === "thread" ? thread.id : thread.projectId;
+-    let group = groups.get(id);
++    let period: PeriodDays | undefined;
++    if (args.periods !== undefined) {
++      if (turn.startedAt === null) return null;
++      period = args.periods.at(Date.parse(turn.startedAt));
++    }
++    const { id, title } = {
++      project: () => ({
++        id: thread.projectId,
++        title: args.projects.get(thread.projectId)?.title ?? "",
++      }),
++      thread: () => ({ id: thread.id, title: thread.title }),
++      // The message text is read later, only for the questions returned.
++      question: () => ({ id: turn.runId ?? thread.id, title: "" }),
++    }[args.groupBy]();
++    const key = period === undefined ? id : periodKey(id, period.periodStart);
++    let group = groups.get(key);
+     if (group === undefined) {
+-      group =
+-        args.groupBy === "thread"
+-          ? {
+-              id,
+-              title: thread.title,
+-              projectId: thread.projectId,
+-              lastActivityAt: null,
+-              models: new Map(),
+-              partialTurns: 0,
+-              unrecordedTurns: 0,
+-            }
+-          : {
+-              id,
+-              title: project?.title ?? "",
+-              projectId: undefined,
+-              lastActivityAt: null,
+-              models: new Map(),
+-              partialTurns: 0,
+-              unrecordedTurns: 0,
+-            };
+-      groups.set(id, group);
++      group = {
++        id,
++        title,
++        projectId: args.groupBy === "project" ? undefined : thread.projectId,
++        period,
++        lastActivityAt: null,
++        models: new Map(),
++        partialTurns: 0,
++        unrecordedTurns: 0,
++      };
++      groups.set(key, group);
+     }
+     return group;
+   };
+@@ -186,7 +275,7 @@ export function aggregateWorkUsage(args: {
+ 
+   for (const turn of args.turns) {
+     if (args.drivers !== undefined && !args.drivers.includes(turn.driver ?? "unknown")) continue;
+-    const group = groupFor(turn.threadId);
++    const group = groupFor(turn);
+     if (group === null) continue;
+     touch(group, turn.startedAt);
+     if (turn.status === "running" || turn.status === "pending") continue;
+@@ -234,6 +323,7 @@ export function aggregateWorkUsage(args: {
+         id: group.id,
+         title: group.title,
+         ...(group.projectId === undefined ? {} : { projectId: group.projectId }),
++        ...group.period,
+         lastActivityAt: group.lastActivityAt,
+         models,
+         costUsd: models.reduce((sum, model) => sum + model.costUsd, 0),
+@@ -247,6 +337,199 @@ export function aggregateWorkUsage(args: {
      );
  }
  
@@ -3340,6 +3791,76 @@ index de33cb7b86..7794ad35a2 100644
 +  readonly message: string | null;
 +}
 +
++/** Adds each period's own time, and the periods an agent only ran into from the one before. */
++export function addPeriodTime(args: {
++  readonly groups: readonly WorkUsageGroup[];
++  readonly time: Pick<ReturnType<typeof buildWorkTime>, "active" | "agent" | "span">;
++  readonly periods: Periods;
++  readonly titleOf: (id: string) => string;
++}): WorkUsageGroup[] {
++  const times = new Map<
++    string,
++    { id: string; periodStart: UsageDay; active: number; agent: number; span: number }
++  >();
++  for (const kind of ["active", "agent", "span"] as const) {
++    for (const [id, intervals] of args.time[kind]) {
++      for (const [periodStart, seconds] of args.periods.seconds(intervals)) {
++        const key = periodKey(id, periodStart);
++        const entry = times.get(key) ?? { id, periodStart, active: 0, agent: 0, span: 0 };
++        entry[kind] += seconds;
++        times.set(key, entry);
++      }
++    }
++  }
++  const totals = (entry: { active: number; agent: number; span: number }): WorkTimeTotals => ({
++    activeSeconds: Math.round(entry.active),
++    agentRuntimeSeconds: Math.round(entry.agent),
++    spanSeconds: Math.round(entry.span),
++  });
++  const withCost = args.groups.map((group) => {
++    const key = periodKey(group.id, group.periodStart ?? "");
++    const entry = times.get(key);
++    times.delete(key);
++    return { ...group, time: entry === undefined ? EMPTY_TIME : totals(entry) };
++  });
++  const timeOnly = [...times.values()].flatMap((entry) => {
++    const time = totals(entry);
++    if (time.activeSeconds === 0 && time.agentRuntimeSeconds === 0) return [];
++    return [
++      {
++        id: entry.id,
++        title: args.titleOf(entry.id),
++        lastActivityAt: null,
++        models: [],
++        costUsd: 0,
++        partialTurns: 0,
++        unrecordedTurns: 0,
++        time,
++        ...args.periods.ofDay(entry.periodStart),
++      },
++    ];
++  });
++  return [...withCost, ...timeOnly].sort(
++    (a, b) =>
++      (b.periodStart ?? "").localeCompare(a.periodStart ?? "") ||
++      b.costUsd - a.costUsd ||
++      a.id.localeCompare(b.id),
++  );
++}
++
++const PROMPT_PREVIEW_LENGTH = 200;
++
++/** A message as one line of plain text, with quotes and file links shown as their text. */
++export function promptPreview(text: string): string {
++  const line = composerFileLinksToPlainText(assistantCitationsToPlainText(text))
++    .replace(/\s+/gu, " ")
++    .trim();
++  const characters = [...line];
++  return characters.length <= PROMPT_PREVIEW_LENGTH
++    ? line
++    : `${characters.slice(0, PROMPT_PREVIEW_LENGTH).join("").trimEnd()}…`;
++}
++
 +const EMPTY_TIME: WorkTimeTotals = { activeSeconds: 0, agentRuntimeSeconds: 0, spanSeconds: 0 };
 +
 +/**
@@ -3357,10 +3878,11 @@ index de33cb7b86..7794ad35a2 100644
 +  readonly drivers?: ReadonlyArray<string> | undefined;
 +  readonly window: Interval;
 +  readonly nowMs: number;
-+}): { readonly groups: ReadonlyMap<string, WorkTimeTotals>; readonly total: WorkTimeTotals } {
-+  const groupOf = (threadId: string): string | null => {
++}) {
++  const groupOf = (threadId: string, runId: string | null): string | null => {
 +    const thread = args.threads.get(threadId);
 +    if (thread === undefined) return null;
++    if (args.groupBy === "question") return runId ?? thread.id;
 +    return args.groupBy === "thread" ? thread.id : thread.projectId;
 +  };
 +  const counted = (driver: string | null | undefined) =>
@@ -3377,7 +3899,7 @@ index de33cb7b86..7794ad35a2 100644
 +  const ms = (iso: string) => Date.parse(iso);
 +
 +  const turns = args.turns.flatMap((turn) => {
-+    const groupId = groupOf(turn.threadId);
++    const groupId = groupOf(turn.threadId, turn.runId);
 +    if (groupId === null || !counted(turn.driver)) return [];
 +    return [
 +      {
@@ -3400,7 +3922,8 @@ index de33cb7b86..7794ad35a2 100644
 +      : [{ threadId: request.threadId, startMs: ms(request.createdAt), endMs }];
 +  });
 +  const userEvent = (threadId: string, at: string) => {
-+    const groupId = groupOf(threadId);
++    // Active time spans questions, so a single one has none.
++    const groupId = args.groupBy === "question" ? null : groupOf(threadId, null);
 +    return groupId === null ? [] : [{ groupId, threadId, atMs: ms(at) }];
 +  };
 +  const userEvents = [
@@ -3426,23 +3949,86 @@ index de33cb7b86..7794ad35a2 100644
 +        : [],
 +    ),
 +  ];
-+  const result = computeWorkTime({
-+    turns,
-+    waits,
-+    userEvents,
-+    window: args.window,
-+    nowMs: args.nowMs,
-+  });
-+  return { groups: result.groups, total: result.total };
++  return computeWorkTime({ turns, waits, userEvents, window: args.window, nowMs: args.nowMs });
 +}
 +
  function parseJson<T>(value: string | null): T | null {
    if (value === null) return null;
    try {
-@@ -332,6 +463,92 @@ const make = Effect.gen(function* () {
-     const projects = new Map(
-       projectRows.map((row) => [row.project_id, { id: row.project_id, title: row.title ?? "" }]),
-     );
+@@ -259,21 +542,96 @@ function parseJson<T>(value: string | null): T | null {
+ export class WorkUsage extends Context.Service<
+   WorkUsage,
+   {
+-    readonly read: (input: WorkUsageInput) => Effect.Effect<WorkUsageReport, UsageReadError>;
++    /** `canReadThreads` is whether the caller may see message text; without it titles stay empty. */
++    readonly read: (
++      input: WorkUsageInput,
++      canReadThreads: boolean,
++    ) => Effect.Effect<WorkUsageReport, UsageReadError>;
+   }
+ >()("t3/usage/WorkUsage") {}
+ 
+-const make = Effect.gen(function* () {
++export const make = Effect.fn("WorkUsage.make")(function* (
++  readPriceTables: UsageService["Service"]["readPriceTables"],
++) {
+   const sql = yield* SqlClient.SqlClient;
+-  const usage = yield* UsageService;
+ 
+   const scanFailed = (detail: string) => (cause: unknown) =>
+     new UsageReadError({ reason: "scanFailed", detail, cause });
+ 
+-  const read = Effect.fn("WorkUsage.read")(function* (input: WorkUsageInput) {
++  const readQuestions = Effect.fn("WorkUsage.readQuestions")(function* (
++    runIds: ReadonlyArray<string>,
++  ) {
++    if (runIds.length === 0) return new Map<string, Pick<WorkUsageGroup, "title" | "askedBy">>();
++    const rows = yield* sql<{
++      readonly run_id: string;
++      readonly text: string | null;
++      readonly created_by: string | null;
++      readonly scheduled_task_id: string | null;
++    }>`
++      SELECT run.run_id,
++        -- Long enough to hold a whole quote link, which would show as raw text if cut.
++        substr(json_extract(message.payload_json, '$.text'), 1, 8000) AS text,
++        json_extract(message.payload_json, '$.createdBy') AS created_by,
++        json_extract(message.payload_json, '$.scheduledTaskId') AS scheduled_task_id
++      FROM orchestration_v2_projection_runs AS run
++      JOIN orchestration_v2_projection_messages AS message
++        ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
++      WHERE run.run_id IN ${sql.in(runIds)}
++    `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Questions could not be read.")));
++    return new Map(
++      rows.map((row): [string, Pick<WorkUsageGroup, "title" | "askedBy">] => [
++        row.run_id,
++        {
++          title: promptPreview(row.text ?? ""),
++          askedBy:
++            row.scheduled_task_id !== null
++              ? "schedule"
++              : (row.created_by ?? "user") === "user"
++                ? "user"
++                : "agent",
++        },
++      ]),
++    );
++  });
++
++  const read = Effect.fn("WorkUsage.read")(function* (
++    input: WorkUsageInput,
++    canReadThreads: boolean,
++  ) {
+     const threadId = input.threadId ?? null;
+     const projectId = input.projectId ?? null;
+     const since = input.sinceTime ?? null;
++    if (input.groupBy === "question" && threadId === null) {
++      return yield* new UsageReadError({
++        reason: "invalidWindow",
++        detail: "Usage per question needs a thread.",
++      });
++    }
++
 +    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
 +    const untilMs = input.untilTime === undefined ? nowMs : Date.parse(input.untilTime);
 +    const sinceMs = since === null ? 0 : Date.parse(since);
@@ -3452,10 +4038,57 @@ index de33cb7b86..7794ad35a2 100644
 +        detail: "Bad work usage window.",
 +      });
 +    }
++    const timeUntil = DateTime.formatIso(DateTime.makeUnsafe(untilMs));
++    const { period } = input;
++    const periods =
++      period === undefined
++        ? undefined
++        : yield* Effect.try({
++            try: () =>
++              makePeriods({
++                period,
++                timeZone: input.timeZone ?? "UTC",
++                window: [since === null ? null : sinceMs, untilMs],
++              }),
++            catch: (cause) =>
++              new UsageReadError({ reason: "invalidWindow", detail: "Bad time zone.", cause }),
++          });
+ 
+     const threadRows = yield* sql<{
+       readonly thread_id: string;
+@@ -296,6 +654,7 @@ const make = Effect.gen(function* () {
+ 
+     const turnRows = yield* sql<{
+       readonly thread_id: string;
++      readonly run_id: string | null;
+       readonly started_at: string | null;
+       readonly driver: string | null;
+       readonly turn_model: string | null;
+@@ -303,7 +662,7 @@ const make = Effect.gen(function* () {
+       readonly selected_model: string | null;
+       readonly status: string | null;
+     }>`
+-      SELECT turn.thread_id, turn.started_at,
++      SELECT turn.thread_id, attempt.run_id, turn.started_at,
+         json_extract(turn.payload_json, '$.status') AS status,
+         json_extract(turn.payload_json, '$.nativeTurnRef.driver') AS driver,
+         json_extract(turn.payload_json, '$.model') AS turn_model,
+@@ -321,6 +680,7 @@ const make = Effect.gen(function* () {
+       WHERE (${threadId} IS NULL OR turn.thread_id = ${threadId})
+         AND (${projectId} IS NULL OR thread.project_id = ${projectId})
+         AND (${since} IS NULL OR turn.started_at >= ${since})
++        AND (turn.started_at IS NULL OR turn.started_at < ${timeUntil})
+     `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Turns could not be read.")));
+ 
+     const threads = new Map(
+@@ -332,11 +692,88 @@ const make = Effect.gen(function* () {
+     const projects = new Map(
+       projectRows.map((row) => [row.project_id, { id: row.project_id, title: row.title ?? "" }]),
+     );
+-    const tables = yield* usage.readPriceTables;
 +    const timeFrom = DateTime.formatIso(
 +      DateTime.makeUnsafe(Math.max(0, sinceMs - WORK_TIME_LOOKBACK_MS)),
 +    );
-+    const timeUntil = DateTime.formatIso(DateTime.makeUnsafe(untilMs));
 +
 +    const timeTurnRows = yield* sql<{
 +      readonly provider_turn_id: string;
@@ -3529,13 +4162,22 @@ index de33cb7b86..7794ad35a2 100644
 +        AND (${projectId} IS NULL OR thread.project_id = ${projectId})
 +    `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Stops could not be read.")));
 +
-     const tables = yield* usage.readPriceTables;
++    const tables = yield* readPriceTables;
      const groups = aggregateWorkUsage({
        groupBy: input.groupBy,
-@@ -351,10 +568,45 @@ const make = Effect.gen(function* () {
+       turns: turnRows.map((row) => ({
+         threadId: row.thread_id,
++        runId: row.run_id,
+         startedAt: row.started_at,
+         driver: row.driver,
+         turnModel: row.turn_model,
+@@ -350,15 +787,82 @@ const make = Effect.gen(function* () {
+       overrides: tables.overrides,
        aliases: tables.aliases,
        drivers: input.drivers,
++      periods,
      });
+-    return {
 +    const time = buildWorkTime({
 +      groupBy: input.groupBy,
 +      threads,
@@ -3570,25 +4212,62 @@ index de33cb7b86..7794ad35a2 100644
 +      window: [sinceMs, untilMs],
 +      nowMs,
 +    });
-     return {
++    const report = {
        readAt: DateTime.formatIso(yield* DateTime.now),
 -      groups,
-+      groups: groups.map((group) => ({ ...group, time: time.groups.get(group.id) ?? EMPTY_TIME })),
        pricing: tables.pricing,
 +      time: time.total,
++    };
++    if (periods !== undefined) {
++      const titleOf = (id: string) => (projects.get(id) ?? threads.get(id))?.title ?? "";
++      return {
++        ...report,
++        groups: addPeriodTime({ groups, time, periods, titleOf }),
++      } satisfies WorkUsageReport;
++    }
++    const timed = groups.map((group) => ({
++      ...group,
++      time: time.groups.get(group.id) ?? EMPTY_TIME,
++    }));
++    if (input.groupBy !== "question") {
++      return { ...report, groups: timed } satisfies WorkUsageReport;
++    }
++    const page = timed
++      .toSorted(
++        (a, b) =>
++          (b.lastActivityAt ?? "").localeCompare(a.lastActivityAt ?? "") ||
++          b.id.localeCompare(a.id),
++      )
++      .slice(0, input.limit);
++    const questions = canReadThreads
++      ? yield* readQuestions(page.map(({ id }) => id))
++      : new Map<string, Pick<WorkUsageGroup, "title" | "askedBy">>();
++    return {
++      ...report,
++      groups: page.map((group) => ({ ...group, ...questions.get(group.id) })),
++      totalGroups: timed.length,
      } satisfies WorkUsageReport;
    });
  
+   return WorkUsage.of({ read });
+ });
+ 
+-export const layer = Layer.effect(WorkUsage, make);
++export const layer = Layer.effect(
++  WorkUsage,
++  UsageService.pipe(Effect.flatMap((usage) => make(usage.readPriceTables))),
++);
 diff --git a/apps/server/src/usage/workTime.test.ts b/apps/server/src/usage/workTime.test.ts
 new file mode 100644
-index 0000000000..51862b9c3e
+index 0000000000..8b229f5ea4
 --- /dev/null
 +++ b/apps/server/src/usage/workTime.test.ts
-@@ -0,0 +1,251 @@
+@@ -0,0 +1,252 @@
 +import { describe, expect, it } from "@effect/vitest";
 +
 +import {
 +  computeWorkTime,
++  makeLocalDays,
 +  secondsByLocalDay,
 +  type Interval,
 +  type WorkTimeAgentTurn,
@@ -3702,7 +4381,7 @@ index 0000000000..51862b9c3e
 +      ],
 +    });
 +    expect(result.groups.get("p1")?.activeSeconds).toBe(5 * MIN + 20 * MIN + LEAD_IN);
-+    const days = secondsByLocalDay(result.active.get("p1") ?? [], "UTC");
++    const days = secondsByLocalDay(result.active.get("p1") ?? [], makeLocalDays("UTC"));
 +    expect(Object.fromEntries(days)).toEqual({
 +      "2026-12-01": 5 * MIN + 10 * MIN + LEAD_IN,
 +      "2026-12-02": 10 * MIN,
@@ -3763,7 +4442,7 @@ index 0000000000..51862b9c3e
 +    });
 +    const agent = result.agent.get("p1") ?? [];
 +    expect(result.groups.get("p1")?.agentRuntimeSeconds).toBe(24 * HOUR);
-+    expect(Object.fromEntries(secondsByLocalDay(agent, "UTC"))).toEqual({
++    expect(Object.fromEntries(secondsByLocalDay(agent, makeLocalDays("UTC")))).toEqual({
 +      "2026-12-01": 4 * HOUR,
 +      "2026-12-02": 20 * HOUR,
 +    });
@@ -3827,7 +4506,7 @@ index 0000000000..51862b9c3e
 +    // 2026-03-08 in New York is 23 hours long.
 +    const days = secondsByLocalDay(
 +      [[at("2026-03-07T23:00:00-05:00"), at("2026-03-09T01:00:00-04:00")]],
-+      "America/New_York",
++      makeLocalDays("America/New_York"),
 +    );
 +    expect(Object.fromEntries(days)).toEqual({
 +      "2026-03-07": HOUR,
@@ -3838,10 +4517,10 @@ index 0000000000..51862b9c3e
 +});
 diff --git a/apps/server/src/usage/workTime.ts b/apps/server/src/usage/workTime.ts
 new file mode 100644
-index 0000000000..4701a9c57b
+index 0000000000..c15ff8d36d
 --- /dev/null
 +++ b/apps/server/src/usage/workTime.ts
-@@ -0,0 +1,275 @@
+@@ -0,0 +1,303 @@
 +export const IDLE_TIMEOUT_MINUTES = 15;
 +export const MAX_AGENT_RUN_HOURS = 24;
 +/** Each active block starts this long before its first user event, for reading and typing. */
@@ -3889,6 +4568,7 @@ index 0000000000..4701a9c57b
 +  /** Final intervals per group, already clipped to the window. */
 +  readonly active: ReadonlyMap<string, readonly Interval[]>;
 +  readonly agent: ReadonlyMap<string, readonly Interval[]>;
++  readonly span: ReadonlyMap<string, readonly Interval[]>;
 +}
 +
 +/** Sorted, non-overlapping intervals covering the same time. */
@@ -4009,7 +4689,7 @@ index 0000000000..4701a9c57b
 +  const groups = new Map<string, WorkTime>();
 +  const active = new Map<string, readonly Interval[]>();
 +  const agent = new Map<string, readonly Interval[]>();
-+  const spans: Interval[] = [];
++  const span = new Map<string, readonly Interval[]>();
 +  for (const groupId of groupIds) {
 +    const turns = turnsByGroup.get(groupId) ?? [];
 +    const events = eventsByGroup.get(groupId) ?? [];
@@ -4045,7 +4725,7 @@ index 0000000000..4701a9c57b
 +
 +    active.set(groupId, groupActive);
 +    agent.set(groupId, groupAgent);
-+    spans.push(...groupSpan);
++    span.set(groupId, groupSpan);
 +    groups.set(groupId, {
 +      activeSeconds: totalSeconds(groupActive),
 +      agentRuntimeSeconds: totalSeconds(groupAgent),
@@ -4057,10 +4737,11 @@ index 0000000000..4701a9c57b
 +    groups,
 +    active,
 +    agent,
++    span,
 +    total: {
 +      activeSeconds: totalSeconds(unionIntervals([...active.values()].flat())),
 +      agentRuntimeSeconds: totalSeconds(unionIntervals([...agent.values()].flat())),
-+      spanSeconds: totalSeconds(unionIntervals(spans)),
++      spanSeconds: totalSeconds(unionIntervals([...span.values()].flat())),
 +    },
 +  };
 +}
@@ -4100,17 +4781,43 @@ index 0000000000..4701a9c57b
 +  return high * 60_000;
 +}
 +
++interface LocalDay {
++  readonly day: string;
++  readonly endMs: number;
++}
++
++/**
++ * Finds the local day of an instant. Formatting a date is slow, so it remembers the days it has
++ * worked out; share one between groups that cover the same window.
++ */
++export function makeLocalDays(timeZone: string): (ms: number) => LocalDay {
++  const known = new Map<string, { startMs: number; readonly endMs: number }>();
++  let last: { readonly day: string; startMs: number; readonly endMs: number } | null = null;
++  return (ms) => {
++    if (last !== null && ms >= last.startMs && ms < last.endMs) return last;
++    const day = localDay(ms, timeZone);
++    const seen = known.get(day);
++    const range = {
++      startMs: Math.min(ms, seen?.startMs ?? ms),
++      endMs: seen?.endMs ?? nextLocalMidnight(ms, timeZone),
++    };
++    known.set(day, range);
++    last = { day, ...range };
++    return last;
++  };
++}
++
 +/** Seconds per local calendar day (`YYYY-MM-DD`), splitting intervals at local midnight. */
 +export function secondsByLocalDay(
 +  intervals: readonly Interval[],
-+  timeZone: string,
++  localDays: (ms: number) => LocalDay,
 +): Map<string, number> {
 +  const days = new Map<string, number>();
 +  for (const [start, end] of intervals) {
 +    let cursor = start;
 +    while (cursor < end) {
-+      const cut = Math.min(end, nextLocalMidnight(cursor, timeZone));
-+      const day = localDay(cursor, timeZone);
++      const { day, endMs } = localDays(cursor);
++      const cut = Math.min(end, endMs);
 +      days.set(day, (days.get(day) ?? 0) + (cut - cursor) / 1000);
 +      cursor = cut;
 +    }
@@ -4736,6 +5443,28 @@ index 95de3e729a..fd0efd8932 100644
  import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
  import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
  import { BrewOrchestratorError, type BrewOrchestratorHost } from "./brewOrchestrator.ts";
+diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
+index 8d10855881..10bbbefb1e 100644
+--- a/apps/server/src/ws.ts
++++ b/apps/server/src/ws.ts
+@@ -48,6 +48,7 @@ import {
+   AuthAccessStreamError,
+   type AuthAccessStreamEvent,
+   AuthOrchestrationOperateScope,
++  AuthOrchestrationReadScope,
+   AuthTerminalOperateScope,
+   AuthProvidersManageScope,
+   AuthSettingsWriteScope,
+@@ -4375,7 +4376,8 @@ const layerWsRpc = (
+           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
+             processResourceMonitor.readHistory(input),
+           [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
+-          [WS_METHODS.serverGetWorkUsage]: (input) => workUsage.read(input),
++          [WS_METHODS.serverGetWorkUsage]: (input) =>
++            workUsage.read(input, currentSession.scopes.includes(AuthOrchestrationReadScope)),
+           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
+           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
+           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
 diff --git a/apps/server/stories/SteeringAndStop.story.ts b/apps/server/stories/SteeringAndStop.story.ts
 index 123ce1ee3f..7c5db6d1b1 100644
 --- a/apps/server/stories/SteeringAndStop.story.ts
@@ -5297,10 +6026,18 @@ index 0000000000..d2512cb638
 +  );
 +}
 diff --git a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
-index 35c964af26..f0371013e3 100644
+index 35c964af26..d498871265 100644
 --- a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
 +++ b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
-@@ -14,6 +14,7 @@ import {
+@@ -5,6 +5,7 @@ import {
+   BookOpenIcon,
+   CoinsIcon,
+   GaugeIcon,
++  GraduationCapIcon,
+   KeyboardIcon,
+   LifeBuoyIcon,
+   type LucideIcon,
+@@ -14,6 +15,7 @@ import {
    ShieldCheckIcon,
    TimerIcon,
    UsersIcon,
@@ -5308,16 +6045,17 @@ index 35c964af26..f0371013e3 100644
  } from "lucide-react";
  
  import { BREW_HUB_GROUP, ITEM_ICON_CLASS, type CommandPaletteGroup } from "../CommandPalette.logic";
-@@ -40,6 +41,7 @@ export const BREW_FEATURE_ICONS = {
+@@ -40,6 +42,8 @@ export const BREW_FEATURE_ICONS = {
    "refresh-cw": RefreshCwIcon,
    lifebuoy: LifeBuoyIcon,
    network: NetworkIcon,
 +  wrench: WrenchIcon,
++  "graduation-cap": GraduationCapIcon,
  } satisfies Record<string, LucideIcon>;
  
  export type BrewFeatureIcon = keyof typeof BREW_FEATURE_ICONS;
 diff --git a/apps/web/src/components/brew/brewFeatures.json b/apps/web/src/components/brew/brewFeatures.json
-index 2492ce3cb1..10eff35091 100644
+index 2492ce3cb1..4efe9fbe6a 100644
 --- a/apps/web/src/components/brew/brewFeatures.json
 +++ b/apps/web/src/components/brew/brewFeatures.json
 @@ -49,7 +49,7 @@
@@ -5329,7 +6067,7 @@ index 2492ce3cb1..10eff35091 100644
      "docs": "orchestrate-a-task",
      "open": { "type": "thread-menu", "item": "orchestrate" }
    },
-@@ -98,6 +98,15 @@
+@@ -98,6 +98,24 @@
      "docs": "more-accounts-and-models",
      "open": { "type": "settings", "to": "/settings/providers", "anchor": "providers" }
    },
@@ -5341,6 +6079,15 @@ index 2492ce3cb1..10eff35091 100644
 +    "where": "Settings → Tools",
 +    "docs": "tools",
 +    "open": { "type": "settings", "to": "/settings/tools", "anchor": "mcp-servers" }
++  },
++  {
++    "id": "skills",
++    "icon": "graduation-cap",
++    "title": "Skills",
++    "summary": "Find your agents' skills, switch them off.",
++    "where": "Settings → Tools",
++    "docs": "skills",
++    "open": { "type": "settings", "to": "/settings/tools", "anchor": "skills" }
 +  },
    {
      "id": "theme",
@@ -6186,6 +6933,135 @@ index e042a37850..59cd20f7c0 100644
        </DialogPopup>
      </Dialog>
    );
+diff --git a/apps/web/src/components/chat/ThoughtCitation.browser.test.tsx b/apps/web/src/components/chat/ThoughtCitation.browser.test.tsx
+new file mode 100644
+index 0000000000..11bd341352
+--- /dev/null
++++ b/apps/web/src/components/chat/ThoughtCitation.browser.test.tsx
+@@ -0,0 +1,123 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
++import { createMemoryHistory } from "@tanstack/react-router";
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { TurnItemId } from "@t3tools/contracts";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { AppRoot } from "~/AppRoot";
++// Its first transform takes seconds; importing it here keeps that out of the test's timeout.
++import "~/components/ChatView";
++import { readComposerDraftPrompt } from "~/composerDraftStore";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import {
++  ENVIRONMENT_ID,
++  dispatchedCommands,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../../test/fakeEnvironment";
++import { render } from "../../../test/render";
++
++// The socket is the only fake layer.
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const THOUGHT = "The grinder setting looks too coarse for this roast.";
++
++it("cites a Thought, asks about it in a side chat, and explains a click on its quote", async () => {
++  await page.viewport(1400, 900);
++  const history = threadWithHistory("thought", 1);
++  const [question, answer] = history.items;
++  if (!question || !answer) throw new Error("Missing fixture items");
++  const thread = {
++    ...history,
++    items: [
++      question,
++      {
++        id: TurnItemId.make("thought-item"),
++        threadId: question.threadId,
++        runId: question.runId,
++        nodeId: null,
++        providerThreadId: null,
++        providerTurnId: null,
++        nativeItemRef: null,
++        parentItemId: null,
++        ordinal: 1,
++        status: "completed" as const,
++        title: null,
++        startedAt: question.startedAt,
++        completedAt: question.completedAt,
++        updatedAt: question.updatedAt,
++        type: "reasoning" as const,
++        text: `${THOUGHT}\n\nI will try a finer grind next.`,
++        streaming: false,
++      },
++      { ...answer, ordinal: 2 },
++    ],
++  };
++  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, {
++    // AppRoot brings its own router.
++    router: false,
++  });
++  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
++  await page.getByRole("button", { name: /^Worked for/ }).click();
++  await page
++    .getByText(/^The grinder setting/)
++    .first()
++    .click();
++
++  const thought = page
++    .getByRole("region", { name: "Activity" })
++    .getByText(THOUGHT, { exact: true });
++  const toolbar = page.getByRole("toolbar", { name: "Selection actions" });
++  await userEvent.tripleClick(thought);
++  await expect.element(toolbar).toBeVisible();
++
++  await toolbar.getByRole("button", { name: "Cite selection in composer" }).click();
++  const prompt = () => readComposerDraftPrompt(scopeThreadRef(ENVIRONMENT_ID, thread.id)) ?? "";
++  await vi.waitFor(() => expect(collectAssistantCitations(prompt())).toHaveLength(1));
++  expect(collectAssistantCitations(prompt())[0]!.citation).toMatchObject({
++    messageId: "thought-item",
++    text: expect.stringContaining(THOUGHT),
++    start: 0,
++  });
++  await page.getByRole("button", { name: /^Save/ }).click();
++
++  await page.getByRole("link", { name: /^View cited assistant text/ }).click();
++  await expect.element(page.getByText("This quote is from a Thought").first()).toBeVisible();
++
++  await userEvent.tripleClick(thought);
++  await toolbar.getByRole("button", { name: "Ask in side chat" }).click();
++  await vi.waitFor(() =>
++    expect(dispatchedCommands()).toContainEqual(
++      expect.objectContaining({ type: "thread.fork", sideChat: true }),
++    ),
++  );
++  await expect
++    .element(page.getByRole("link", { name: /^View cited assistant text/ }))
++    .toHaveLength(2);
++});
 diff --git a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx b/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
 index c4aa0b8aa6..287cbdd51b 100644
 --- a/apps/web/src/components/chat/ThreadQuotaChip.browser.test.tsx
@@ -6396,6 +7272,50 @@ index 522c04b2b8..257d1ea524 100644
  import { useClientSettings } from "../../hooks/useSettings";
  import { formatShortcutLabel, shortcutLabelForCommand } from "../../keybindings";
  import { primaryServerKeybindingsAtom } from "../../state/server";
+diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+index 5d75e21515..ca0ea53948 100644
+--- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
++++ b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
+@@ -313,19 +313,26 @@ function ReasoningTraceEntry({
+   return (
+     <>
+       {text ? (
+-        <ChatMarkdown
+-          className="text-foreground"
+-          text={text}
+-          cwd={ctx.markdownCwd}
+-          threadRef={ctx.threadRef ?? undefined}
+-          skills={ctx.skills}
+-          isStreaming={isStreaming}
+-          streamingId={entry.id}
+-          headingLevelOffset={MESSAGE_HEADING_LEVEL}
+-          onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+-          onImageExpand={ctx.onImageExpand}
+-          lineBreaks
+-        />
++        // Marks the thought as quotable; a thought has no message id, so its turn item stands in.
++        <div
++          data-assistant-citation-source={projected?.item.id}
++          data-assistant-citation-environment={ctx.threadRef?.environmentId}
++          data-assistant-citation-thread={ctx.threadRef?.threadId}
++        >
++          <ChatMarkdown
++            className="text-foreground"
++            text={text}
++            cwd={ctx.markdownCwd}
++            threadRef={ctx.threadRef ?? undefined}
++            skills={ctx.skills}
++            isStreaming={isStreaming}
++            streamingId={entry.id}
++            headingLevelOffset={MESSAGE_HEADING_LEVEL}
++            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
++            onImageExpand={ctx.onImageExpand}
++            lineBreaks
++          />
++        </div>
+       ) : null}
+       {pending || error || unavailable ? (
+         <TurnItemDetailStatus pending={pending} error={error} unavailable={unavailable} />
 diff --git a/apps/web/src/components/chat/brewOrchestratorRoles.test.ts b/apps/web/src/components/chat/brewOrchestratorRoles.test.ts
 new file mode 100644
 index 0000000000..3416590148
@@ -6692,6 +7612,107 @@ index 0000000000..a8bb7a4c6e
 +    outAt: elapsed < MIN_ELAPSED ? null : new Date(now + left).toISOString(),
 +  };
 +}
+diff --git a/apps/web/src/components/chat/citationProcedure.test.ts b/apps/web/src/components/chat/citationProcedure.test.ts
+index deafcc254c..131bcf3aaa 100644
+--- a/apps/web/src/components/chat/citationProcedure.test.ts
++++ b/apps/web/src/components/chat/citationProcedure.test.ts
+@@ -116,6 +116,41 @@ describe("loadCitedHistory", () => {
+   });
+ });
+ 
++it("says a quote from a Thought is one, without paging for it", async () => {
++  const snapshot = citedThreadSnapshot({
++    thread: {
++      projection: {
++        visibleTurnItems: [
++          {
++            position: 0,
++            visibility: "local",
++            sourceThreadId: "thread-1",
++            sourceItemId: "thought",
++            item: { id: "thought", type: "reasoning" },
++          },
++        ],
++      },
++    } as unknown as NonNullable<Parameters<typeof citedThreadSnapshot>[0]["thread"]>,
++    history: {
++      historyCursor: null,
++      hasMoreHistory: true,
++      loading: false,
++      error: null,
++      expanded: false,
++      latestLocalTurnOrdinal: null,
++    },
++    status: "live",
++    error: null,
++    messageId: "thought",
++  });
++  const history = scriptedHistory([snapshot]);
++  await expect(history.run()).resolves.toMatchObject({
++    _tag: "failed",
++    title: "This quote is from a Thought",
++  });
++  expect(history.loads).toBe(0);
++});
++
+ describe("citedThreadSnapshot", () => {
+   const settledHistory = {
+     historyCursor: null,
+diff --git a/apps/web/src/components/chat/citationProcedure.ts b/apps/web/src/components/chat/citationProcedure.ts
+index 1981c8217c..e3ab837aa9 100644
+--- a/apps/web/src/components/chat/citationProcedure.ts
++++ b/apps/web/src/components/chat/citationProcedure.ts
+@@ -23,7 +23,7 @@ export type CitationPhase =
+   | { readonly _tag: "failed" };
+ 
+ export interface CitedThreadSnapshot {
+-  readonly message: "assistant" | "other" | null;
++  readonly message: "assistant" | "thought" | "other" | null;
+   readonly hasMoreHistory: boolean;
+   /** Loaded deferred turn folds; a page that opens one made progress toward the response. */
+   readonly deferredTurnFolds: number;
+@@ -75,6 +75,15 @@ export async function loadCitedHistory(input: {
+     if (thread === null || input.signal.aborted) return { _tag: "aborted" };
+     if (thread.loadFailed) return COULD_NOT_LOAD;
+     if (thread.message === "assistant") return { _tag: "found" };
++    if (thread.message === "thought") {
++      return {
++        _tag: "failed",
++        title: msg("This quote is from a Thought"),
++        description: msg(
++          "Open the Thought to read it in full. The selected text is still saved in your citation.",
++        ),
++      };
++    }
+     if (thread.message === "other") {
+       return {
+         _tag: "failed",
+@@ -151,7 +160,8 @@ export function citedThreadSnapshot(input: {
+   // Older pages merge into the visible turn items, not the message list.
+   const item = input.thread.projection.visibleTurnItems.find(
+     ({ item }) =>
+-      (item.type === "proposed_plan" && item.id === input.messageId) ||
++      ((item.type === "proposed_plan" || item.type === "reasoning") &&
++        item.id === input.messageId) ||
+       ((item.type === "assistant_message" || item.type === "user_message") &&
+         item.messageId === input.messageId) ||
+       (item.type === "dynamic_tool" &&
+@@ -163,7 +173,14 @@ export function citedThreadSnapshot(input: {
+     (row) => row.item.deferredWork?.deferredTurn === true,
+   ).length;
+   return {
+-    message: item === undefined ? null : item.type === "user_message" ? "other" : "assistant",
++    message:
++      item === undefined
++        ? null
++        : item.type === "user_message"
++          ? "other"
++          : item.type === "reasoning"
++            ? "thought"
++            : "assistant",
+     // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
+     hasMoreHistory:
+       input.history.hasMoreHistory ||
 diff --git a/apps/web/src/components/chat/threadJumpGuard.ts b/apps/web/src/components/chat/threadJumpGuard.ts
 index a2fe80513f..82c3352462 100644
 --- a/apps/web/src/components/chat/threadJumpGuard.ts
@@ -7458,6 +8479,765 @@ index caf7062b18..0176c24217 100644
        <SettingsSection id="token-telemetry" title={gt`Token telemetry`}>
          <SettingsRow
            {...setting("telemetry-bar")}
+diff --git a/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx b/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx
+new file mode 100644
+index 0000000000..dcb5fa9d3b
+--- /dev/null
++++ b/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx
+@@ -0,0 +1,139 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
++import { createMemoryHistory } from "@tanstack/react-router";
++import { ProjectId, WS_METHODS, type ServerSettingsPatch } from "@t3tools/contracts";
++import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
++import type * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import { expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { AppRoot } from "~/AppRoot";
++import "~/components/settings/ToolsSettingsPanel";
++import { startMainAppLocationTracking } from "~/components/sidebar/mainAppLocation";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import {
++  answerRpc,
++  CLAUDE_PROVIDER,
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../../test/fakeEnvironment";
++import { render } from "../../../test/render";
++
++// The socket is the only fake layer.
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const skill = (name: string, path: string, scope: string, description: string) => ({
++  name,
++  path,
++  scope,
++  enabled: true,
++  description,
++});
++const CLAUDE = {
++  ...CLAUDE_PROVIDER,
++  skills: [
++    skill(
++      "pull-shot",
++      "/home/barista/.claude/skills/pull-shot/SKILL.md",
++      "user",
++      "Pulls an espresso shot and records the grind size, dose, yield and time. Use it when a new bag of beans arrives, or when the last shot ran too fast or too slow.",
++    ),
++    skill(
++      "roastery:cupping",
++      "/home/barista/.claude/plugins/roastery/skills/cupping/SKILL.md",
++      "user",
++      "Scores a cupping table.",
++    ),
++  ],
++};
++const ANTIGRAVITY = {
++  ...CLAUDE_PROVIDER,
++  instanceId: "antigravity",
++  driver: "antigravity",
++  displayName: "Antigravity",
++  skills: [],
++  workspaceSnapshots: [
++    {
++      cwd: "/workspace/render",
++      checkedAt: "2099-01-01T00:00:00.000Z",
++      slashCommands: [],
++      skills: [
++        skill(
++          "steam-milk",
++          "/workspace/render/.agents/skills/steam-milk/SKILL.md",
++          "project",
++          "Steams milk to the right texture.",
++        ),
++      ],
++    },
++  ],
++};
++
++it("lists the open project's skills, finds one, and switches it off", async () => {
++  await page.viewport(1300, 1100);
++  const thread = threadWithHistory("skills", 1);
++  using _environment = installFakeEnvironment([thread], {
++    providers: [CLAUDE, ANTIGRAVITY],
++    settings: { disabledSkills: ["old-skill"] },
++    // Listed first, so only the open thread can make "render" the default.
++    extraProjects: [{ id: ProjectId.make("project-another"), title: "another" }],
++  });
++  const patches: ServerSettingsPatch[] = [];
++  using _update = answerRpc(
++    WS_METHODS.serverUpdateSettings,
++    ({ patch }: { readonly patch: ServerSettingsPatch }) => {
++      patches.push(patch);
++      return Effect.succeed({ ...DEFAULT_SERVER_SETTINGS, disabledSkills: ["old-skill"] });
++    },
++  );
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  // As main.tsx does: Settings remembers the thread it opened over.
++  using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
++  await using _app = await render(<AppRoot router={router} />, {
++    // AppRoot brings its own router.
++    router: false,
++  });
++  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
++  await router.navigate({ to: "/settings/tools" });
++
++  // Antigravity reports skills per project, so its row shows the open project was picked.
++  const row = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
++  await expect.element(row("steam-milk")).toBeVisible();
++  await expect
++    .element(page.getByRole("combobox", { name: "Project whose skills to show" }))
++    .toMatchTextContent("render");
++  // Neither Antigravity nor Claude's plugin skills can be switched off.
++  expect(page.getByRole("switch", { name: /^Use / }).elements()).toHaveLength(1);
++
++  await page.getByRole("searchbox", { name: "Search skills" }).fill("espresso");
++  await expect.element(row("steam-milk")).not.toBeInTheDocument();
++  await row("pull-shot").click();
++  await expect
++    .element(page.getByText("/home/barista/.claude/skills/pull-shot/SKILL.md"))
++    .toBeVisible();
++  await expect.element(page.getByText(/The switch affects: Claude/)).toBeVisible();
++
++  await page.getByRole("switch", { name: "Use pull-shot in Claude" }).click();
++  await vi.waitFor(() => expect(patches).toEqual([{ disabledSkills: ["old-skill", "pull-shot"] }]));
++});
+diff --git a/apps/web/src/components/settings/SkillsSettingsSection.tsx b/apps/web/src/components/settings/SkillsSettingsSection.tsx
+new file mode 100644
+index 0000000000..bbf93bde41
+--- /dev/null
++++ b/apps/web/src/components/settings/SkillsSettingsSection.tsx
+@@ -0,0 +1,550 @@
++import { useAtomValue } from "@effect/atom-react";
++import {
++  AuthOrchestrationOperateScope,
++  AuthSettingsWriteScope,
++  isManagedSettingPath,
++  type EnvironmentId,
++  type ProjectId,
++  type ServerProvider,
++} from "@t3tools/contracts";
++import { isSkillDisabled } from "@t3tools/shared/agentTools";
++import { T, useGT, useMessages, plural, part as gtPart } from "gt-react";
++import { ChevronRightIcon, CopyIcon, FileTextIcon, FolderOpenIcon, SearchIcon } from "lucide-react";
++import { useDeferredValue, useId, useState } from "react";
++
++import { useComposerDraftStore } from "../../composerDraftStore";
++import { useOpenInPreferredEditor } from "../../editorPreferences";
++import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
++import { useShownThreadRouteTarget } from "../../hooks/useShownThreadRouteTarget";
++import { cn } from "../../lib/utils";
++import { useRemoteOpenState } from "../../remoteOpen";
++import { useThreadShell } from "../../state/entities";
++import { useManagedPolicy } from "../../state/managedPolicy";
++import { formatEnvironmentQueryError } from "../../state/query";
++import { serverEnvironment } from "../../state/server";
++import { useEnvironmentScope } from "../../state/session";
++import { shellEnvironment } from "../../state/shell";
++import { useAtomCommand } from "../../state/use-atom-command";
++import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
++import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
++import { Badge } from "../ui/badge";
++import { Button } from "../ui/button";
++import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
++import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
++import { Spinner } from "../ui/spinner";
++import { Switch } from "../ui/switch";
++import { toastManager } from "../ui/toast";
++import { SettingsSection } from "./settingsLayout";
++import { useSettingsScope } from "./SettingsScopeContext";
++import {
++  filterSkillRows,
++  providerLabel,
++  SKILL_SCOPES,
++  skillFolder,
++  skillRows,
++  withSkillSwitched,
++  type SkillRow,
++  type SkillScope,
++} from "./skillsCatalog";
++
++const ANY = "any";
++const NO_PROVIDERS: ReadonlyArray<ServerProvider> = [];
++
++/** The project of the thread Settings opened over, so its skills show without picking it. */
++function useActiveProjectId(environmentId: EnvironmentId): ProjectId | null {
++  const { shownTarget } = useShownThreadRouteTarget();
++  const draft = useComposerDraftStore((store) =>
++    shownTarget?.kind === "draft" ? store.getDraftSession(shownTarget.draftId) : null,
++  );
++  const thread = useThreadShell(shownTarget?.kind === "server" ? shownTarget.threadRef : null);
++  const owner = thread ?? draft;
++  return owner?.environmentId === environmentId ? owner.projectId : null;
++}
++
++/**
++ * Settings → Tools: every skill the environment's agents can load, read from the providers' own
++ * scans. Our own section; upstream has none yet (pingdotgg/t3code#17691).
++ */
++export function SkillsSettingsSection({
++  environmentId,
++}: {
++  readonly environmentId: EnvironmentId;
++}) {
++  const gt = useGT();
++  const m = useMessages();
++  const { scope, groups } = useSettingsScope();
++  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
++  const providers = (
++    useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? NO_PROVIDERS
++  ).filter((provider) => provider.enabled && provider.installed);
++
++  const projects = groups.flatMap((group) => {
++    const local = group.memberProjects.filter((member) => member.environmentId === environmentId);
++    return local.map(({ id, workspaceRoot }) => ({
++      id,
++      workspaceRoot,
++      label: local.length > 1 ? `${group.displayName} (${workspaceRoot})` : group.displayName,
++    }));
++  });
++  const scopedProjectId =
++    scope.kind === "project" || scope.kind === "checkout"
++      ? (scope.members.find((member) => member.environmentId === environmentId)?.id ?? null)
++      : null;
++  const activeProjectId = useActiveProjectId(environmentId);
++  // A pick lasts until the page's own project picker changes.
++  const [picked, setPicked] = useState<{
++    readonly scopedProjectId: ProjectId | null;
++    readonly projectId: ProjectId;
++  } | null>(null);
++  const wantedProjectId =
++    picked !== null && picked.scopedProjectId === scopedProjectId
++      ? picked.projectId
++      : (scopedProjectId ?? activeProjectId);
++  const project = projects.find(({ id }) => id === wantedProjectId) ?? projects[0] ?? null;
++  const cwd = project?.workspaceRoot ?? null;
++
++  const [query, setQuery] = useState("");
++  const deferredQuery = useDeferredValue(query);
++  const [instanceId, setInstanceId] = useState<string | null>(null);
++  const [skillScope, setSkillScope] = useState<SkillScope | null>(null);
++  const [expanded, setExpanded] = useState<string | null>(null);
++  const rows = skillRows(providers, cwd);
++  const shown = filterSkillRows(rows, { query: deferredQuery, instanceId, scope: skillScope });
++  const filterProviders = providers.filter((provider) =>
++    rows.some((row) => row.providers.some((entry) => entry.instanceId === provider.instanceId)),
++  );
++  const scopeLabels: Readonly<Record<SkillScope, string>> = {
++    project: gt({ context: "where a skill comes from" })`Project`,
++    personal: gt({ context: "where a skill comes from" })`Personal`,
++    plugin: gt({ context: "where a skill comes from" })`Plugin`,
++    "built-in": gt({ context: "where a skill comes from" })`Built in`,
++    other: gt({ context: "where a skill comes from" })`Other`,
++  };
++
++  const canRescan = useAtomValue(serverEnvironment.refreshProviders.permissionAtom(environmentId));
++  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
++    reportFailure: false,
++  });
++  const [rescanning, setRescanning] = useState(false);
++  const rescan = async () => {
++    setRescanning(true);
++    const results = await Promise.all(
++      providers.map(async (provider) => ({
++        label: providerLabel(provider),
++        result: await refreshProviders({
++          environmentId,
++          input: {
++            instanceId: provider.instanceId,
++            ...(cwd === null ? {} : { cwd }),
++            fresh: true,
++          },
++        }),
++      })),
++    );
++    setRescanning(false);
++    const failed = results.flatMap(({ label, result }) =>
++      result._tag === "Failure" ? [label] : [],
++    );
++    toastManager.add(
++      failed.length === 0
++        ? { type: "success", title: gt`Skills rescanned` }
++        : {
++            type: "error",
++            title: gt`Couldn't rescan skills for ${{ providers: failed.join(", ") }}`,
++          },
++    );
++  };
++
++  const canWrite = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
++  const policy = useManagedPolicy(environmentId);
++  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
++  // One write at a time: each sends the whole list.
++  const [saving, setSaving] = useState(false);
++  const switchBlocked =
++    settings === null
++      ? gt`Settings are still loading.`
++      : isManagedSettingPath(policy, "disabledSkills")
++        ? gt`Managed by ${{ organization: policy?.organization ?? "" }}.`
++        : canWrite
++          ? null
++          : gt`This connection lacks permission to change settings on the selected environment.`;
++  const switchSkill = async (row: SkillRow, on: boolean) => {
++    if (settings === null) return;
++    setSaving(true);
++    const result = await updateSettings({
++      environmentId,
++      input: {
++        patch: { disabledSkills: withSkillSwitched(settings.disabledSkills, row.name, on) },
++      },
++    });
++    setSaving(false);
++    if (result._tag === "Failure") {
++      toastManager.add({
++        type: "error",
++        title: gt`Couldn't switch ${{ skill: row.title }}`,
++        description: formatEnvironmentQueryError(result.cause, m),
++      });
++    }
++  };
++  const projectOverrides =
++    project === null ? undefined : settings?.projectSettingsOverrides[project.id]?.disabledSkills;
++
++  return (
++    <SettingsSection
++      id="skills"
++      title={gt`Skills`}
++      description={
++        <T>
++          The on/off switch works for Claude, Codex and OpenCode, in every project. Antigravity and
++          other agents can't hide a skill, and neither can Claude for plugin skills. A skill you
++          switch off can still show in the $ picker, and running threads may keep it until you start
++          a new one.
++        </T>
++      }
++      headerAction={
++        <Button
++          size="sm"
++          variant="outline"
++          disabled={!canRescan || rescanning || providers.length === 0}
++          aria-busy={rescanning}
++          onClick={() => void rescan()}
++        >
++          {rescanning ? <Spinner size="sm" /> : null}
++          <T>Rescan</T>
++        </Button>
++      }
++    >
++      <div className="flex flex-wrap gap-2 px-3 py-2.5 sm:px-4">
++        <InputGroup className="min-w-48 flex-1">
++          <InputGroupAddon>
++            <SearchIcon aria-hidden />
++          </InputGroupAddon>
++          <InputGroupInput
++            type="search"
++            size="sm"
++            value={query}
++            placeholder={gt`Search skills`}
++            aria-label={gt`Search skills`}
++            onChange={(event) => setQuery(event.target.value)}
++          />
++        </InputGroup>
++        {project === null ? null : (
++          <FilterSelect
++            label={gt`Project whose skills to show`}
++            value={project.id}
++            options={projects.map(({ id, label }) => ({ value: id, label }))}
++            onChange={(value) => {
++              const next = projects.find(({ id }) => id === value);
++              if (next) setPicked({ scopedProjectId, projectId: next.id });
++            }}
++          />
++        )}
++        <FilterSelect
++          label={gt`Provider`}
++          value={instanceId ?? ANY}
++          options={[
++            { value: ANY, label: gt`All providers` },
++            ...filterProviders.map((provider) => ({
++              value: provider.instanceId,
++              label: providerLabel(provider),
++            })),
++          ]}
++          onChange={(value) => setInstanceId(value === ANY ? null : value)}
++        />
++        <FilterSelect
++          label={gt`Source`}
++          value={skillScope ?? ANY}
++          options={[
++            { value: ANY, label: gt`All sources` },
++            ...SKILL_SCOPES.filter((value) => rows.some((row) => row.scope === value)).map(
++              (value) => ({ value, label: scopeLabels[value] }),
++            ),
++          ]}
++          onChange={(value) =>
++            setSkillScope(SKILL_SCOPES.find((candidate) => candidate === value) ?? null)
++          }
++        />
++      </div>
++      <div className="flex min-h-8 flex-wrap items-center gap-x-3 px-3 py-1.5 text-xs text-muted-foreground sm:px-4">
++        <span role="status">
++          {gt`${plural(
++            { count: shown.length },
++            {
++              one: gtPart`${{ count: shown.length }} skill`,
++              other: gtPart`${{ count: shown.length }} skills`,
++            },
++          )}`}
++        </span>
++        {cwd === null
++          ? null
++          : providers.map((provider) => (
++              <ProviderScan
++                key={provider.instanceId}
++                environmentId={environmentId}
++                provider={provider}
++                cwd={cwd}
++              />
++            ))}
++      </div>
++      {shown.length === 0 ? (
++        <p className="px-4 py-6 text-center text-sm text-muted-foreground">
++          {rows.length === 0 ? <T>No skills found.</T> : <T>No skills match.</T>}
++        </p>
++      ) : (
++        <ul>
++          {shown.map((row) => {
++            const key = `${row.path}:${row.name}`;
++            const override = Object.entries(projectOverrides ?? {}).find(
++              ([name]) => name.toLowerCase() === row.name.toLowerCase(),
++            )?.[1];
++            return (
++              <SkillItem
++                key={key}
++                environmentId={environmentId}
++                row={row}
++                scopeLabel={scopeLabels[row.scope]}
++                on={!isSkillDisabled(settings?.disabledSkills ?? [], row.name)}
++                projectOverride={override === undefined ? null : override ? "off" : "on"}
++                switchBlocked={switchBlocked}
++                saving={saving}
++                expanded={expanded === key}
++                onToggle={() => setExpanded(expanded === key ? null : key)}
++                onSwitch={(on) => void switchSkill(row, on)}
++              />
++            );
++          })}
++        </ul>
++      )}
++    </SettingsSection>
++  );
++}
++
++function FilterSelect(props: {
++  readonly label: string;
++  readonly value: string;
++  readonly options: ReadonlyArray<{ readonly value: string; readonly label: string }>;
++  readonly onChange: (value: string) => void;
++}) {
++  return (
++    <Select
++      value={props.value}
++      onValueChange={(value) => {
++        if (value !== null) props.onChange(value);
++      }}
++    >
++      <SelectTrigger size="sm" className="w-40 max-sm:flex-1" aria-label={props.label}>
++        <SelectValue>
++          {props.options.find(({ value }) => value === props.value)?.label ??
++            props.options[0]?.label}
++        </SelectValue>
++      </SelectTrigger>
++      <SelectPopup>
++        {props.options.map(({ value, label }) => (
++          <SelectItem key={value} value={value}>
++            {label}
++          </SelectItem>
++        ))}
++      </SelectPopup>
++    </Select>
++  );
++}
++
++/** Scans the project for one provider while shown, as the composer does, and says when it is at it. */
++function ProviderScan(props: {
++  readonly environmentId: EnvironmentId;
++  readonly provider: ServerProvider;
++  readonly cwd: string;
++}) {
++  const gt = useGT();
++  const { scanning } = useProviderWorkspaceSnapshotRefresh({
++    environmentId: props.environmentId,
++    gitCwd: props.cwd,
++    instanceId: props.provider.instanceId,
++  });
++  if (!scanning) return null;
++  return (
++    <span className="inline-flex items-center gap-1.5">
++      <Spinner size="sm" tone="muted" />
++      {gt`Checking ${{ provider: providerLabel(props.provider) }}…`}
++    </span>
++  );
++}
++
++function SkillItem(props: {
++  readonly environmentId: EnvironmentId;
++  readonly row: SkillRow;
++  readonly scopeLabel: string;
++  readonly on: boolean;
++  /** What the shown project's own settings make of the skill, whatever the switch says. */
++  readonly projectOverride: "on" | "off" | null;
++  readonly switchBlocked: string | null;
++  readonly saving: boolean;
++  readonly expanded: boolean;
++  readonly onToggle: () => void;
++  readonly onSwitch: (on: boolean) => void;
++}) {
++  const gt = useGT();
++  const { row } = props;
++  const detailId = useId();
++  const labels = (providers: SkillRow["providers"]) =>
++    [...new Set(providers.map(({ label }) => label))].join(", ");
++  const switchable = row.providers.filter((provider) => provider.switchable);
++  const unswitchable = row.providers.filter((provider) => !provider.switchable);
++  const offInProvider = row.providers.filter((provider) => provider.offInProvider);
++  return (
++    <li className="border-t border-border/50">
++      <div className="flex items-center gap-3 pe-3 sm:pe-4">
++        <button
++          type="button"
++          aria-expanded={props.expanded}
++          aria-controls={props.expanded ? detailId : undefined}
++          onClick={props.onToggle}
++          className="flex min-w-0 flex-1 items-center gap-2 py-2.5 ps-3 text-left outline-none hover:bg-muted/25 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:ps-4"
++        >
++          <ChevronRightIcon
++            aria-hidden
++            className={cn("size-3.5 shrink-0 text-muted-foreground", props.expanded && "rotate-90")}
++          />
++          <span className="min-w-0 flex-1">
++            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
++              <span
++                className={cn(
++                  "min-w-0 text-sm font-medium [overflow-wrap:anywhere]",
++                  switchable.length > 0 && !props.on && "text-muted-foreground",
++                )}
++              >
++                {row.title}
++              </span>
++              <Badge variant="outline">{props.scopeLabel}</Badge>
++              <span className="inline-flex items-center gap-1">
++                {row.providers.map((provider) => (
++                  <ProviderInstanceIcon
++                    key={provider.instanceId}
++                    driverKind={provider.driver}
++                    displayName={provider.label}
++                    iconClassName="size-3.5"
++                  />
++                ))}
++                <span className="sr-only">{labels(row.providers)}</span>
++              </span>
++            </span>
++            {row.description === null || props.expanded ? null : (
++              <span className="mt-0.5 block truncate text-xs text-muted-foreground">
++                {row.description}
++              </span>
++            )}
++          </span>
++        </button>
++        {switchable.length === 0 ? (
++          <span className="shrink-0 text-xs text-muted-foreground">
++            <T>Always on</T>
++          </span>
++        ) : (
++          <Switch
++            checked={props.on}
++            disabled={props.switchBlocked !== null || props.saving}
++            title={props.switchBlocked ?? undefined}
++            aria-label={gt`Use ${{ skill: row.title }} in ${{ providers: labels(switchable) }}`}
++            onCheckedChange={(on) => props.onSwitch(on)}
++          />
++        )}
++      </div>
++      {props.expanded ? (
++        <div
++          id={detailId}
++          className="flex flex-col gap-2.5 ps-8.5 pe-3 pb-3 text-xs sm:ps-9.5 sm:pe-4"
++        >
++          <p className="whitespace-pre-wrap text-sm text-foreground [overflow-wrap:anywhere]">
++            {row.description ?? <T>This skill has no description.</T>}
++          </p>
++          <p className="font-mono text-muted-foreground [overflow-wrap:anywhere]">{row.path}</p>
++          <div className="flex flex-col gap-1 text-muted-foreground">
++            {switchable.length > 0 ? (
++              <p>{gt`The switch affects: ${{ providers: labels(switchable) }}. It covers every skill named ${{ name: row.name }}.`}</p>
++            ) : null}
++            {unswitchable.length > 0 ? (
++              <p>{gt`Always on in: ${{ providers: labels(unswitchable) }}.`}</p>
++            ) : null}
++            {offInProvider.length > 0 ? (
++              <p>{gt`Turned off in the agent's own settings: ${{ providers: labels(offInProvider) }}.`}</p>
++            ) : null}
++            {props.projectOverride === null ? null : (
++              <p>
++                {props.projectOverride === "off" ? (
++                  <T>This project's settings keep it off here.</T>
++                ) : (
++                  <T>This project's settings keep it on here.</T>
++                )}
++              </p>
++            )}
++            {props.switchBlocked === null || switchable.length === 0 ? null : (
++              <p>{props.switchBlocked}</p>
++            )}
++          </div>
++          <SkillFileActions environmentId={props.environmentId} path={row.path} />
++        </div>
++      ) : null}
++    </li>
++  );
++}
++
++function SkillFileActions(props: { readonly environmentId: EnvironmentId; readonly path: string }) {
++  const gt = useGT();
++  const m = useMessages();
++  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
++  const editors = config?.availableEditors ?? [];
++  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
++  // Opening happens on the host, which only helps someone sitting at it.
++  const local = useRemoteOpenState(props.environmentId).mode === "local-exec" && canOperate;
++  const openFile = useOpenInPreferredEditor(props.environmentId, editors);
++  const openPath = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
++  const { copyToClipboard, isCopied } = useCopyToClipboard({
++    onError: (error) =>
++      toastManager.add({
++        type: "error",
++        title: gt`Couldn't copy the path`,
++        description: error.message,
++      }),
++  });
++  const report = (result: Awaited<ReturnType<typeof openPath | typeof openFile>>) => {
++    if (result._tag !== "Failure") return;
++    toastManager.add({
++      type: "error",
++      title: gt`Couldn't open the skill`,
++      description: formatEnvironmentQueryError(result.cause, m),
++    });
++  };
++  return (
++    <div className="flex flex-wrap gap-2">
++      {local && editors.includes("file-manager") ? (
++        <Button
++          size="sm"
++          variant="outline"
++          onClick={() =>
++            void openPath({
++              environmentId: props.environmentId,
++              input: { cwd: skillFolder(props.path), editor: "file-manager", position: {} },
++            }).then(report)
++          }
++        >
++          <FolderOpenIcon aria-hidden />
++          <T>Open folder</T>
++        </Button>
++      ) : null}
++      {local && editors.length > 0 ? (
++        <Button
++          size="sm"
++          variant="outline"
++          onClick={() => void openFile(props.path, { exactPath: true }).then(report)}
++        >
++          <FileTextIcon aria-hidden />
++          {gt`Open ${{ file: "SKILL.md" }}`}
++        </Button>
++      ) : null}
++      <Button size="sm" variant="outline" onClick={() => copyToClipboard(props.path)}>
++        <CopyIcon aria-hidden />
++        {isCopied ? <T>Copied</T> : <T>Copy path</T>}
++      </Button>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/settings/ToolsSettingsPanel.tsx b/apps/web/src/components/settings/ToolsSettingsPanel.tsx
+index 762787149c..52b80c2ecd 100644
+--- a/apps/web/src/components/settings/ToolsSettingsPanel.tsx
++++ b/apps/web/src/components/settings/ToolsSettingsPanel.tsx
+@@ -15,6 +15,7 @@ import {
+ import { useAtomValue } from "@effect/atom-react";
+ import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
+ import { FoldedSettingsSection } from "./FoldedSettingsSection";
++import { SkillsSettingsSection } from "./SkillsSettingsSection";
+ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+ import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
+@@ -342,6 +343,7 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
+           onImport={servers.importServer}
+         />
+       ) : null}
++      <SkillsSettingsSection environmentId={environmentId} />
+       {rememberedApprovals.length > 0 ? (
+         <FoldedSettingsSection
+           id="remembered-tool-approvals"
+diff --git a/apps/web/src/components/settings/pairingUrls.test.ts b/apps/web/src/components/settings/pairingUrls.test.ts
+index c5c45bcf1c..13971abe75 100644
+--- a/apps/web/src/components/settings/pairingUrls.test.ts
++++ b/apps/web/src/components/settings/pairingUrls.test.ts
+@@ -14,6 +14,12 @@ describe("settings pairing URL helpers", () => {
+     );
+   });
+ 
++  it("uses the direct address for HTTPS endpoints when there is no hosted app", () => {
++    vi.stubEnv("VITE_HOSTED_APP_URL", "");
++
++    expect(resolveHostedPairingUrl("https://host.tailnet.example.ts.net", "PAIRCODE")).toBeNull();
++  });
++
+   it("uses hosted pairing URLs for HTTPS endpoints", () => {
+     vi.stubEnv("VITE_HOSTED_APP_URL", "https://preview.t3.codes");
+ 
+diff --git a/apps/web/src/components/settings/pairingUrls.ts b/apps/web/src/components/settings/pairingUrls.ts
+index 97e55355d1..4c61dc5eaa 100644
+--- a/apps/web/src/components/settings/pairingUrls.ts
++++ b/apps/web/src/components/settings/pairingUrls.ts
+@@ -1,4 +1,4 @@
+-import { buildHostedPairingUrl } from "../../hostedPairing";
++import { buildHostedPairingUrl, configuredHostedAppUrl } from "../../hostedPairing";
+ import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
+ 
+ export function resolveDesktopPairingUrl(endpointUrl: string, credential: string): string {
+@@ -12,6 +12,10 @@ export function resolveHostedPairingUrl(endpointUrl: string, credential: string)
+   if (url.protocol !== "https:") {
+     return null;
+   }
++  // Without a hosted app the default address ends in ".invalid", which no device can open.
++  if (new URL(configuredHostedAppUrl()).hostname.endsWith(".invalid")) {
++    return null;
++  }
+ 
+   return buildHostedPairingUrl({
+     host: endpointUrl,
 diff --git a/apps/web/src/components/settings/settingsSearch.test.ts b/apps/web/src/components/settings/settingsSearch.test.ts
 index b45f2927a0..dbde02bfd4 100644
 --- a/apps/web/src/components/settings/settingsSearch.test.ts
@@ -7472,7 +9252,7 @@ index b45f2927a0..dbde02bfd4 100644
        const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
        const searchPaths = searchSettings(
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index abff0b9767..8d87e7dc0c 100644
+index abff0b9767..ff80d1601d 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -101,6 +101,9 @@ export interface SettingsSearchAvailability {
@@ -7519,7 +9299,24 @@ index abff0b9767..8d87e7dc0c 100644
    },
    {
      id: "update-track",
-@@ -1949,7 +1958,8 @@ export function settingsForThisPlatform(
+@@ -1349,6 +1358,16 @@ const SETTINGS_SEARCH_ITEMS = [
+       msg("import mcp servers claude codex grok cursor kiro antigravity config"),
+     ],
+   },
++  {
++    id: "skills",
++    title: msg("Skills"),
++    to: "/settings/tools",
++    scope: "environment",
++    mcpGatewayOnly: true,
++    searchTerms: [
++      msg("agent skills SKILL.md enable disable turn off find folder claude codex antigravity"),
++    ],
++  },
+   {
+     id: "agent-browser-access",
+     title: msg("Agent browser access"),
+@@ -1949,7 +1968,8 @@ export function settingsForThisPlatform(
    return items.filter(
      (item) =>
        (isElectron || item.desktopOnly !== true) &&
@@ -7529,6 +9326,240 @@ index abff0b9767..8d87e7dc0c 100644
        (!item.macOnly || isMacPlatform(platform)) &&
        (!item.windowsOnly || isWindowsPlatform(platform)),
    );
+diff --git a/apps/web/src/components/settings/skillsCatalog.test.ts b/apps/web/src/components/settings/skillsCatalog.test.ts
+new file mode 100644
+index 0000000000..ff51eae278
+--- /dev/null
++++ b/apps/web/src/components/settings/skillsCatalog.test.ts
+@@ -0,0 +1,86 @@
++import {
++  ProviderDriverKind,
++  ProviderInstanceId,
++  type ServerProvider,
++  type ServerProviderSkill,
++} from "@t3tools/contracts";
++import { expect, it } from "vite-plus/test";
++
++import { filterSkillRows, skillFolder, skillRows, withSkillSwitched } from "./skillsCatalog";
++
++const provider = (
++  driver: string,
++  skills: ReadonlyArray<ServerProviderSkill>,
++  instanceId = driver,
++): ServerProvider => ({
++  instanceId: ProviderInstanceId.make(instanceId),
++  driver: ProviderDriverKind.make(driver),
++  enabled: true,
++  installed: true,
++  version: null,
++  status: "ready",
++  auth: { status: "authenticated" },
++  checkedAt: "2026-01-01T00:00:00.000Z",
++  models: [],
++  slashCommands: [],
++  skills,
++});
++const skill = (name: string, path: string, scope = "user"): ServerProviderSkill => ({
++  name,
++  path,
++  scope,
++  enabled: true,
++  description: `Does ${name}`,
++});
++
++const shared = "/home/me/.agents/skills/pdf/SKILL.md";
++const rows = skillRows(
++  [
++    provider("claudeAgent", [
++      skill("review", "/home/me/.claude/skills/review/SKILL.md"),
++      skill("tools:lint", "/home/me/.claude/plugins/tools/skills/lint/SKILL.md"),
++    ]),
++    provider("codex", [skill("pdf", shared)]),
++    provider("codex", [skill("pdf", shared)], "codex-work"),
++    provider("antigravity", [skill("pdf", shared), skill("deploy", "/w/a/SKILL.md", "project")]),
++  ],
++  null,
++);
++const byName = (name: string) => rows.find((row) => row.name === name)!;
++
++it("shows a file once with every agent that loads it, and which of them the switch reaches", () => {
++  expect(rows.map(({ name }) => name)).toEqual(["deploy", "pdf", "review", "tools:lint"]);
++  expect(
++    byName("pdf").providers.map(({ instanceId, switchable }) => [instanceId, switchable]),
++  ).toEqual([
++    ["codex", true],
++    ["codex-work", true],
++    ["antigravity", false],
++  ]);
++  // Claude ignores overrides for a plugin's skills.
++  expect(byName("tools:lint")).toMatchObject({
++    scope: "plugin",
++    providers: [{ switchable: false }],
++  });
++});
++
++it("filters by words, agent and source together", () => {
++  const names = (filter: Partial<Parameters<typeof filterSkillRows>[1]>) =>
++    filterSkillRows(rows, { query: "", instanceId: null, scope: null, ...filter }).map(
++      ({ name }) => name,
++    );
++  expect(names({ query: "DOES pdf" })).toEqual(["pdf"]);
++  expect(names({ instanceId: "antigravity" })).toEqual(["deploy", "pdf"]);
++  expect(names({ instanceId: "antigravity", scope: "project" })).toEqual(["deploy"]);
++});
++
++it("switches one name whatever its case and keeps the rest of the list", () => {
++  expect(withSkillSwitched(["PDF", "gone"], "pdf", true)).toEqual(["gone"]);
++  expect(withSkillSwitched(["gone"], "pdf", false)).toEqual(["gone", "pdf"]);
++  expect(withSkillSwitched(["PDF"], "pdf", false)).toEqual(["pdf"]);
++});
++
++it("finds a skill's folder on Windows and elsewhere", () => {
++  expect(skillFolder("C:\\Users\\me\\skills\\pdf\\SKILL.md")).toBe("C:\\Users\\me\\skills\\pdf");
++  expect(skillFolder(shared)).toBe("/home/me/.agents/skills/pdf");
++});
+diff --git a/apps/web/src/components/settings/skillsCatalog.ts b/apps/web/src/components/settings/skillsCatalog.ts
+new file mode 100644
+index 0000000000..f2f74729e0
+--- /dev/null
++++ b/apps/web/src/components/settings/skillsCatalog.ts
+@@ -0,0 +1,136 @@
++import {
++  PROVIDER_DISPLAY_NAMES,
++  type ProviderInstanceId,
++  type ServerProvider,
++  type ServerProviderSkill,
++} from "@t3tools/contracts";
++import {
++  resolveProviderSkillSourceKind,
++  resolveProviderSkillsForCwd,
++} from "@t3tools/client-runtime/providerSkills";
++
++export const SKILL_SCOPES = ["project", "personal", "plugin", "built-in", "other"] as const;
++export type SkillScope = (typeof SKILL_SCOPES)[number];
++
++export interface SkillProvider {
++  readonly instanceId: ProviderInstanceId;
++  readonly driver: ServerProvider["driver"];
++  readonly label: string;
++  /** Whether the on/off switch reaches this provider's agents. */
++  readonly switchable: boolean;
++  /** The provider's own config already turns the skill off. */
++  readonly offInProvider: boolean;
++}
++
++export interface SkillRow {
++  readonly path: string;
++  /** What `disabledSkills` matches, ignoring case. */
++  readonly name: string;
++  readonly title: string;
++  readonly description: string | null;
++  readonly scope: SkillScope;
++  readonly providers: ReadonlyArray<SkillProvider>;
++}
++
++/** The only drivers whose adapters read `disabledSkills`. */
++const SWITCHABLE_DRIVERS: ReadonlySet<string> = new Set(["claudeAgent", "codex", "opencode"]);
++
++export const providerLabel = (provider: ServerProvider): string =>
++  provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
++
++/** Claude names a plugin's skill `plugin:skill`, and ignores overrides for those. */
++const isClaudePluginSkill = (driver: string, name: string) =>
++  driver === "claudeAgent" && name.includes(":");
++
++function skillScope(driver: string, skill: ServerProviderSkill): SkillScope {
++  if (isClaudePluginSkill(driver, skill.name)) return "plugin";
++  // Antigravity marks a plugin's skill only in its display name.
++  if (driver === "antigravity" && skill.displayName?.endsWith(`:${skill.name}`)) return "plugin";
++  switch (resolveProviderSkillSourceKind(skill)) {
++    case "app":
++      return "plugin";
++    case "repo":
++    case "project":
++      return "project";
++    case "personal":
++      return "personal";
++    case "system":
++      return "built-in";
++    case "other":
++      return "other";
++  }
++}
++
++/** One row per skill file: accounts and agents that load the same file share it. */
++export function skillRows(
++  providers: ReadonlyArray<ServerProvider>,
++  cwd: string | null,
++): ReadonlyArray<SkillRow> {
++  const rows = new Map<string, Omit<SkillRow, "providers"> & { providers: SkillProvider[] }>();
++  for (const provider of providers) {
++    if (!provider.enabled) continue;
++    for (const skill of resolveProviderSkillsForCwd(provider, cwd)) {
++      const key = JSON.stringify([skill.path, skill.name.toLowerCase()]);
++      const row = rows.get(key) ?? {
++        path: skill.path,
++        name: skill.name,
++        title: skill.displayName ?? skill.name,
++        description: skill.description ?? skill.shortDescription ?? null,
++        scope: skillScope(provider.driver, skill),
++        providers: [],
++      };
++      rows.set(key, row);
++      if (row.providers.some(({ instanceId }) => instanceId === provider.instanceId)) continue;
++      row.providers.push({
++        instanceId: provider.instanceId,
++        driver: provider.driver,
++        label: providerLabel(provider),
++        switchable:
++          SWITCHABLE_DRIVERS.has(provider.driver) &&
++          !isClaudePluginSkill(provider.driver, skill.name),
++        offInProvider: !skill.enabled,
++      });
++    }
++  }
++  return [...rows.values()].toSorted(
++    (left, right) => left.title.localeCompare(right.title) || left.path.localeCompare(right.path),
++  );
++}
++
++export function filterSkillRows(
++  rows: ReadonlyArray<SkillRow>,
++  filter: {
++    readonly query: string;
++    readonly instanceId: string | null;
++    readonly scope: SkillScope | null;
++  },
++): ReadonlyArray<SkillRow> {
++  const words = filter.query.toLowerCase().split(/\s+/u).filter(Boolean);
++  return rows.filter((row) => {
++    if (filter.scope !== null && row.scope !== filter.scope) return false;
++    if (
++      filter.instanceId !== null &&
++      !row.providers.some(({ instanceId }) => instanceId === filter.instanceId)
++    ) {
++      return false;
++    }
++    const text = `${row.title} ${row.name} ${row.description ?? ""} ${row.path}`.toLowerCase();
++    return words.every((word) => text.includes(word));
++  });
++}
++
++/** The environment's list with one skill switched. Names it does not touch stay as written. */
++export function withSkillSwitched(
++  disabledSkills: ReadonlyArray<string>,
++  name: string,
++  on: boolean,
++): ReadonlyArray<string> {
++  const others = disabledSkills.filter((entry) => entry.toLowerCase() !== name.toLowerCase());
++  return on ? others : [...others, name];
++}
++
++/** The folder a skill file sits in, on either platform. */
++export function skillFolder(path: string): string {
++  const end = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
++  return end > 0 ? path.slice(0, end) : path;
++}
 diff --git a/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts b/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
 index b94b9f9276..8f513cd709 100644
 --- a/apps/web/src/components/settings/useAvailableSettingsSearchItems.ts
@@ -7884,52 +9915,685 @@ index 05a229e5b0..6f021252d5 100644
 -    expect(button.element().className).toContain("text-destructive");
 -  });
  });
+diff --git a/apps/web/src/components/usage/UsageExportMenu.tsx b/apps/web/src/components/usage/UsageExportMenu.tsx
+new file mode 100644
+index 0000000000..9a27571f97
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageExportMenu.tsx
+@@ -0,0 +1,115 @@
++import type { EnvironmentId, WorkUsageInput, WorkUsagePeriod } from "@t3tools/contracts";
++import { useGT, useMessages } from "gt-react";
++import { DownloadIcon } from "lucide-react";
++import { useState } from "react";
++
++import { formatEnvironmentQueryError } from "../../state/query";
++import { serverEnvironment } from "../../state/server";
++import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
++import { Button } from "../ui/button";
++import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
++import { Spinner } from "../ui/spinner";
++import { toastManager } from "../ui/toast";
++import { workUsageCsv, workUsageCsvFilename } from "./workUsageCsv";
++
++function downloadCsv(filename: string, contents: string): void {
++  const url = URL.createObjectURL(new Blob([contents], { type: "text/csv;charset=utf-8" }));
++  const anchor = document.createElement("a");
++  anchor.href = url;
++  anchor.download = filename;
++  anchor.click();
++  // Delay revocation so browsers can open the download stream.
++  setTimeout(() => URL.revokeObjectURL(url), 30_000);
++}
++
++/** Reads the chosen periods only when asked, then saves them as one CSV file. */
++export function UsageExportMenu(props: {
++  readonly label: string;
++  readonly environmentIds: ReadonlyArray<EnvironmentId>;
++  readonly input: WorkUsageInput;
++  readonly timeZone: string;
++  /** Null exports every project. */
++  readonly project: string | null;
++}) {
++  const gt = useGT();
++  const m = useMessages();
++  const readWorkUsage = useAtomQueryRunner(serverEnvironment.workUsage, {
++    reportFailure: false,
++    refresh: true,
++  });
++  const [exporting, setExporting] = useState(false);
++  const save = async (period: WorkUsagePeriod) => {
++    setExporting(true);
++    const results = await Promise.all(
++      props.environmentIds.map((environmentId) =>
++        readWorkUsage({
++          environmentId,
++          input: { ...props.input, period, timeZone: props.timeZone },
++        }),
++      ),
++    );
++    setExporting(false);
++    const failure = results.find((result) => result._tag === "Failure");
++    const groups = results.flatMap((result) =>
++      result._tag === "Success" ? result.value.groups : [],
++    );
++    // A file that silently misses a computer would read as a lower total.
++    const outdated = groups.some((group) => group.periodStart === undefined);
++    if (failure !== undefined || outdated) {
++      toastManager.add({
++        type: "error",
++        title: gt`Couldn't export usage`,
++        description:
++          failure === undefined
++            ? gt`Update T3 Code on this environment first.`
++            : formatEnvironmentQueryError(failure.cause, m),
++      });
++      return;
++    }
++    if (groups.length === 0) {
++      toastManager.add({ type: "info", title: gt`No activity to export in this window` });
++      return;
++    }
++    downloadCsv(
++      workUsageCsvFilename(groups, period, props.project),
++      workUsageCsv(groups, {
++        period,
++        timeZone: props.timeZone,
++        untitledProject: gt`Untitled project`,
++      }),
++    );
++  };
++  const periods: ReadonlyArray<{ readonly value: WorkUsagePeriod; readonly label: string }> = [
++    { value: "day", label: gt`By day` },
++    { value: "week", label: gt`By week` },
++    { value: "month", label: gt`By month` },
++    { value: "year", label: gt`By year` },
++  ];
++  return (
++    <Menu>
++      <MenuTrigger
++        render={
++          <Button
++            size="sm"
++            variant="outline"
++            disabled={exporting || props.environmentIds.length === 0}
++            aria-busy={exporting}
++          />
++        }
++      >
++        {exporting ? <Spinner size="sm" /> : <DownloadIcon aria-hidden />}
++        {props.label}
++      </MenuTrigger>
++      <MenuPopup align="end">
++        <MenuGroup>
++          <MenuGroupLabel>{gt`CSV for spreadsheets`}</MenuGroupLabel>
++          {periods.map(({ value, label }) => (
++            <MenuItem key={value} onClick={() => void save(value)}>
++              {label}
++            </MenuItem>
++          ))}
++        </MenuGroup>
++      </MenuPopup>
++    </Menu>
++  );
++}
+diff --git a/apps/web/src/components/usage/UsageHistoryNote.tsx b/apps/web/src/components/usage/UsageHistoryNote.tsx
+new file mode 100644
+index 0000000000..b5398d2ef0
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageHistoryNote.tsx
+@@ -0,0 +1,40 @@
++import { useAtomValue } from "@effect/atom-react";
++import type { EnvironmentId } from "@t3tools/contracts";
++import { T, Var } from "gt-react";
++
++import { serverEnvironment } from "../../state/server";
++
++/** Says when a window reaches past the agents' logs, which the totals above it come from. */
++export function UsageHistoryNote(props: {
++  readonly environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>;
++  readonly sinceDay: string;
++  readonly untilDay: string;
++}) {
++  return props.environments[0] === undefined ? null : (
++    <HistoryNote
++      environmentId={props.environments[0].environmentId}
++      sinceDay={props.sinceDay}
++      untilDay={props.untilDay}
++    />
++  );
++}
++
++function HistoryNote(props: {
++  readonly environmentId: EnvironmentId;
++  readonly sinceDay: string;
++  readonly untilDay: string;
++}) {
++  const days = useAtomValue(
++    serverEnvironment.settingsValueAtom(props.environmentId),
++  )?.usageHistoryRetentionDays;
++  if (days === undefined || days === "unlimited") return null;
++  const reachesPast = Date.parse(props.untilDay) - Date.parse(props.sinceDay) > days * 86_400_000;
++  return reachesPast ? (
++    <p className="text-xs text-muted-foreground">
++      <T>
++        These totals come from your agents' logs and reach back up to <Var>{days}</Var> days. The
++        Project breakdown keeps T3 Code's own full history.
++      </T>
++    </p>
++  ) : null;
++}
+diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
+index c4f7e00dfe..42e13fff67 100644
+--- a/apps/web/src/components/usage/UsagePage.tsx
++++ b/apps/web/src/components/usage/UsagePage.tsx
+@@ -118,13 +118,17 @@ import {
+   type UsagePagePreferences,
+ } from "./usagePagePreferences";
+ import { useUsageViewRequest } from "../brew/brewRequests";
++import { UsageHistoryNote } from "./UsageHistoryNote";
++import { chartSinceDay, LONG_WINDOW_OPTIONS } from "./usageLongWindows";
++
++const PERIOD_OPTIONS = [...WINDOW_OPTIONS, ...LONG_WINDOW_OPTIONS];
+ 
+ function isUsageMetric(value: string | null | undefined): value is UsageMetric {
+   return METRIC_OPTIONS.some((option) => option.value === value);
+ }
+ 
+ function isUsageWindowDays(value: number): value is UsagePagePreferences["windowDays"] {
+-  return WINDOW_OPTIONS.some((option) => option.days === value);
++  return PERIOD_OPTIONS.some((option) => option.days === value);
+ }
+ 
+ const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
+@@ -199,8 +203,9 @@ export function UsagePage() {
+   const locale = useLocale();
+   const m = useMessages();
+   const shortcutTitle = (
+-    option: (typeof METRIC_OPTIONS)[number] | (typeof WINDOW_OPTIONS)[number],
++    option: (typeof METRIC_OPTIONS)[number] | (typeof PERIOD_OPTIONS)[number],
+   ) => {
++    if (!("command" in option)) return m(option.label);
+     const shortcut = shortcutLabelForCommand(keybindings, option.command, {
+       context: { usagePageOpen: true },
+     });
+@@ -379,7 +384,10 @@ export function UsagePage() {
+     if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
+   }, [showingLimits, connectedLimitsEnvironments]);
+ 
+-  const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
++  const days = enumerateDays(
++    chartSinceDay(shownWindow, merged.daily[0]?.day),
++    shownWindow.untilDay,
++  );
+   const hours =
+     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
+       ? []
+@@ -396,7 +404,7 @@ export function UsagePage() {
+     shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
+       ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
+       : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
+-  const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
++  const windowOptionLabel = PERIOD_OPTIONS.find((option) => option.days === windowDays)?.label;
+   const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
+   const topbarContent = (
+     <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
+@@ -429,7 +437,8 @@ export function UsagePage() {
+           />
+         </WorkspaceBreadcrumbItem>
+       </WorkspaceBreadcrumb>
+-      {!showingLimits ? (
++      {/* A long window's dates would need years; its button already names it. */}
++      {!showingLimits && windowDays <= 90 ? (
+         <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
+           {windowLabel}
+         </span>
+@@ -447,7 +456,7 @@ export function UsagePage() {
+               if (value) selectWindow(Number(value));
+             }}
+           >
+-            {WINDOW_OPTIONS.map((option) => (
++            {PERIOD_OPTIONS.map((option) => (
+               <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
+                 {m(option.label)}
+               </Toggle>
+@@ -492,7 +501,7 @@ export function UsagePage() {
+               <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
+             </SelectTrigger>
+             <SelectPopup align="end" alignItemWithTrigger={false}>
+-              {WINDOW_OPTIONS.map((option) => (
++              {PERIOD_OPTIONS.map((option) => (
+                 <SelectItem
+                   key={option.days}
+                   value={String(option.days)}
+@@ -696,6 +705,7 @@ function UsageOverview({
+     environments: selectedEnvironments.filter((environment) => environment.canReadDiagnostics),
+     sinceTime: shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString(),
+     untilTime: shownWindow.untilTime,
++    timeZone: shownWindow.timeZone,
+     drivers:
+       hiddenProviders.size === 0
+         ? undefined
+@@ -871,6 +881,11 @@ function UsageOverview({
+             timeZone={shownWindow.timeZone}
+             hour12={hour12}
+           />
++          <UsageHistoryNote
++            environments={selectedEnvironments}
++            sinceDay={shownWindow.sinceDay}
++            untilDay={shownWindow.untilDay}
++          />
+         </div>
+       </section>
+ 
+diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx
+new file mode 100644
+index 0000000000..434193c59c
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx
+@@ -0,0 +1,252 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
++import { createMemoryHistory } from "@tanstack/react-router";
++import {
++  USAGE_CONTRACT_VERSION,
++  UsageDay,
++  WS_METHODS,
++  type UsageSummary,
++  type UsageSummaryInput,
++  type WorkUsageGroup,
++  type WorkUsageInput,
++  type WorkUsageReport,
++} from "@t3tools/contracts";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import type * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import { expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { AppRoot } from "~/AppRoot";
++import "~/components/usage/UsagePage";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
++import { render } from "../../../test/render";
++
++// The socket is the only fake layer.
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const pricing = { status: "fresh", source: "test", fetchedAt: null, knownModels: 1 } as const;
++const readAt = "2026-03-17T19:12:28.000Z";
++
++const model = (name: string, costUsd: number): WorkUsageGroup["models"][number] => ({
++  provider: "claudeAgent",
++  model: name,
++  turns: 1,
++  totals: {
++    uncachedInputTokens: 1000,
++    cachedInputTokens: costUsd * 1_000_000,
++    cacheCreationTokens: 0,
++    outputTokens: 500,
++    reasoningTokens: 0,
++  },
++  costUsd,
++  costSource: "modelPriced",
++});
++
++const group = (
++  title: string,
++  costs: readonly number[],
++  lastActivityAt: string,
++  agentMinutes: number,
++): WorkUsageGroup => ({
++  id: title,
++  title,
++  lastActivityAt,
++  models: costs.map((cost, index) => model(`model-${index + 1}`, cost)),
++  costUsd: costs.reduce((sum, cost) => sum + cost, 0),
++  partialTurns: 0,
++  unrecordedTurns: 0,
++  time: { activeSeconds: 300, agentRuntimeSeconds: agentMinutes * 60, spanSeconds: 36_000 },
++});
++
++const projects = [
++  group("Mocha", [20, 4], "2026-03-01T09:30:00.000Z", 95),
++  group("Affogato", [12], "2026-03-16T14:05:00.000Z", 49),
++  group("Latte", [3], "2026-03-09T08:00:00.000Z", 12),
++];
++const threads = [
++  group("Steam the milk", [18], "2026-02-25T10:00:00.000Z", 70),
++  group("Grind the beans", [6], "2026-03-01T09:30:00.000Z", 30),
++];
++
++const report = (groups: readonly WorkUsageGroup[]): WorkUsageReport => ({
++  readAt,
++  groups,
++  pricing,
++  time: { activeSeconds: 900, agentRuntimeSeconds: 9360, spanSeconds: 36_000 },
++});
++
++/** Opens Usage on the Project breakdown, with `answer` as the server's work usage. */
++async function openProjects(answer: (input: WorkUsageInput) => WorkUsageReport) {
++  await using cleanup = new AsyncDisposableStack();
++  await page.viewport(1300, 1250);
++  localStorage.setItem(
++    "t3code:usage-page-preferences:v1",
++    JSON.stringify({ metric: "cost", windowDays: 30 }),
++  );
++  cleanup.use(installFakeEnvironment([]));
++  cleanup.use(
++    answerRpc(WS_METHODS.serverGetUsageSummary, (input: UsageSummaryInput) =>
++      Effect.succeed({
++        contractVersion: USAGE_CONTRACT_VERSION,
++        readAt,
++        timeZone: input.timeZone,
++        sinceDay: input.sinceDay,
++        untilDay: input.untilDay,
++        buckets: [],
++        sources: [],
++        pricing,
++        scanDurationMs: 0,
++      } satisfies UsageSummary),
++    ),
++  );
++  cleanup.use(
++    answerRpc(WS_METHODS.serverGetWorkUsage, (input: WorkUsageInput) =>
++      Effect.succeed(answer(input)),
++    ),
++  );
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(createMemoryHistory({ initialEntries: ["/usage"] }));
++  await router.load();
++  // AppRoot brings its own router.
++  cleanup.use(await render(<AppRoot router={router} />, { router: false }));
++  await page.getByRole("button", { name: "Project", exact: true }).click();
++  return cleanup.move();
++}
++
++const row = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
++
++it("shows agent runtime beside cost and sorts projects and their threads together", async () => {
++  await using _app = await openProjects((input) =>
++    report(input.groupBy === "project" ? projects : threads),
++  );
++  const order = (names: readonly string[]) =>
++    names.toSorted(
++      (left, right) =>
++        row(left).element().getBoundingClientRect().top -
++        row(right).element().getBoundingClientRect().top,
++    );
++  const projectNames = projects.map(({ title }) => title);
++  const threadNames = threads.map(({ title }) => title);
++  const sortBy = async (label: string) => {
++    await page.getByRole("combobox", { name: "Sort projects and threads" }).click();
++    await page.getByRole("option", { name: label }).click();
++    await expect.element(page.getByRole("option", { name: label })).not.toBeInTheDocument();
++  };
++
++  // The row's time is agent runtime (1h 35m), not active time (5m).
++  await expect.element(row("Mocha")).toBeVisible();
++  await expect.element(row("Mocha")).toMatchTextContent(/Agent runtime\s+1h\s+35m/);
++  await expect.element(row("Mocha")).not.toMatchTextContent("Last activity");
++  expect(order(projectNames)).toEqual(["Mocha", "Affogato", "Latte"]);
++
++  await page.getByRole("button", { name: "About agent runtime" }).hover();
++  await expect.element(page.getByText(/Runs that overlap count once per project/)).toBeVisible();
++
++  await row("Mocha").click();
++  await expect.element(row("Steam the milk")).toBeVisible();
++  expect(order(threadNames)).toEqual(["Steam the milk", "Grind the beans"]);
++  await expect.element(page.getByText("Session span")).toBeVisible();
++
++  await page.getByRole("combobox", { name: "Sort projects and threads" }).click();
++  await expect.element(page.getByRole("option")).toHaveLength(6);
++  await page.getByRole("option", { name: "Date: newest first" }).click();
++  await expect.element(row("Latte")).toMatchTextContent("Last activity");
++  expect(order(projectNames)).toEqual(["Affogato", "Latte", "Mocha"]);
++  expect(order(threadNames)).toEqual(["Grind the beans", "Steam the milk"]);
++
++  await sortBy("Name: Z to A");
++  expect(order(projectNames)).toEqual(["Mocha", "Latte", "Affogato"]);
++  expect(order(threadNames)).toEqual(["Steam the milk", "Grind the beans"]);
++
++  await sortBy("Cost: low to high");
++  expect(order(projectNames)).toEqual(["Latte", "Affogato", "Mocha"]);
++  expect(order(threadNames)).toEqual(["Grind the beans", "Steam the milk"]);
++  // Models keep the server's order, highest cost first.
++  const models = page.getByRole("cell", { name: /^model-/ });
++  expect(models.elements().map((cell) => cell.textContent?.slice(0, 7))).toEqual([
++    "model-1",
++    "model-2",
++  ]);
++});
++
++it("reads questions, periods and exports only when asked, with the page's filters", async () => {
++  const inputs: WorkUsageInput[] = [];
++  const questions = Array.from({ length: 60 }, (_, index) => ({
++    ...group(`Question ${60 - index}`, [0.4], "2026-03-01T09:30:00.000Z", 1),
++    ...(index === 1 ? { partialTurns: 1 } : {}),
++    ...(index === 2 ? { models: [], costUsd: 0, unrecordedTurns: 1 } : {}),
++  }));
++  const months = [
++    { ...group("Mocha", [15], readAt, 60), periodStart: "2026-03-01", periodEnd: "2026-03-17" },
++    { ...group("Mocha", [9], readAt, 35), periodStart: "2026-02-16", periodEnd: "2026-02-28" },
++  ].map((entry) => ({
++    ...entry,
++    periodStart: UsageDay.make(entry.periodStart),
++    periodEnd: UsageDay.make(entry.periodEnd),
++  }));
++  await using _app = await openProjects((input) => {
++    inputs.push(input);
++    if (input.period !== undefined) return report(months);
++    if (input.groupBy === "question") {
++      return { ...report(questions.slice(0, input.limit)), totalGroups: questions.length };
++    }
++    return report(input.groupBy === "project" ? projects : threads);
++  });
++  await row("Mocha").click();
++  await expect.element(row("Steam the milk")).toBeVisible();
++  expect(inputs.some((input) => input.groupBy === "question" || input.period)).toBe(false);
++
++  await row("Steam the milk").click();
++  const list = page.getByRole("region", { name: "Questions" });
++  await expect.element(list.getByRole("listitem")).toHaveLength(50);
++  const item = (index: number) => list.getByRole("listitem").nth(index);
++  // $0.40 of the table's $39.
++  await expect.element(item(0)).toMatchTextContent(/Question 60.*\$0\.40\s*1\.0%/);
++  await expect.element(item(1)).toMatchTextContent("at least $0.40");
++  await expect.element(item(2)).toMatchTextContent("Not reported");
++  await expect.element(item(2)).not.toMatchTextContent("$0");
++  await list.getByRole("button", { name: "Show more (50 of 60)" }).click();
++  await expect.element(list.getByRole("listitem")).toHaveLength(60);
++
++  await page.getByRole("combobox", { name: "Split projects" }).click();
++  await page.getByRole("option", { name: "By month" }).click();
++  await expect.element(row("March 2026")).toBeVisible();
++  await expect.element(row("February 2026")).toMatchTextContent("$9.00");
++  expect(inputs.at(-1)).toMatchObject({ projectId: "Mocha", period: "month" });
++
++  const saved: Array<{ readonly name: string; readonly blob: Blob }> = [];
++  let blob = new Blob();
++  using _url = vi.spyOn(URL, "createObjectURL").mockImplementation((value) => {
++    blob = value as Blob;
++    return "blob:test";
++  });
++  using _click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
++    this: HTMLAnchorElement,
++  ) {
++    saved.push({ name: this.download, blob });
++  });
++  await page.getByRole("button", { name: "Export project" }).click();
++  await page.getByRole("menuitem", { name: "By month" }).click();
++  await vi.waitFor(() => expect(saved).toHaveLength(1));
++  expect(saved[0]?.name).toBe("usage_mocha_by-month_2026-02-16_2026-03-17.csv");
++  expect((await saved[0]!.blob.text()).split("\r\n")).toHaveLength(6);
++  const sinceTime = inputs[0]?.sinceTime;
++  expect(sinceTime).toBeDefined();
++  expect(inputs.every((input) => input.sinceTime === sinceTime)).toBe(true);
++});
 diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
-index bff887ea02..87b6523249 100644
+index bff887ea02..20638a2779 100644
 --- a/apps/web/src/components/usage/UsageProjectBreakdown.tsx
 +++ b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
-@@ -1,14 +1,17 @@
+@@ -1,15 +1,33 @@
  import { useAtomValue } from "@effect/atom-react";
 -import type { EnvironmentId, WorkUsageGroup } from "@t3tools/contracts";
-+import type { EnvironmentId, WorkUsageGroup, WorkUsageInput } from "@t3tools/contracts";
++import type {
++  EnvironmentId,
++  WorkUsageGroup,
++  WorkUsageInput,
++  WorkUsagePeriod,
++} from "@t3tools/contracts";
  import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 -import { AsyncResult } from "effect/reactivity";
-+import { AsyncResult, Atom } from "effect/reactivity";
- import { T, useGT, useLocale } from "gt-react";
+-import { T, useGT, useLocale } from "gt-react";
 -import { ChevronRightIcon } from "lucide-react";
 -import { useState } from "react";
++import { AsyncResult, Atom } from "effect/reactivity";
++import { T, useGT, useLocale, useMessages } from "gt-react";
 +import { ChevronRightIcon, InfoIcon } from "lucide-react";
 +import { type ReactNode, useState } from "react";
  
  import { cn } from "~/lib/utils";
++import { useClientSettings } from "../../hooks/useSettings";
  import { serverEnvironment } from "../../state/server";
++import { formatDayAwareTimestamp } from "../../timestampFormat";
 +import { InlineButton } from "../ui/button";
 +import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
++import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
  import { Skeleton } from "../ui/skeleton";
++import { UsageExportMenu } from "./UsageExportMenu";
++import { UsageThreadQuestions } from "./UsageThreadQuestions";
++import { formatWorkPeriod } from "./workPeriodFormat";
 +import { formatWorkTime } from "./workTimeFormat";
  import { isWorkUsageUnpriced, WorkUsageModels, workUsageTokens } from "./WorkUsageModels";
++import { DEFAULT_WORK_USAGE_SORT, sortWorkUsageGroups, type WorkUsageSort } from "./workUsageSort";
++
++/** What an opened project lists. */
++type ProjectSplit = "thread" | WorkUsagePeriod;
  
  const groupTokens = (group: WorkUsageGroup) =>
-@@ -24,6 +27,7 @@ export function UsageProjectBreakdown(props: {
+   group.models.reduce((sum, model) => sum + workUsageTokens(model), 0);
+@@ -24,18 +42,49 @@ export function UsageProjectBreakdown(props: {
      readonly label: string;
    }>;
    readonly sinceTime: string;
 +  readonly untilTime?: string | undefined;
++  readonly timeZone: string;
    /** Provider driver kinds to count. Absent counts every provider. */
    readonly drivers?: ReadonlyArray<string> | undefined;
  }) {
-@@ -35,6 +39,7 @@ export function UsageProjectBreakdown(props: {
++  const gt = useGT();
++  const [sort, setSort] = useState<WorkUsageSort>(DEFAULT_WORK_USAGE_SORT);
++  const [split, setSplit] = useState<ProjectSplit>("thread");
+   return (
+     <div className="flex flex-col gap-4">
++      <div className="flex flex-wrap items-center justify-end gap-2">
++        <OptionSelect
++          label={gt`Split projects`}
++          value={split}
++          options={[
++            { value: "thread", label: gt`By thread` },
++            { value: "day", label: gt`By day` },
++            { value: "week", label: gt`By week` },
++            { value: "month", label: gt`By month` },
++            { value: "year", label: gt`By year` },
++          ]}
++          onChange={setSplit}
++        />
++        <SortSelect sort={sort} onSortChange={setSort} />
++        <UsageExportMenu
++          label={gt`Export all`}
++          environmentIds={props.environments.map(({ environmentId }) => environmentId)}
++          input={projectInput(props)}
++          timeZone={props.timeZone}
++          project={null}
++        />
++      </div>
+       {props.environments.map((environment) => (
+         <EnvironmentProjects
+           key={environment.environmentId}
            environmentId={environment.environmentId}
            label={props.environments.length > 1 ? environment.label : null}
            sinceTime={props.sinceTime}
 +          untilTime={props.untilTime}
++          timeZone={props.timeZone}
            drivers={props.drivers}
++          sort={sort}
++          split={split}
          />
        ))}
-@@ -48,17 +53,133 @@ export function UsageProjectBreakdown(props: {
+       <p className="text-xs text-muted-foreground">
+@@ -48,17 +97,191 @@ export function UsageProjectBreakdown(props: {
    );
  }
  
++function SortSelect(props: {
++  readonly sort: WorkUsageSort;
++  readonly onSortChange: (sort: WorkUsageSort) => void;
++}) {
++  const gt = useGT();
++  const options: ReadonlyArray<{ readonly value: WorkUsageSort; readonly label: string }> = [
++    { value: "cost-desc", label: gt`Cost: high to low` },
++    { value: "cost-asc", label: gt`Cost: low to high` },
++    { value: "date-desc", label: gt`Date: newest first` },
++    { value: "date-asc", label: gt`Date: oldest first` },
++    { value: "name-asc", label: gt`Name: A to Z` },
++    { value: "name-desc", label: gt`Name: Z to A` },
++  ];
++  return (
++    <OptionSelect
++      label={gt`Sort projects and threads`}
++      value={props.sort}
++      options={options}
++      onChange={props.onSortChange}
++    />
++  );
++}
++
++function OptionSelect<Value extends string>(props: {
++  readonly label: string;
++  readonly value: Value;
++  readonly options: ReadonlyArray<{ readonly value: Value; readonly label: string }>;
++  readonly onChange: (value: Value) => void;
++}) {
++  return (
++    <Select
++      value={props.value}
++      onValueChange={(value) => {
++        if (value !== null) props.onChange(value);
++      }}
++    >
++      <SelectTrigger
++        size="sm"
++        className="w-44 max-sm:w-auto max-sm:flex-1"
++        aria-label={props.label}
++      >
++        <SelectValue>{props.options.find(({ value }) => value === props.value)?.label}</SelectValue>
++      </SelectTrigger>
++      <SelectPopup>
++        {props.options.map(({ value, label }) => (
++          <SelectItem key={value} value={value}>
++            {label}
++          </SelectItem>
++        ))}
++      </SelectPopup>
++    </Select>
++  );
++}
++
 +function projectInput(props: {
 +  readonly sinceTime: string;
 +  readonly untilTime?: string | undefined;
@@ -8050,9 +10714,13 @@ index bff887ea02..87b6523249 100644
    readonly label: string | null;
    readonly sinceTime: string;
 +  readonly untilTime?: string | undefined;
++  readonly timeZone: string;
    readonly drivers?: ReadonlyArray<string> | undefined;
++  readonly sort: WorkUsageSort;
++  readonly split: ProjectSplit;
  }) {
    const gt = useGT();
++  const locale = useLocale();
    const result = useAtomValue(
      serverEnvironment.workUsage({
        environmentId: props.environmentId,
@@ -8061,34 +10729,193 @@ index bff887ea02..87b6523249 100644
      }),
    );
    const report = AsyncResult.getOrElse(result, () => null);
-@@ -95,6 +216,7 @@ function EnvironmentProjects(props: {
-                   environmentId={props.environmentId}
-                   project={project}
-                   sinceTime={props.sinceTime}
-+                  untilTime={props.untilTime}
-                   drivers={props.drivers}
+@@ -81,33 +304,118 @@ function EnvironmentProjects(props: {
+           <T>No activity in this window.</T>
+         </p>
+       ) : (
+-        <ul className="flex flex-col">
+-          {report.groups.map((project) => (
+-            <li key={project.id} className="border-b border-border/50">
+-              <GroupRow
+-                group={project}
+-                title={project.title || gt`Untitled project`}
+-                expanded={expanded === project.id}
+-                onToggle={() => setExpanded(expanded === project.id ? null : project.id)}
+-              />
+-              {expanded === project.id ? (
+-                <ProjectThreads
+-                  environmentId={props.environmentId}
+-                  project={project}
+-                  sinceTime={props.sinceTime}
+-                  drivers={props.drivers}
++        <>
++          <ColumnHeader />
++          <ul className="flex flex-col">
++            {sortWorkUsageGroups(report.groups, props.sort, locale).map((project) => (
++              <li key={project.id} className="border-b border-border/50">
++                <GroupRow
++                  group={project}
++                  sort={props.sort}
++                  title={project.title || gt`Untitled project`}
++                  expanded={expanded === project.id}
++                  onToggle={() => setExpanded(expanded === project.id ? null : project.id)}
                  />
-               ) : null}
-@@ -136,6 +258,11 @@ function GroupRow(props: {
+-              ) : null}
+-            </li>
+-          ))}
+-        </ul>
++                {expanded === project.id ? (
++                  <div className="flex flex-col gap-3 pb-3">
++                    <div className="flex flex-col gap-2 ps-8 pe-2">
++                      <div className="flex flex-wrap items-center justify-between gap-2">
++                        <WorkTimeDetail group={project} />
++                        <UsageExportMenu
++                          label={gt`Export project`}
++                          environmentIds={[props.environmentId]}
++                          input={{ ...projectInput(props), projectId: project.id }}
++                          timeZone={props.timeZone}
++                          project={project.title || gt`Untitled project`}
++                        />
++                      </div>
++                      <WorkUsageModels group={project} />
++                    </div>
++                    {props.split === "thread" ? (
++                      <ProjectThreads
++                        environmentId={props.environmentId}
++                        project={project}
++                        totalCostUsd={report.groups.reduce((sum, group) => sum + group.costUsd, 0)}
++                        sinceTime={props.sinceTime}
++                        untilTime={props.untilTime}
++                        drivers={props.drivers}
++                        sort={props.sort}
++                      />
++                    ) : (
++                      <ProjectPeriods
++                        environmentId={props.environmentId}
++                        input={{
++                          ...projectInput(props),
++                          projectId: project.id,
++                          period: props.split,
++                          timeZone: props.timeZone,
++                        }}
++                        period={props.split}
++                        oldestFirst={props.sort === "date-asc"}
++                      />
++                    )}
++                  </div>
++                ) : null}
++              </li>
++            ))}
++          </ul>
++        </>
+       )}
+     </section>
+   );
+ }
+ 
++/** Names the row columns; the widths match GroupRow's. */
++function ColumnHeader() {
++  const gt = useGT();
++  return (
++    <div className="flex items-center gap-2 border-b border-border py-2 ps-2 pe-2 text-xs text-muted-foreground">
++      <span className="min-w-0 flex-1 truncate">
++        <T>Project</T>
++      </span>
++      <span className="w-24 shrink-0 text-right">
++        <T>Tokens</T>
++      </span>
++      <span className="inline-flex w-28 shrink-0 items-center justify-end gap-1">
++        <T>Agent runtime</T>
++        <Popover>
++          <PopoverTrigger
++            openOnHover
++            render={<InlineButton tone="muted" />}
++            aria-label={gt`About agent runtime`}
++          >
++            <InfoIcon className="size-3" aria-hidden />
++          </PopoverTrigger>
++          <PopoverPopup side="top" tooltipStyle width="md">
++            <T>
++              How long agents worked, without the time they waited for you. Runs that overlap count
++              once per project, so its threads can add up to more. Open a row for active time and
++              session span.
++            </T>
++          </PopoverPopup>
++        </Popover>
++      </span>
++      <span className="w-20 shrink-0 text-right">
++        <T>Cost</T>
++      </span>
++    </div>
++  );
++}
++
++function LastActivity({ at }: { readonly at: string }) {
++  const m = useMessages();
++  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
++  const time = formatDayAwareTimestamp(at, timestampFormat, undefined, undefined, m);
++  return (
++    <span className="block truncate text-xs text-muted-foreground">
++      <T>Last activity</T> {time}
++    </span>
++  );
++}
++
+ function GroupRow(props: {
+   readonly group: WorkUsageGroup;
++  readonly sort: WorkUsageSort;
+   readonly title: string;
+   readonly expanded: boolean;
+   readonly nested?: boolean;
+@@ -124,7 +432,8 @@ function GroupRow(props: {
+       aria-expanded={props.expanded}
+       onClick={props.onToggle}
+       className={cn(
+-        "flex w-full items-center gap-2 py-2.5 pe-2 text-left text-sm tabular-nums outline-none hover:bg-muted/50 focus-visible:bg-muted/50",
++        // Below sm the name takes its own line, so the number columns never cut it off.
++        "flex w-full items-center justify-end gap-x-2 gap-y-0.5 max-sm:flex-wrap py-2.5 pe-2 text-left text-sm tabular-nums outline-none hover:bg-muted/50 focus-visible:bg-muted/50",
+         props.nested ? "ps-6" : "ps-2",
+       )}
+     >
+@@ -132,10 +441,25 @@ function GroupRow(props: {
+         aria-hidden
+         className={cn("size-3.5 shrink-0 text-muted-foreground", props.expanded && "rotate-90")}
+       />
+-      <span className="min-w-0 flex-1 truncate text-foreground">{props.title}</span>
++      <span className="min-w-0 flex-1 max-sm:basis-[calc(100%-2rem)]">
++        <span className="block truncate text-foreground">{props.title}</span>
++        {props.sort.startsWith("date") && props.group.lastActivityAt !== null ? (
++          <LastActivity at={props.group.lastActivityAt} />
++        ) : null}
++      </span>
        <span className="w-24 shrink-0 text-right text-muted-foreground">
          {formatTokens(groupTokens(props.group))}
        </span>
-+      <span className="w-20 shrink-0 text-right text-muted-foreground">
-+        {props.group.time === undefined
-+          ? null
-+          : formatWorkTime(props.group.time.activeSeconds, locale)}
++      <span className="w-28 shrink-0 text-right text-muted-foreground">
++        {props.group.time === undefined ? null : (
++          <>
++            <span className="sr-only">
++              <T>Agent runtime</T>{" "}
++            </span>
++            {formatWorkTime(props.group.time.agentRuntimeSeconds, locale)}
++          </>
++        )}
 +      </span>
        <span className="w-20 shrink-0 text-right text-foreground">
          {formatUsd(props.group.costUsd, locale)}
          {atLeast ? "+" : null}
-@@ -148,25 +275,22 @@ function ProjectThreads(props: {
+@@ -147,50 +471,131 @@ function GroupRow(props: {
+ function ProjectThreads(props: {
    readonly environmentId: EnvironmentId;
    readonly project: WorkUsageGroup;
++  readonly totalCostUsd: number;
    readonly sinceTime: string;
 +  readonly untilTime?: string | undefined;
    readonly drivers?: ReadonlyArray<string> | undefined;
++  readonly sort: WorkUsageSort;
  }) {
    const gt = useGT();
++  const locale = useLocale();
    const result = useAtomValue(
      serverEnvironment.workUsage({
        environmentId: props.environmentId,
@@ -8104,14 +10931,24 @@ index bff887ea02..87b6523249 100644
    const report = AsyncResult.getOrElse(result, () => null);
    const [expanded, setExpanded] = useState<string | null>(null);
    return (
-     <div className="flex flex-col gap-3 pb-3">
+-    <div className="flex flex-col gap-3 pb-3">
 -      <div className="ps-8 pe-2">
-+      <div className="flex flex-col gap-2 ps-8 pe-2">
-+        <WorkTimeDetail group={props.project} />
-         <WorkUsageModels group={props.project} />
-       </div>
+-        <WorkUsageModels group={props.project} />
+-      </div>
++    <>
        {report === null ? (
-@@ -183,7 +307,8 @@ function ProjectThreads(props: {
+         <Skeleton className="ms-6 h-12" />
+       ) : (
+         <ul className="flex flex-col">
+-          {report.groups.map((thread) => (
++          {sortWorkUsageGroups(report.groups, props.sort, locale).map((thread) => (
+             <li key={thread.id}>
+               <GroupRow
+                 nested
+                 group={thread}
++                sort={props.sort}
+                 title={thread.title || gt`Untitled thread`}
+                 expanded={expanded === thread.id}
                  onToggle={() => setExpanded(expanded === thread.id ? null : thread.id)}
                />
                {expanded === thread.id ? (
@@ -8119,12 +10956,71 @@ index bff887ea02..87b6523249 100644
 +                <div className="flex flex-col gap-2 ps-12 pe-2 pb-2">
 +                  <WorkTimeDetail group={thread} />
                    <WorkUsageModels group={thread} />
++                  <UsageThreadQuestions
++                    environmentId={props.environmentId}
++                    input={{ ...projectInput(props), groupBy: "question", threadId: thread.id }}
++                    totalCostUsd={props.totalCostUsd}
++                  />
                  </div>
                ) : null}
-@@ -194,3 +319,31 @@ function ProjectThreads(props: {
-     </div>
-   );
- }
+             </li>
+           ))}
+         </ul>
+       )}
+-    </div>
++    </>
++  );
++}
++
++/** One project's days, weeks, months or years, always in date order. */
++function ProjectPeriods(props: {
++  readonly environmentId: EnvironmentId;
++  readonly input: WorkUsageInput;
++  readonly period: WorkUsagePeriod;
++  readonly oldestFirst: boolean;
++}) {
++  const locale = useLocale();
++  const result = useAtomValue(
++    serverEnvironment.workUsage({ environmentId: props.environmentId, input: props.input }),
++  );
++  const report = AsyncResult.getOrElse(result, () => null);
++  const [expanded, setExpanded] = useState<string | null>(null);
++  if (report === null && result._tag !== "Failure") return <Skeleton className="ms-6 h-12" />;
++  // An older server ignores the period and returns the project as a whole.
++  if (report === null || report.groups.some((group) => group.periodStart === undefined)) {
++    return (
++      <p className="ps-8 text-xs text-muted-foreground">
++        <T>Usage per period could not be read.</T>
++      </p>
++    );
++  }
++  const groups = props.oldestFirst ? report.groups.toReversed() : report.groups;
++  return (
++    <ul className="flex flex-col">
++      {groups.map((group) => {
++        const start = group.periodStart ?? "";
++        return (
++          <li key={start}>
++            <GroupRow
++              nested
++              group={group}
++              sort="cost-desc"
++              title={formatWorkPeriod(props.period, start, group.periodEnd ?? start, locale)}
++              expanded={expanded === start}
++              onToggle={() => setExpanded(expanded === start ? null : start)}
++            />
++            {expanded === start ? (
++              <div className="flex flex-col gap-2 ps-12 pe-2 pb-2">
++                <WorkTimeDetail group={group} />
++                <WorkUsageModels group={group} />
++              </div>
++            ) : null}
++          </li>
++        );
++      })}
++    </ul>
++  );
++}
 +
 +function WorkTimeDetail(props: { readonly group: WorkUsageGroup }) {
 +  const locale = useLocale();
@@ -8151,10 +11047,191 @@ index bff887ea02..87b6523249 100644
 +        <dd className="text-foreground">{formatWorkTime(time.spanSeconds, locale)}</dd>
 +      </div>
 +    </dl>
+   );
+ }
+diff --git a/apps/web/src/components/usage/UsageThreadQuestions.tsx b/apps/web/src/components/usage/UsageThreadQuestions.tsx
+new file mode 100644
+index 0000000000..e85a3208f8
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageThreadQuestions.tsx
+@@ -0,0 +1,175 @@
++import { useAtomValue } from "@effect/atom-react";
++import type { EnvironmentId, WorkUsageGroup, WorkUsageInput } from "@t3tools/contracts";
++import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
++import { AsyncResult } from "effect/reactivity";
++import { T, useGT, useLocale, useMessages } from "gt-react";
++import { InfoIcon } from "lucide-react";
++import { useState } from "react";
++
++import { useClientSettings } from "../../hooks/useSettings";
++import { serverEnvironment } from "../../state/server";
++import { formatDayAwareTimestamp } from "../../timestampFormat";
++import { Button, InlineButton } from "../ui/button";
++import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
++import { Skeleton } from "../ui/skeleton";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
++import { formatWorkTime } from "./workTimeFormat";
++import { isWorkUsageUnpriced, workUsageTokens } from "./WorkUsageModels";
++
++const PAGE_SIZE = 50;
++
++/** Every message the thread ran in the window, newest first, read only while the thread is open. */
++export function UsageThreadQuestions(props: {
++  readonly environmentId: EnvironmentId;
++  readonly input: WorkUsageInput;
++  /** Cost of every project in the table, for each question's share. */
++  readonly totalCostUsd: number;
++}) {
++  const gt = useGT();
++  const [limit, setLimit] = useState(PAGE_SIZE);
++  const query = (count: number) =>
++    serverEnvironment.workUsage({
++      environmentId: props.environmentId,
++      input: { ...props.input, limit: count },
++    });
++  const result = useAtomValue(query(limit));
++  // The shorter list stays up while a longer one loads.
++  const shorter = useAtomValue(query(Math.max(PAGE_SIZE, limit - PAGE_SIZE)));
++  const current = AsyncResult.getOrElse(result, () => null);
++  const report = current ?? AsyncResult.getOrElse(shorter, () => null);
++  if (report === null) {
++    return result._tag === "Failure" ? (
++      <p className="text-xs text-muted-foreground">
++        <T>Questions could not be read.</T>
++      </p>
++    ) : (
++      <Skeleton className="h-12 w-full" />
++    );
++  }
++  if (report.groups.length === 0) return null;
++  const total = report.totalGroups ?? report.groups.length;
++  return (
++    <section aria-label={gt`Questions`} className="flex flex-col">
++      <div className="flex items-center justify-end gap-x-2 gap-y-0.5 border-b border-border py-1.5 text-xs text-muted-foreground max-sm:flex-wrap">
++        <span className="min-w-0 flex-1 truncate max-sm:basis-full">
++          <T>Questions, newest first</T>
++        </span>
++        <span className="w-14 shrink-0 text-right">
++          <T>Tokens</T>
++        </span>
++        <span className="w-16 shrink-0 text-right">
++          <T>Runtime</T>
++        </span>
++        <span className="w-24 shrink-0 text-right">
++          <T>Cost</T>
++        </span>
++        <span className="inline-flex w-16 shrink-0 items-center justify-end gap-1">
++          <T context="column heading, percentage share">Share</T>
++          <Popover>
++            <PopoverTrigger
++              openOnHover
++              render={<InlineButton tone="muted" />}
++              aria-label={gt`About share`}
++            >
++              <InfoIcon className="size-3" aria-hidden />
++            </PopoverTrigger>
++            <PopoverPopup side="top" tooltipStyle width="md">
++              <T>
++                Share of the cost of all T3 Code usage in this table, for the selected period and
++                filters. Work done outside T3 Code is not included.
++              </T>
++            </PopoverPopup>
++          </Popover>
++        </span>
++      </div>
++      <ul>
++        {report.groups.map((question) => (
++          <QuestionRow key={question.id} question={question} totalCostUsd={props.totalCostUsd} />
++        ))}
++      </ul>
++      {total > report.groups.length ? (
++        <Button
++          size="sm"
++          variant="ghost"
++          className="self-start"
++          disabled={current === null}
++          onClick={() => setLimit(limit + PAGE_SIZE)}
++        >
++          {gt`Show more (${{ shown: report.groups.length }} of ${{ total }})`}
++        </Button>
++      ) : null}
++    </section>
++  );
++}
++
++function QuestionRow(props: { readonly question: WorkUsageGroup; readonly totalCostUsd: number }) {
++  const gt = useGT();
++  const m = useMessages();
++  const locale = useLocale();
++  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
++  const { question } = props;
++  const tokens = question.models.reduce((sum, model) => sum + workUsageTokens(model), 0);
++  const counted = question.models.length > 0;
++  const cost = formatUsd(question.costUsd, locale);
++  const costLabel = !counted
++    ? question.unrecordedTurns > 0 || question.partialTurns > 0
++      ? gt`Not reported`
++      : gt`Not counted`
++    : question.costUsd === 0 && isWorkUsageUnpriced(question)
++      ? gt`Unpriced`
++      : isWorkUsageUnpriced(question) || question.partialTurns > 0 || question.unrecordedTurns > 0
++        ? gt`at least ${{ cost }}`
++        : cost;
++  const details = [
++    question.lastActivityAt === null
++      ? null
++      : formatDayAwareTimestamp(question.lastActivityAt, timestampFormat, undefined, undefined, m),
++    question.askedBy === "agent"
++      ? gt`Sent by an agent`
++      : question.askedBy === "schedule"
++        ? gt`Scheduled`
++        : null,
++    ...question.models.map(({ model }) => model),
++  ].filter((detail) => detail !== null);
++  return (
++    <li className="flex items-center justify-end gap-x-2 gap-y-0.5 border-b border-border/50 py-2 text-xs tabular-nums max-sm:flex-wrap">
++      <span className="min-w-0 flex-1 max-sm:basis-full">
++        {question.title ? (
++          <Tooltip>
++            <TooltipTrigger render={<span className="block truncate text-foreground" />}>
++              {question.title}
++            </TooltipTrigger>
++            <TooltipPopup>{question.title}</TooltipPopup>
++          </Tooltip>
++        ) : (
++          <span className="block truncate text-foreground">
++            <T>Message without text</T>
++          </span>
++        )}
++        <span className="block truncate text-muted-foreground">{details.join(" · ")}</span>
++      </span>
++      <span className="w-14 shrink-0 text-right text-muted-foreground">
++        {counted ? formatTokens(tokens, locale) : null}
++      </span>
++      <span className="w-16 shrink-0 text-right text-muted-foreground">
++        {question.time === undefined
++          ? null
++          : formatWorkTime(question.time.agentRuntimeSeconds, locale)}
++      </span>
++      <span
++        className={
++          counted
++            ? "w-24 shrink-0 text-right text-foreground"
++            : "w-24 shrink-0 text-right text-muted-foreground"
++        }
++      >
++        {costLabel}
++      </span>
++      <span className="w-16 shrink-0 text-right text-muted-foreground">
++        {question.costUsd > 0 && props.totalCostUsd > 0
++          ? formatPercent(question.costUsd / props.totalCostUsd, undefined, locale)
++          : null}
++      </span>
++    </li>
 +  );
 +}
 diff --git a/apps/web/src/components/usage/WorkUsageModels.tsx b/apps/web/src/components/usage/WorkUsageModels.tsx
-index 6e21e42ea4..23b4194e32 100644
+index 6e21e42ea4..1b4c7a714d 100644
 --- a/apps/web/src/components/usage/WorkUsageModels.tsx
 +++ b/apps/web/src/components/usage/WorkUsageModels.tsx
 @@ -47,7 +47,9 @@ export function WorkUsageModels(props: { readonly group: WorkUsageGroup }) {
@@ -8163,11 +11240,89 @@ index 6e21e42ea4..23b4194e32 100644
                  </td>
 -                <td className="w-24 py-1 pe-2">{formatTokens(workUsageTokens(model))}</td>
 +                <td className="w-24 py-1">{formatTokens(workUsageTokens(model))}</td>
-+                {/* Keeps token counts under the Tokens column, past the rows' Time column. */}
-+                <td aria-hidden className="w-24" />
++                {/* Keeps token counts under the Tokens column, past the rows' runtime column. */}
++                <td aria-hidden className="w-32" />
                  <td className="w-20 py-1 text-foreground">
                    {model.costSource === "unpriced" ? (
                      <span className="text-muted-foreground">
+diff --git a/apps/web/src/components/usage/usageLongWindows.ts b/apps/web/src/components/usage/usageLongWindows.ts
+new file mode 100644
+index 0000000000..b88caa9903
+--- /dev/null
++++ b/apps/web/src/components/usage/usageLongWindows.ts
+@@ -0,0 +1,27 @@
++import { msg } from "gt-react";
++
++/** Longer than any history T3 can have, so the window needs no special case. */
++export const ALL_TIME_DAYS = 3650;
++const DAY_MS = 86_400_000;
++
++/** Offered after the shorter windows, and without shortcuts of their own. */
++export const LONG_WINDOW_OPTIONS = [
++  { days: 365, label: msg("1 year") },
++  { days: ALL_TIME_DAYS, label: msg("All time") },
++] as const;
++
++const daysBefore = (day: string, days: number) =>
++  new Date(Date.parse(`${day}T00:00:00Z`) - days * DAY_MS).toISOString().slice(0, 10);
++
++/**
++ * Where the daily chart starts. All time starts at the first day with usage, and shows at least
++ * a month; ten years of empty days would be slow to draw and hide the rest.
++ */
++export function chartSinceDay(
++  window: { readonly sinceDay: string; readonly untilDay: string },
++  firstDay: string | undefined,
++): string {
++  if (window.sinceDay >= daysBefore(window.untilDay, 366)) return window.sinceDay;
++  const month = daysBefore(window.untilDay, 29);
++  return firstDay === undefined || firstDay > month ? month : firstDay;
++}
+diff --git a/apps/web/src/components/usage/usagePagePreferences.ts b/apps/web/src/components/usage/usagePagePreferences.ts
+index 1aeaefc43d..7bc2fa5c3e 100644
+--- a/apps/web/src/components/usage/usagePagePreferences.ts
++++ b/apps/web/src/components/usage/usagePagePreferences.ts
+@@ -6,7 +6,7 @@ import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalSt
+ const STORAGE_KEY = "t3code:usage-page-preferences:v1";
+ const UsagePagePreferencesSchema = Schema.Struct({
+   metric: Schema.Literals(["cost", "tokens", "limits"]),
+-  windowDays: Schema.Literals([1, 7, 30, 90]),
++  windowDays: Schema.Literals([1, 7, 30, 90, 365, 3650]),
+   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
+ });
+ export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
+diff --git a/apps/web/src/components/usage/workPeriodFormat.ts b/apps/web/src/components/usage/workPeriodFormat.ts
+new file mode 100644
+index 0000000000..e586d1b7a7
+--- /dev/null
++++ b/apps/web/src/components/usage/workPeriodFormat.ts
+@@ -0,0 +1,26 @@
++import type { WorkUsagePeriod } from "@t3tools/contracts";
++
++const FORMATS = {
++  day: { weekday: "short", month: "short", day: "numeric", year: "numeric" },
++  week: { month: "short", day: "numeric", year: "numeric" },
++  month: { month: "long", year: "numeric" },
++  year: { year: "numeric" },
++} as const satisfies Record<WorkUsagePeriod, Intl.DateTimeFormatOptions>;
++
++/** A period's name, such as `December 2026`; a week shows the days it covers. */
++export function formatWorkPeriod(
++  period: WorkUsagePeriod,
++  start: string,
++  end: string,
++  locale: string,
++): string {
++  const formatter = new Intl.DateTimeFormat(locale === "en" ? "en-US" : locale, {
++    ...FORMATS[period],
++    timeZone: "UTC",
++  });
++  const from = new Date(`${start}T00:00:00Z`);
++  if (period !== "week" || start === end) return formatter.format(from);
++  const parts = formatter.formatRange(from, new Date(`${end}T00:00:00Z`));
++  // The formatter joins a range with a thin-spaced en dash.
++  return parts.replace(/\s*\u2013\s*/u, " to ");
++}
 diff --git a/apps/web/src/components/usage/workTimeFormat.ts b/apps/web/src/components/usage/workTimeFormat.ts
 new file mode 100644
 index 0000000000..b9842823ad
@@ -8199,6 +11354,347 @@ index 0000000000..b9842823ad
 +  return rest === 0
 +    ? hours.format(wholeHours)
 +    : `${hours.format(wholeHours)} ${minutes.format(rest)}`;
++}
+diff --git a/apps/web/src/components/usage/workUsageCsv.test.ts b/apps/web/src/components/usage/workUsageCsv.test.ts
+new file mode 100644
+index 0000000000..42046d61ec
+--- /dev/null
++++ b/apps/web/src/components/usage/workUsageCsv.test.ts
+@@ -0,0 +1,90 @@
++import { UsageDay, type WorkUsageGroup } from "@t3tools/contracts";
++import { expect, it } from "vite-plus/test";
++
++import { workUsageCsv, workUsageCsvFilename } from "./workUsageCsv";
++
++const model = (name: string, costUsd: number): WorkUsageGroup["models"][number] => ({
++  provider: "claudeAgent",
++  model: name,
++  turns: 2,
++  totals: {
++    uncachedInputTokens: 1000,
++    cachedInputTokens: 2000,
++    cacheCreationTokens: 300,
++    outputTokens: 40,
++    reasoningTokens: 5,
++  },
++  costUsd,
++  costSource: costUsd === 0 ? "unpriced" : "modelPriced",
++});
++const group = (title: string, models: WorkUsageGroup["models"]): WorkUsageGroup => ({
++  id: "p1",
++  title,
++  periodStart: UsageDay.make("2026-12-01"),
++  periodEnd: UsageDay.make("2026-12-24"),
++  lastActivityAt: null,
++  models,
++  costUsd: 0,
++  partialTurns: 1,
++  unrecordedTurns: 0,
++  time: { activeSeconds: 90, agentRuntimeSeconds: 5400, spanSeconds: 9000 },
++});
++const options = {
++  period: "month",
++  timeZone: "Asia/Singapore",
++  untitledProject: "Untitled",
++} as const;
++const table = (csv: string) => {
++  const [header = "", ...lines] = csv.replace("\uFEFF", "").trimEnd().split("\r\n");
++  const columns = header.split(",");
++  return lines.map((line) => {
++    const cells = line.split(",");
++    return Object.fromEntries(columns.map((column, index) => [column, cells[index]]));
++  });
++};
++
++it("puts cost on model rows and time on one row, so columns add up", () => {
++  const rows = table(workUsageCsv([group("Web", [model("a", 1.25), model("b", 0.5)])], options));
++  const sum = (column: string) => rows.reduce((total, row) => total + Number(row[column]), 0);
++  expect(rows.map((row) => [row.row_type, row.model])).toEqual([
++    ["model", "a"],
++    ["model", "b"],
++    ["time", "all models"],
++  ]);
++  expect([sum("cost_usd"), sum("turns"), sum("agent_runtime_seconds")]).toEqual([1.75, 4, 5400]);
++  expect(rows[2]).toMatchObject({
++    period_start: "2026-12-01",
++    period_end: "2026-12-24",
++    active_minutes: "1.5",
++    agent_runtime_label: "1h 30m",
++    cost_usd: "",
++  });
++});
++
++it("leaves the cost of an unpriced model blank instead of 0", () => {
++  expect(table(workUsageCsv([group("Web", [model("a", 0)])], options))[0]).toMatchObject({
++    cost_usd: "",
++    cost_source: "unpriced",
++  });
++});
++
++it.each([
++  ["=SUM(A1)", "'=SUM(A1)"],
++  ["+1", "'+1"],
++  ["-1", "'-1"],
++  ["@cmd", "'@cmd"],
++  ["\tx", "'\tx"],
++  ["\nx", `"'\nx"`],
++  ['=HYPERLINK("a","b")', `"'=HYPERLINK(""a"",""b"")"`],
++  ["Web, app", '"Web, app"'],
++  ["my-app", "my-app"],
++])("writes the project name %j as %j", (title, cell) => {
++  expect(workUsageCsv([group(title, [])], options)).toContain(`,p1,${cell},`);
++});
++
++it("names the file after the project, period and days", () => {
++  expect(workUsageCsvFilename([group("", [])], "month", "../My App!")).toBe(
++    "usage_my-app_by-month_2026-12-01_2026-12-24.csv",
++  );
++  expect(workUsageCsvFilename([], "day", null)).toBe("usage_all-projects_by-day.csv");
++});
+diff --git a/apps/web/src/components/usage/workUsageCsv.ts b/apps/web/src/components/usage/workUsageCsv.ts
+new file mode 100644
+index 0000000000..0203ed603d
+--- /dev/null
++++ b/apps/web/src/components/usage/workUsageCsv.ts
+@@ -0,0 +1,131 @@
++import {
++  PROVIDER_DISPLAY_NAMES,
++  ProviderDriverKind,
++  type WorkUsageGroup,
++  type WorkUsagePeriod,
++} from "@t3tools/contracts";
++
++import { formatWorkTime } from "./workTimeFormat";
++
++const COLUMNS = [
++  "row_type",
++  "period_start",
++  "period_end",
++  "period_type",
++  "time_zone",
++  "project_id",
++  "project",
++  "provider",
++  "model",
++  "turns",
++  "uncached_input_tokens",
++  "cached_input_tokens",
++  "cache_write_tokens",
++  "output_tokens",
++  "reasoning_tokens",
++  "cost_usd",
++  "cost_source",
++  "active_seconds",
++  "active_minutes",
++  "active_label",
++  "agent_runtime_seconds",
++  "agent_runtime_minutes",
++  "agent_runtime_label",
++  "partial_turns",
++  "unrecorded_turns",
++] as const;
++type Row = { readonly [Column in (typeof COLUMNS)[number]]?: string | number | undefined };
++
++/** A spreadsheet runs text that starts like a formula; a leading `'` keeps it text. */
++function csvCell(value: string | number | undefined): string {
++  if (value === undefined) return "";
++  if (typeof value === "number") return String(value);
++  const text = /^[=+\-@\t\r\n]/u.test(value) ? `'${value}` : value;
++  return /[",\r\n]/u.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
++}
++
++const round = (value: number, digits: number) => Number(value.toFixed(digits));
++
++/**
++ * Usage per project and period. Tokens and cost are only on `model` rows and time is only on the
++ * period's one `time` row, because models share it; so every column adds up without counting twice.
++ */
++export function workUsageCsv(
++  groups: ReadonlyArray<WorkUsageGroup>,
++  options: {
++    readonly period: WorkUsagePeriod;
++    readonly timeZone: string;
++    readonly untitledProject: string;
++  },
++): string {
++  const rows = groups.flatMap((group): Row[] => {
++    const shared: Row = {
++      period_start: group.periodStart,
++      period_end: group.periodEnd,
++      period_type: options.period,
++      time_zone: options.timeZone,
++      project_id: group.id,
++      project: group.title || options.untitledProject,
++    };
++    const active = group.time?.activeSeconds ?? 0;
++    const agent = group.time?.agentRuntimeSeconds ?? 0;
++    return [
++      ...group.models.map((model): Row => ({
++        ...shared,
++        row_type: "model",
++        provider: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(model.provider)] ?? model.provider,
++        model: model.model,
++        turns: model.turns,
++        uncached_input_tokens: model.totals.uncachedInputTokens,
++        cached_input_tokens: model.totals.cachedInputTokens,
++        cache_write_tokens: model.totals.cacheCreationTokens,
++        output_tokens: model.totals.outputTokens,
++        reasoning_tokens: model.totals.reasoningTokens,
++        // Blank, not 0: the model has no known price.
++        ...(model.costSource === "unpriced" ? {} : { cost_usd: round(model.costUsd, 6) }),
++        cost_source: model.costSource,
++      })),
++      {
++        ...shared,
++        row_type: "time",
++        model: "all models",
++        active_seconds: active,
++        active_minutes: round(active / 60, 2),
++        active_label: formatWorkTime(active, "en"),
++        agent_runtime_seconds: agent,
++        agent_runtime_minutes: round(agent / 60, 2),
++        agent_runtime_label: formatWorkTime(agent, "en"),
++        partial_turns: group.partialTurns,
++        unrecorded_turns: group.unrecordedTurns,
++      },
++    ];
++  });
++  const lines = [
++    COLUMNS.join(","),
++    ...rows.map((row) => COLUMNS.map((column) => csvCell(row[column])).join(",")),
++  ];
++  // The mark at the start makes Excel read the file as UTF-8.
++  return `\uFEFF${lines.join("\r\n")}\r\n`;
++}
++
++export function workUsageCsvFilename(
++  groups: ReadonlyArray<WorkUsageGroup>,
++  period: WorkUsagePeriod,
++  /** Null names a file for every project. */
++  project: string | null,
++): string {
++  const days = groups.flatMap((group) => [group.periodStart ?? [], group.periodEnd ?? []].flat());
++  const name =
++    project === null
++      ? "all-projects"
++      : project
++          .toLowerCase()
++          .replace(/[^\p{L}\p{N}]+/gu, "-")
++          .replace(/^-|-$/gu, "")
++          .slice(0, 60) || "project";
++  const sorted = days.toSorted();
++  return ["usage", name, `by-${period}`, sorted[0], sorted.at(-1)]
++    .filter((part) => part !== undefined)
++    .join("_")
++    .concat(".csv");
++}
+diff --git a/apps/web/src/components/usage/workUsageSort.test.ts b/apps/web/src/components/usage/workUsageSort.test.ts
+new file mode 100644
+index 0000000000..c383fdb802
+--- /dev/null
++++ b/apps/web/src/components/usage/workUsageSort.test.ts
+@@ -0,0 +1,41 @@
++import type { WorkUsageGroup } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import { sortWorkUsageGroups, type WorkUsageSort } from "./workUsageSort";
++
++const group = (
++  id: string,
++  title: string,
++  costUsd: number,
++  lastActivityAt: string | null,
++): WorkUsageGroup => ({
++  id,
++  title,
++  costUsd,
++  lastActivityAt,
++  models: [],
++  partialTurns: 0,
++  unrecordedTurns: 0,
++});
++
++const groups = [
++  group("b10", "Bean 10", 9, "2026-12-20T10:00:00.000Z"),
++  group("untitled", " ", 5, "2026-12-22T10:00:00.000Z"),
++  group("b2", "bean 2", 5, "2026-12-21T10:00:00Z"),
++  group("a", "Aroma", 0, null),
++];
++
++describe("sortWorkUsageGroups", () => {
++  it.each<[WorkUsageSort, string[]]>([
++    ["cost-desc", ["b10", "untitled", "b2", "a"]],
++    ["cost-asc", ["a", "untitled", "b2", "b10"]],
++    ["date-desc", ["untitled", "b2", "b10", "a"]],
++    ["date-asc", ["b10", "b2", "untitled", "a"]],
++    ["name-asc", ["a", "b2", "b10", "untitled"]],
++    ["name-desc", ["b10", "b2", "a", "untitled"]],
++  ])("orders by %s, with missing dates and titles last", (sort, ids) => {
++    const before = [...groups];
++    expect(sortWorkUsageGroups(groups, sort, "en").map(({ id }) => id)).toEqual(ids);
++    expect(groups).toEqual(before);
++  });
++});
+diff --git a/apps/web/src/components/usage/workUsageSort.ts b/apps/web/src/components/usage/workUsageSort.ts
+new file mode 100644
+index 0000000000..d332b0800d
+--- /dev/null
++++ b/apps/web/src/components/usage/workUsageSort.ts
+@@ -0,0 +1,55 @@
++import type { WorkUsageGroup } from "@t3tools/contracts";
++
++export type WorkUsageSort =
++  | "cost-desc"
++  | "cost-asc"
++  | "date-desc"
++  | "date-asc"
++  | "name-asc"
++  | "name-desc";
++
++export const DEFAULT_WORK_USAGE_SORT: WorkUsageSort = "cost-desc";
++
++/**
++ * Projects or threads in the chosen order. Groups with no date or no title come last in both
++ * directions, and ties keep the server's order. A cost marked + sorts by its known part.
++ */
++export function sortWorkUsageGroups(
++  groups: ReadonlyArray<WorkUsageGroup>,
++  sort: WorkUsageSort,
++  locale: string,
++): ReadonlyArray<WorkUsageGroup> {
++  const direction = sort.endsWith("-desc") ? -1 : 1;
++  const missingLast = <T>(
++    read: (group: WorkUsageGroup) => T | null,
++    compare: (left: T, right: T) => number,
++  ) =>
++    groups.toSorted((left, right) => {
++      const a = read(left);
++      const b = read(right);
++      if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
++      return direction * compare(a, b);
++    });
++  switch (sort) {
++    case "cost-desc":
++    case "cost-asc":
++      return missingLast(
++        (group) => group.costUsd,
++        (left, right) => left - right,
++      );
++    case "date-desc":
++    case "date-asc":
++      return missingLast(
++        (group) => {
++          const at = Date.parse(group.lastActivityAt ?? "");
++          return Number.isNaN(at) ? null : at;
++        },
++        (left, right) => left - right,
++      );
++    case "name-asc":
++    case "name-desc": {
++      const names = new Intl.Collator(locale, { numeric: true, sensitivity: "base" });
++      return missingLast((group) => group.title.trim() || null, names.compare);
++    }
++  }
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowRunProgress.tsx b/apps/web/src/components/workflows/WorkflowRunProgress.tsx
 index 92ff5c1058..9f45ff4a7e 100644
@@ -9603,19 +13099,51 @@ index 7d4ec66479..356771cee4 100644
  
  export interface DesktopPreviewFindResultEvent {
 diff --git a/packages/contracts/src/usage.ts b/packages/contracts/src/usage.ts
-index a1c3c0ba47..b60db7bcad 100644
+index a1c3c0ba47..fe3c3fb43c 100644
 --- a/packages/contracts/src/usage.ts
 +++ b/packages/contracts/src/usage.ts
-@@ -200,6 +200,8 @@ export const WorkUsageInput = Schema.Struct({
+@@ -4,6 +4,7 @@ import {
+   ForwardCompatibleArray,
+   NonBlankString,
+   NonNegativeInt,
++  PositiveInt,
+   TrimmedNonEmptyString,
+ } from "./baseSchemas.ts";
+ import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+@@ -189,19 +190,30 @@ export const UsageSummary = Schema.Struct({
+ });
+ export type UsageSummary = typeof UsageSummary.Type;
+ 
++export const WorkUsagePeriod = Schema.Literals(["day", "week", "month", "year"]);
++export type WorkUsagePeriod = typeof WorkUsagePeriod.Type;
++
+ /**
+- * Usage T3 recorded for its own turns, grouped by thread or project. Turns from before
++ * Usage T3 recorded for its own turns, grouped by project, thread or question. Turns from before
+  * T3 kept per-turn token counts, or from agents that do not report them, are counted
+  * as unrecorded rather than estimated.
+  */
+ export const WorkUsageInput = Schema.Struct({
+-  groupBy: Schema.Literals(["thread", "project"]),
++  /** `question` needs a `threadId`: one group per message the thread ran, newest first. */
++  groupBy: Schema.Literals(["thread", "project", "question"]),
+   projectId: Schema.optional(TrimmedNonEmptyString),
    threadId: Schema.optional(TrimmedNonEmptyString),
    /** ISO time; turns that started earlier are left out. */
    sinceTime: Schema.optional(TrimmedNonEmptyString),
-+  /** ISO time that ends the window for work time. Absent means now. */
++  /** ISO time that ends the window; turns that start then or later are left out. Absent means now. */
 +  untilTime: Schema.optional(TrimmedNonEmptyString),
    /** Provider driver kinds to count. Absent counts every provider. */
    drivers: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
++  /** Splits each project or thread into calendar periods of `timeZone`, newest first. */
++  period: Schema.optional(WorkUsagePeriod),
++  timeZone: Schema.optional(TrimmedNonEmptyString),
++  /** How many of the newest questions to return. */
++  limit: Schema.optional(PositiveInt),
  });
-@@ -216,6 +218,18 @@ export const WorkUsageModel = Schema.Struct({
+ export type WorkUsageInput = typeof WorkUsageInput.Type;
+ 
+@@ -216,6 +228,18 @@ export const WorkUsageModel = Schema.Struct({
  });
  export type WorkUsageModel = typeof WorkUsageModel.Type;
  
@@ -9634,21 +13162,28 @@ index a1c3c0ba47..b60db7bcad 100644
  export const WorkUsageGroup = Schema.Struct({
    id: TrimmedNonEmptyString,
    title: Schema.String,
-@@ -227,6 +241,8 @@ export const WorkUsageGroup = Schema.Struct({
+@@ -227,6 +251,13 @@ export const WorkUsageGroup = Schema.Struct({
    partialTurns: NonNegativeInt,
    /** Turns with no token counts at all. */
    unrecordedTurns: NonNegativeInt,
 +  /** Absent from older servers. */
 +  time: Schema.optional(WorkTimeTotals),
++  /** First and last local day of a period group, cut to the window. `id` stays the project's. */
++  periodStart: Schema.optional(UsageDay),
++  periodEnd: Schema.optional(UsageDay),
++  /** Who sent a question group's message. */
++  askedBy: Schema.optional(Schema.Literals(["user", "agent", "schedule"])),
  });
  export type WorkUsageGroup = typeof WorkUsageGroup.Type;
  
-@@ -234,6 +250,8 @@ export const WorkUsageReport = Schema.Struct({
+@@ -234,6 +265,10 @@ export const WorkUsageReport = Schema.Struct({
    readAt: Schema.String,
    groups: ForwardCompatibleArray(WorkUsageGroup),
    pricing: UsagePricing,
 +  /** Absent from older servers. Unions the groups, so it can be less than their sum. */
 +  time: Schema.optional(WorkTimeTotals),
++  /** All questions in the window, when `limit` cut the list. */
++  totalGroups: Schema.optional(NonNegativeInt),
  });
  export type WorkUsageReport = typeof WorkUsageReport.Type;
  

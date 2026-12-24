@@ -4,7 +4,7 @@ What Brew & Build adds to the [T3 Code](https://github.com/pingdotgg/t3code) app
 
 ## All features in one place
 
-Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 14 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 15 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
 
 <!-- features:start -->
 | Feature | What it does | Where |
@@ -21,6 +21,7 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Cost by project](#cost-by-project) | Tokens and cost per project and thread. | Usage → Cost → Project |
 | [More accounts and models](#more-accounts-and-models) | Add a second account without signing out. | Settings → Providers |
 | [Tools](#tools) | Add MCP servers for your agents to use. | Settings → Tools |
+| [Skills](#skills) | Find your agents' skills, switch them off. | Settings → Tools |
 | [Draft & Malt theme](#draft--malt-theme) | Warm light and dark, one-click switch. | Settings → Appearance |
 | [Updates in the app](#updates-in-the-app) | You choose when to restart. | Settings → About |
 <!-- features:end -->
@@ -130,6 +131,12 @@ Good to know:
 
 A thread can look busy while no turn is running, for example while it waits on background tests. So that you are not moved by surprise, `Ctrl+Enter` sends and **stays** while background work is running, while a queue is on hold, and for two seconds after a turn ends. A note says when that happened (a dictated message stays without one). You can change or unassign these keys under **Settings → Keybindings**; the cheat sheet shows the keys you have.
 
+### Quote a Thought
+
+When the AI shows a **Thought** block, open it and select some text. **Cite** adds the quote to your message, and **Ask in side chat** opens a side chat about it. Clicking a quote taken from a Thought tells you where it came from; it does not jump there.
+
+<img src="images/thought-cite.png" alt="Selected text in a Thought block with the Cite and Ask in side chat buttons" width="560">
+
 ## Auto-Guard
 
 Auto-Guard pauses work that no person started, such as scheduled tasks, messages from other agents, and `/goal` loops, when either:
@@ -159,11 +166,34 @@ In the model picker, **Antigravity Orchestrator** is marked **High usage**, beca
 
 ## Cost by project
 
-Open **Usage**, choose **Cost** or **Tokens**, then set **Breakdown** to **Project**. It shows tokens and estimated cost for each project, then each thread and model inside it, and follows the time range and provider filters.
+Open **Usage**, choose **Cost** or **Tokens**, then set **Breakdown** to **Project**. It shows tokens, agent runtime and estimated cost for each project, then each thread and model inside it, and follows the time range and provider filters. Sort projects and threads by cost, date or name, in either direction.
 
-<img src="images/usage-projects.png" alt="Cost by project and thread" width="640">
+<img src="images/usage-projects.png" alt="Projects with tokens, agent runtime and cost, one opened to show its threads" width="640">
 
 It counts work run in Brew & Build threads only, so it can total less than your provider reports. A **+** after a cost means the real figure is higher: subagent work, some providers, and older turns have no token counts, and a model with no known price is not counted. Costs are estimates, not a bill.
+
+**Agent runtime** is how long agents worked, without the time they waited for you. Runs that overlap count once per project. Open a row to see **Active time**, your own time at work, and **Session span**, from first to last activity.
+
+### Cost per question
+
+Open a thread to see each message it ran, newest first, 50 at a time. Every row has the start of the message, its tokens, runtime, cost and **Share**, which is its part of the Project table's total for the chosen time range and filters.
+
+- **Sent by an agent** and **Scheduled** mark messages you did not type.
+- **at least** before a cost means only part of the tokens were reported. **Not reported** means none were.
+
+<img src="images/usage-questions.png" alt="Questions inside a thread with tokens, runtime, cost and share" width="640">
+
+### Days, weeks, months and years
+
+Change **By thread** to **By day**, **By week**, **By month** or **By year**, then open a project to see its periods. Weeks start on Monday. For a longer look, choose **1 year** or **All time** at the top.
+
+The Project list keeps everything recorded in Brew & Build threads. The totals and chart at the top come from your agents' own logs, which are read up to 92 days back, so on long ranges the two can differ.
+
+### Export to a spreadsheet
+
+**Export all** saves every project. **Export project**, inside an opened project, saves that one. Pick day, week, month or year, and you get a CSV file for Excel or another spreadsheet app. It follows the time range and provider filters.
+
+The `row_type` column keeps sums right: `model` rows hold tokens and cost, and one `time` row per project and period holds active time and agent runtime. The cost cell is empty when a model has no known price.
 
 ## More accounts and models
 
@@ -207,6 +237,34 @@ You can use models from OpenRouter, DeepSeek or Google AI Studio with your own k
 ## Tools
 
 **Settings → Tools** is where you add MCP servers, which give your agents extra tools. You can add one yourself or bring in one that your agents already use, and see any that failed to start. Signing in to a server from this page needs the **MCP gateway**, which you turn on in **Settings → Labs**.
+
+## Skills
+
+**Settings → Tools → Skills** lists the skills your agents can find for a project. Search by name, or filter by provider and source. Open a row to read the full description, see where the skill is stored, open its folder or `SKILL.md`, or copy the path. **Rescan** looks again after you add one.
+
+<img src="images/skills.png" alt="The skills list with one skill opened" width="640">
+
+- The switch turns a skill off for Claude, Codex and OpenCode, in every project. It covers every skill with that name.
+- **Always on** marks skills that cannot be switched off here, such as Antigravity skills and Claude plugin skills.
+- A skill you switch off can still show in the `$` picker, and a running thread may keep it until you start a new one.
+- Nothing is deleted from this page.
+
+## Connect your phone
+
+Use Brew & Build from your phone while it runs on your PC. You do not need T3 Connect or an extra account. Both devices must be on the same Wi-Fi, or both on [Tailscale](https://tailscale.com).
+
+1. On the PC, open **Settings → Sharing & access** and turn on **Network access**. Choose **Restart and enable**. A restart stops running tasks, so finish those first.
+2. Under **Authorized clients**, choose **Create link**, then **Create link** again in the window that opens. For Tailscale, pick the **Tailscale IP** address. A QR code appears. It stops working after about 5 minutes and can be used once.
+3. On the phone, do one of these:
+   - **Phone browser:** scan the QR code with the camera, or open the full link.
+   - **T3 Code app for Android:** on **Add environment**, scan the QR code, or type the address and code.
+
+Good to know:
+
+- **Use a network you trust.** Anyone who opens the link before you do gets access to your agents. Remove devices you no longer use under **Authorized clients**.
+- **Nothing loads?** Windows Firewall may be blocking the app, or the PC may be asleep. The port is usually `3773`, but it can change when T3 Code is running too. Create a new link to see the current address.
+- **The Android app says this PC is already saved?** This happens when Brew & Build copied your T3 Code data before 1.6.0, because both apps then share one ID. Remove the old PC from the phone, then pair again. Do not use **Add route**, which mixes the two apps.
+- We tested pairing and the sign-in steps on a PC, not with every phone. The Android app is made by T3 Tools, not by us.
 
 ## Draft & Malt theme
 

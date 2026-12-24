@@ -4,6 +4,25 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.6.0 (2026-12-24)
+
+### Added
+- **Cost per question.** Open a thread in **Usage > Project** to see each message it ran, newest first, with its tokens, runtime, cost and share of the table's total. Messages sent by another agent or a schedule are marked.
+- **Usage by day, week, month or year.** Split each project by period, and look back over **1 year** or **All time**.
+- **CSV export.** Save one project or all of them, by day, week, month or year, and open the file in Excel or another spreadsheet app.
+- **Agent runtime beside Cost.** Each project and thread shows how long its agents worked. Runs that overlap count once per project.
+- **Sorting for projects and threads.** Sort by cost, date or name, in either direction.
+- **Quote a Thought.** Select text in an AI **Thought** block, then choose **Cite** to add it to your message or **Ask in side chat** to ask about it.
+- **Skills list.** **Settings > Tools > Skills** shows the skills your agents can find. Search and filter them, read the full description, open the folder, and switch a skill off where the agent allows it. It is in `Ctrl+K` too.
+- **Guide: connect your phone.** [Features](docs/features.md#connect-your-phone) explains how to pair a phone over your own Wi-Fi or Tailscale, without T3 Connect.
+
+### Changed
+- **Long time ranges say what they cover.** The totals at the top of Usage come from your agents' logs and reach back up to 92 days. The Project list keeps everything recorded in Brew & Build threads. A note on the page says so.
+
+### Fixed
+- **Tailscale HTTPS pairing links open the app.** In a browser they led to a page that does not exist.
+- **New installs get their own machine ID** when they copy T3 Code data, so a phone can save both apps. Existing installs keep the ID they have. If your phone says this PC is already saved, see [Connect your phone](docs/features.md#connect-your-phone).
+
 ## 1.5.0 (2026-12-23)
 
 ### Added
