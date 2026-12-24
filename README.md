@@ -118,6 +118,7 @@ Also included:
 - [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
 - [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
+- [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account.
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 - [Skills](docs/features.md#skills): see every skill your agents can find, edit your own, and switch off or remove the ones you do not need.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.
@@ -127,7 +128,7 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 
 ## Privacy
 
-Brew & Build sends no usage analytics. The app still talks to the AI providers you sign in to, checks GitHub for updates and for the list of available models, and asks Google for the icons of websites linked in your threads.
+Brew & Build sends no usage analytics. The app still talks to the AI providers you sign in to, checks GitHub for updates and for the list of available models, and asks Google for the icons of websites linked in your threads. If you open Gemini App, it loads Google's Gemini website, and what you type there goes to Google.
 
 ## Documentation
 

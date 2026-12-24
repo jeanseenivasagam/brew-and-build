@@ -1405,8 +1405,370 @@ index 8b11918b68..3b848c388b 100644
    checkSystemPermission: (pane: string) =>
      ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
    appleSpeech: {
+diff --git a/apps/desktop/src/preview/BrowserSession.test.ts b/apps/desktop/src/preview/BrowserSession.test.ts
+index 7997ec1519..7074060c5e 100644
+--- a/apps/desktop/src/preview/BrowserSession.test.ts
++++ b/apps/desktop/src/preview/BrowserSession.test.ts
+@@ -217,6 +217,17 @@ describe("BrowserSession", () => {
+     }).pipe(Effect.provide(layer)),
+   );
+ 
++  // A new name would sign everyone out of Gemini App.
++  it.effect("gives Gemini App a persistent partition of its own", () =>
++    Effect.gen(function* () {
++      const browserSessions = yield* BrowserSession.BrowserSession;
++      assert.strictEqual(
++        yield* browserSessions.getPartition("gemini-app"),
++        "persist:t3code-preview-c690ce53e73c82993a6b",
++      );
++    }).pipe(Effect.provide(layer)),
++  );
++
+   it.effect("keeps legacy defaults disjoint from nondefault profile partitions", () =>
+     Effect.gen(function* () {
+       const browserSessions = yield* BrowserSession.BrowserSession;
+diff --git a/apps/desktop/src/preview/GeminiGuest.test.ts b/apps/desktop/src/preview/GeminiGuest.test.ts
+new file mode 100644
+index 0000000000..1017a4695c
+--- /dev/null
++++ b/apps/desktop/src/preview/GeminiGuest.test.ts
+@@ -0,0 +1,168 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- Electron's app object does not exist outside Electron; the guest logic runs whole.
++import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
++import type { WebContents, WebPreferences } from "electron";
++import { describe, expect, it, vi } from "vite-plus/test";
++
++vi.mock("electron", async (importOriginal) => ({
++  ...(await importOriginal<typeof import("electron")>()),
++  app: { getPath: () => "", on: () => {} },
++}));
++
++import { attachGeminiGuest, geminiLinkTarget, isolateGeminiGuest } from "./GeminiGuest.ts";
++
++const GEMINI = "https://gemini.google.com/app/abc";
++
++function makeGuest(pageUrl = GEMINI) {
++  const listeners = new Map<string, (...args: unknown[]) => void>();
++  let openHandler: (details: { url: string; disposition: string }) => { action: string } = () => ({
++    action: "unset",
++  });
++  const host = { isDestroyed: () => false, focus: vi.fn(), send: vi.fn() };
++  const contents = {
++    hostWebContents: host,
++    getURL: () => pageUrl,
++    loadURL: vi.fn(async () => undefined),
++    reload: vi.fn(),
++    setIgnoreMenuShortcuts: vi.fn(),
++    navigationHistory: { goBack: vi.fn(), goForward: vi.fn() },
++    setWindowOpenHandler: (handler: typeof openHandler) => {
++      openHandler = handler;
++    },
++    on: (name: string, listener: (...args: unknown[]) => void) => listeners.set(name, listener),
++  };
++  const openInSystemBrowser = vi.fn();
++  attachGeminiGuest(contents as unknown as WebContents, {
++    platform: "win32",
++    openInSystemBrowser,
++    forwardedShortcuts: () =>
++      (
++        [
++          ["commandPalette.toggle", "mod+k"],
++          ["sidebar.toggle", "mod+b"],
++          ["preview.find", "mod+f"],
++          // A custom binding on an editing key must not win over editing.
++          ["rightPanel.toggle", "mod+z"],
++        ] as const
++      ).map(([command, keys]) => ({ command, shortcut: parseKeybindingShortcut(keys)! })),
++  });
++  return {
++    host,
++    contents,
++    openInSystemBrowser,
++    open: (url: string, disposition = "foreground-tab") => openHandler({ url, disposition }),
++    emit: (name: string, ...args: unknown[]) => listeners.get(name)?.(...args),
++  };
++}
++
++describe("isolateGeminiGuest", () => {
++  it("takes the app preload and its arguments away from Gemini only", () => {
++    const gemini: WebPreferences = { preload: "/app/preload.cjs", additionalArguments: ["--a"] };
++    expect(isolateGeminiGuest(gemini, "sandbox=true,geminiApp=true")).toBe(true);
++    expect(gemini).toEqual({});
++
++    for (const mark of [undefined, "sandbox=true", "geminiApp=false"]) {
++      const browser: WebPreferences = { preload: "/app/preload.cjs" };
++      expect(isolateGeminiGuest(browser, mark)).toBe(false);
++      expect(browser.preload).toBe("/app/preload.cjs");
++    }
++  });
++});
++
++describe("geminiLinkTarget", () => {
++  it.each([
++    ["https://gemini.google.com/app/def", "stay"],
++    ["https://accounts.google.com/ServiceLogin", "stay"],
++    ["https://consent.google.com/ml", "stay"],
++    ["https://www.google.com/url?q=https://example.com", "system"],
++    ["https://docs.google.com/document/d/1", "system"],
++    ["https://gemini.google.com.example.com/", "system"],
++    ["http://gemini.google.com/", "system"],
++    ["mailto:a@example.com", "other"],
++    ["file:///C:/Windows", "other"],
++    ["javascript:alert(1)", "other"],
++    ["about:blank", "other"],
++  ])("from Gemini, %s goes to %s", (url, target) => {
++    expect(geminiLinkTarget(url, GEMINI)).toBe(target);
++  });
++
++  it("lets sign-in pass through a company's own sign-in site", () => {
++    const page = "https://accounts.google.com/v3/signin/identifier";
++    expect(geminiLinkTarget("https://login.example.com/saml", page)).toBe("stay");
++  });
++});
++
++describe("attachGeminiGuest", () => {
++  it("opens outside links in the system browser and keeps the page on Gemini", () => {
++    const guest = makeGuest();
++    expect(guest.open("https://example.com/")).toEqual({ action: "deny" });
++    const preventDefault = vi.fn();
++    guest.emit("will-navigate", { url: "https://example.org/", preventDefault });
++    expect(preventDefault).toHaveBeenCalledTimes(1);
++    expect(guest.openInSystemBrowser.mock.calls).toEqual([
++      ["https://example.com/"],
++      ["https://example.org/"],
++    ]);
++    expect(guest.contents.loadURL).not.toHaveBeenCalled();
++  });
++
++  it("keeps Gemini links in the pane, allows Google popups and drops the rest", () => {
++    const guest = makeGuest();
++    expect(guest.open("https://gemini.google.com/gems")).toEqual({ action: "deny" });
++    expect(guest.contents.loadURL).toHaveBeenCalledWith("https://gemini.google.com/gems");
++    expect(guest.open("https://accounts.google.com/o/oauth2", "new-window").action).toBe("allow");
++    expect(guest.open("https://example.com/", "new-window")).toEqual({ action: "deny" });
++    expect(guest.open("file:///C:/Windows")).toEqual({ action: "deny" });
++    expect(guest.openInSystemBrowser.mock.calls).toEqual([["https://example.com/"]]);
++  });
++
++  it("gives paste to the app menu, keeps other menu keys out and reloads itself on Ctrl+R", () => {
++    const guest = makeGuest();
++    const press = (key: string) => {
++      const preventDefault = vi.fn();
++      guest.emit(
++        "before-input-event",
++        { preventDefault },
++        { type: "keyDown", key, code: `Key${key.toUpperCase()}`, control: true },
++      );
++      return preventDefault;
++    };
++    press("v");
++    expect(guest.contents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(false);
++    expect(press("r")).toHaveBeenCalledTimes(1);
++    expect(guest.contents.setIgnoreMenuShortcuts).toHaveBeenLastCalledWith(true);
++    expect(guest.contents.reload).toHaveBeenCalledTimes(1);
++  });
++
++  it("sends app shortcuts to the app and leaves editing keys and find to the page", () => {
++    const guest = makeGuest();
++    const press = (key: string, extra: object = {}) => {
++      const preventDefault = vi.fn();
++      guest.emit(
++        "before-input-event",
++        { preventDefault },
++        {
++          type: "keyDown",
++          key,
++          code: `Key${key.toUpperCase()}`,
++          control: true,
++          meta: false,
++          shift: false,
++          alt: false,
++          ...extra,
++        },
++      );
++      return preventDefault.mock.calls.length > 0;
++    };
++    expect(press("k")).toBe(true);
++    expect(guest.host.send.mock.calls).toEqual([["desktop:menu-action", "commandPalette.toggle"]]);
++    expect(guest.host.focus).toHaveBeenCalledTimes(1);
++    expect(press("k", { isAutoRepeat: true })).toBe(true);
++    expect(guest.host.send).toHaveBeenCalledTimes(1);
++    expect(press("b")).toBe(true);
++    expect(guest.host.focus).toHaveBeenCalledTimes(1);
++    guest.host.send.mockClear();
++    for (const key of ["c", "v", "x", "z", "a", "f"]) expect(press(key), key).toBe(false);
++    expect(press("k", { control: false })).toBe(false);
++    expect(guest.host.send).not.toHaveBeenCalled();
++  });
++});
+diff --git a/apps/desktop/src/preview/GeminiGuest.ts b/apps/desktop/src/preview/GeminiGuest.ts
+new file mode 100644
+index 0000000000..42473b45e8
+--- /dev/null
++++ b/apps/desktop/src/preview/GeminiGuest.ts
+@@ -0,0 +1,160 @@
++import type { PreviewForwardedShortcut } from "@t3tools/contracts";
++import { matchesKeybindingShortcut } from "@t3tools/shared/keybindings";
++import type { Input, WebContents, WebPreferences } from "electron";
++
++import { MENU_ACTION_CHANNEL } from "../ipc/channels.ts";
++
++import {
++  isPreviewEditingShortcut,
++  isPreviewRefreshShortcut,
++  POPUP_WINDOW_OPTIONS,
++} from "./Manager.ts";
++
++const GEMINI_HOST = "gemini.google.com";
++/** Google pages that sign-in and consent pass through on the way back to Gemini. */
++const GOOGLE_SIGN_IN_HOSTS: ReadonlySet<string> = new Set([
++  "accounts.google.com",
++  "consent.google.com",
++]);
++
++/** Commands that need the keyboard back in the app, as in Browser. */
++const APP_FOCUS_COMMANDS: ReadonlySet<PreviewForwardedShortcut["command"]> = new Set([
++  "commandPalette.toggle",
++  "workspace.focusNext",
++  "workspace.focusPrevious",
++  "thread.copyReference",
++]);
++
++/**
++ * Set in the element's `webpreferences`. The partition cannot tell a Gemini guest apart, because it
++ * may share Browser's. The mark only removes access, so a page gains nothing by carrying it.
++ */
++const isGeminiGuest = (webpreferences: string | undefined): boolean =>
++  webpreferences?.split(",").some((entry) => entry.trim() === "geminiApp=true") ?? false;
++
++/** Gemini is a plain web page: no app preload, so no app IPC and no page helpers. */
++export function isolateGeminiGuest(
++  webPreferences: WebPreferences,
++  webpreferences: string | undefined,
++): boolean {
++  if (!isGeminiGuest(webpreferences)) return false;
++  delete webPreferences.preload;
++  delete webPreferences.additionalArguments;
++  return true;
++}
++
++/**
++ * Where a link goes: Gemini and Google sign-in stay, other web pages open in the system browser.
++ * Once the page has left Gemini it is mid sign-in, which can pass through a company's own site.
++ */
++export function geminiLinkTarget(url: string, pageUrl: string): "stay" | "system" | "other" {
++  const target = URL.parse(url);
++  if (target?.protocol !== "https:" && target?.protocol !== "http:") return "other";
++  if (URL.parse(pageUrl)?.hostname !== GEMINI_HOST) return "stay";
++  if (target.protocol !== "https:") return "system";
++  return target.hostname === GEMINI_HOST || GOOGLE_SIGN_IN_HOSTS.has(target.hostname)
++    ? "stay"
++    : "system";
++}
++
++/** Browser's app shortcuts, without its own page commands and never a text editing key. */
++function findAppCommand(
++  input: Input,
++  shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
++  platform: NodeJS.Platform,
++): PreviewForwardedShortcut["command"] | undefined {
++  if (input.type !== "keyDown" || input.isComposing) return undefined;
++  if (isPreviewEditingShortcut(input, platform)) return undefined;
++  // AltGr types characters on many keyboards and reports itself as Ctrl+Alt.
++  const typesWithAltGr =
++    platform !== "darwin" &&
++    input.control &&
++    input.alt &&
++    /^(?:[^a-zA-Z0-9]|Dead)$/u.test(input.key);
++  if (typesWithAltGr) return undefined;
++  const keys = {
++    key: input.key,
++    code: input.code,
++    metaKey: input.meta,
++    ctrlKey: input.control,
++    shiftKey: input.shift,
++    altKey: input.alt,
++  };
++  return shortcuts.find(
++    ({ command, shortcut }) =>
++      !command.startsWith("preview.") &&
++      matchesKeybindingShortcut(keys, shortcut, platform === "darwin" ? "MacIntel" : platform),
++  )?.command;
++}
++
++export function attachGeminiGuest(
++  contents: WebContents,
++  options: {
++    readonly platform: NodeJS.Platform;
++    readonly openInSystemBrowser: (url: string) => void;
++    readonly forwardedShortcuts: () => ReadonlyArray<PreviewForwardedShortcut>;
++  },
++): void {
++  const { platform, openInSystemBrowser, forwardedShortcuts } = options;
++  const syncMenuShortcuts = (target: WebContents, input: Input) => {
++    if (input.type !== "keyDown") return;
++    // Copy and paste go through the app menu; its other keys, like Reload, would hit the app.
++    target.setIgnoreMenuShortcuts(!isPreviewEditingShortcut(input, platform));
++  };
++
++  contents.setWindowOpenHandler(({ url, disposition }) => {
++    const target = geminiLinkTarget(url, contents.getURL());
++    if (target === "system") openInSystemBrowser(url);
++    if (target !== "stay") return { action: "deny" };
++    // Connecting a Google app signs in through a popup that reports back to the page.
++    if (disposition === "new-window") {
++      return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
++    }
++    void contents.loadURL(url).catch(() => {});
++    return { action: "deny" };
++  });
++  contents.on("did-create-window", (popup) => {
++    popup.webContents.setIgnoreMenuShortcuts(true);
++    popup.webContents.setWindowOpenHandler(({ url }) => {
++      if (geminiLinkTarget(url, `https://${GEMINI_HOST}/`) === "system") openInSystemBrowser(url);
++      return { action: "deny" };
++    });
++    popup.webContents.on("before-input-event", (_event, input) =>
++      syncMenuShortcuts(popup.webContents, input),
++    );
++  });
++  contents.on("will-navigate", (event) => {
++    if (geminiLinkTarget(event.url, contents.getURL()) !== "system") return;
++    event.preventDefault();
++    openInSystemBrowser(event.url);
++  });
++  // Electron has no "leave this page?" prompt: without this, New chat and Reload do nothing.
++  contents.on("will-prevent-unload", (event) => event.preventDefault());
++
++  contents.setIgnoreMenuShortcuts(true);
++  contents.on("before-input-event", (event, input) => {
++    syncMenuShortcuts(contents, input);
++    const host = contents.hostWebContents;
++    const command = findAppCommand(input, forwardedShortcuts(), platform);
++    if (command && host && !host.isDestroyed()) {
++      event.preventDefault();
++      if (input.isAutoRepeat) return;
++      if (APP_FOCUS_COMMANDS.has(command)) host.focus();
++      host.send(MENU_ACTION_CHANNEL, command);
++      return;
++    }
++    if (!isPreviewRefreshShortcut(input, platform)) return;
++    event.preventDefault();
++    contents.reload();
++  });
++  // Chromium would otherwise move the app itself back or forward.
++  contents.on("before-mouse-event", (event, mouse) => {
++    const button: string | undefined = mouse.button;
++    if (button !== "back" && button !== "forward") return;
++    if (mouse.type !== "mouseDown" && mouse.type !== "mouseUp") return;
++    event.preventDefault();
++    if (mouse.type !== "mouseUp") return;
++    if (button === "back") contents.navigationHistory.goBack();
++    else contents.navigationHistory.goForward();
++  });
++}
 diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
-index 7ebb59e169..45991d4f4f 100644
+index 7ebb59e169..fcc8d73e64 100644
 --- a/apps/desktop/src/preview/Manager.test.ts
 +++ b/apps/desktop/src/preview/Manager.test.ts
 @@ -8,6 +8,7 @@ import type {
@@ -1417,7 +1779,22 @@ index 7ebb59e169..45991d4f4f 100644
  } from "@t3tools/contracts";
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
-@@ -1168,6 +1169,12 @@ describe("PreviewManager", () => {
+@@ -852,6 +853,14 @@ describe("PreviewManager", () => {
+         expect(send).toHaveBeenCalledTimes(2);
+         send.mockClear();
+         focus.mockClear();
++        const palette = {
++          command: "commandPalette.toggle",
++          shortcut: parseKeybindingShortcut("mod+k")!,
++        } as const;
++        yield* manager.setForwardedShortcuts([palette]);
++        beforeInput({ preventDefault } as never, { ...key, key: "k", shift: false } as never);
++        expect(send).not.toHaveBeenCalled();
++        expect(manager.getForwardedShortcuts()).toEqual([palette]);
+         yield* manager.setForwardedShortcuts([
+           { command: "thread.copyReference", shortcut: parseKeybindingShortcut("mod+shift+c")! },
+         ]);
+@@ -1168,6 +1177,12 @@ describe("PreviewManager", () => {
          expect(showMessageBoxSync).toHaveBeenCalledTimes(1);
          expect(stayEvent.preventDefault).not.toHaveBeenCalled();
  
@@ -1430,7 +1807,7 @@ index 7ebb59e169..45991d4f4f 100644
          preview.loadURL.mockRejectedValueOnce(
            loadError(-105, "ERR_NAME_NOT_RESOLVED", "https://missing.invalid/"),
          );
-@@ -1185,6 +1192,73 @@ describe("PreviewManager", () => {
+@@ -1185,6 +1200,73 @@ describe("PreviewManager", () => {
      ),
    );
  
@@ -1505,13 +1882,15 @@ index 7ebb59e169..45991d4f4f 100644
      withManager((manager) =>
        Effect.gen(function* () {
 diff --git a/apps/desktop/src/preview/Manager.ts b/apps/desktop/src/preview/Manager.ts
-index 7d57d08a56..b72779a3ff 100644
+index 7d57d08a56..5bfdc15ea1 100644
 --- a/apps/desktop/src/preview/Manager.ts
 +++ b/apps/desktop/src/preview/Manager.ts
-@@ -501,6 +501,7 @@ const IN_PLACE_DENIED_PROTOCOLS = new Set([
+@@ -500,7 +500,8 @@ const IN_PLACE_DENIED_PROTOCOLS = new Set([
+ ]);
  
  /** Popups bypass will-attach-webview hardening, so they are isolated and sandboxed here. */
- const POPUP_WINDOW_OPTIONS = {
+-const POPUP_WINDOW_OPTIONS = {
++export const POPUP_WINDOW_OPTIONS = {
 +  autoHideMenuBar: true,
    webPreferences: {
      contextIsolation: true,
@@ -1546,7 +1925,39 @@ index 7d57d08a56..b72779a3ff 100644
  /**
   * OAuth needs a surviving popup opener. `blob:`, app links (behind the session's `openExternal`
   * prompt) and form POSTs stay in place.
-@@ -1334,6 +1358,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -528,7 +552,10 @@ export const previewWindowOpenAction = (details: {
+     : "navigate";
+ };
+ 
+-const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean =>
++export const isPreviewRefreshShortcut = (
++  input: Electron.Input,
++  platform: NodeJS.Platform,
++): boolean =>
+   input.type === "keyDown" &&
+   (platform === "darwin" ? input.meta && !input.control : input.control && !input.meta) &&
+   !input.shift &&
+@@ -543,7 +570,10 @@ const isPreviewRefreshShortcut = (input: Electron.Input, platform: NodeJS.Platfo
+     altKey: input.alt,
+   }).has("r");
+ 
+-const isPreviewEditingShortcut = (input: Electron.Input, platform: NodeJS.Platform): boolean => {
++export const isPreviewEditingShortcut = (
++  input: Electron.Input,
++  platform: NodeJS.Platform,
++): boolean => {
+   const isMac = platform === "darwin";
+   if (isMac ? !input.meta || input.control : !input.control || input.meta) return false;
+ 
+@@ -640,6 +670,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     );
+ 
+   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
++  let appShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
+   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
+   const annotationSendEnabled = new Map<string, boolean>();
+   const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
+@@ -1334,6 +1365,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      });
      const sync = () => runFork(syncState(true));
      const syncNavigation = () => runFork(syncState(false, true));
@@ -1567,7 +1978,7 @@ index 7d57d08a56..b72779a3ff 100644
      const syncInPageNavigation = () => runFork(syncState(false));
      const restoreRecordingCursor = () =>
        runFork(
-@@ -1664,6 +1702,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1664,6 +1709,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      };
      // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
      const windowCreated = (window: Electron.BrowserWindow): void => {
@@ -1579,7 +1990,7 @@ index 7d57d08a56..b72779a3ff 100644
        window.webContents.setIgnoreMenuShortcuts(true);
        window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
        window.webContents.on("before-input-event", (_event, input) => {
-@@ -1761,6 +1804,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1761,6 +1811,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          wc.off("did-start-navigation", navigationStarted);
          wc.off("will-prevent-unload", unloadBlocked);
          wc.off("did-navigate", syncNavigation);
@@ -1587,7 +1998,7 @@ index 7d57d08a56..b72779a3ff 100644
          wc.off("did-navigate-in-page", syncInPageNavigation);
          wc.off("page-title-updated", sync);
          wc.off("page-favicon-updated", faviconUpdated as never);
-@@ -1785,6 +1829,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -1785,6 +1836,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
          wc.on("did-start-navigation", navigationStarted);
          wc.on("will-prevent-unload", unloadBlocked);
          wc.on("did-navigate", syncNavigation);
@@ -1595,7 +2006,7 @@ index 7d57d08a56..b72779a3ff 100644
          wc.on("did-navigate-in-page", syncInPageNavigation);
          wc.on("page-title-updated", sync);
          wc.on("page-favicon-updated", faviconUpdated as never);
-@@ -2336,9 +2381,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+@@ -2336,9 +2388,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
      yield* attemptPromise({ operation: "navigate.loadURL", tabId, webContentsId: wc.id }, () =>
        wc.loadURL(url),
      ).pipe(
@@ -1610,6 +2021,35 @@ index 7d57d08a56..b72779a3ff 100644
          () => Effect.void,
        ),
      );
+@@ -3973,8 +4028,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
+     setMainWindow,
+     setForwardedShortcuts: (shortcuts: ReadonlyArray<PreviewForwardedShortcut>) =>
+       Effect.sync(() => {
+-        forwardedShortcuts = shortcuts;
++        appShortcuts = shortcuts;
++        // Web pages keep the palette's key; only Gemini App forwards it.
++        forwardedShortcuts = shortcuts.filter(({ command }) => command !== "commandPalette.toggle");
+       }),
++    getForwardedShortcuts: () => appShortcuts,
+     startRecording,
+     closePictureInPicture,
+     stopFindInPage,
+@@ -4160,6 +4218,7 @@ export class PreviewManager extends Context.Service<
+     readonly setForwardedShortcuts: (
+       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
+     ) => Effect.Effect<void>;
++    readonly getForwardedShortcuts: () => ReadonlyArray<PreviewForwardedShortcut>;
+     readonly getBrowserSession: (
+       scope?: string,
+       persistent?: boolean,
+@@ -4335,6 +4394,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
+   return PreviewManager.of({
+     setMainWindow: operations.setMainWindow,
+     setForwardedShortcuts: operations.setForwardedShortcuts,
++    getForwardedShortcuts: operations.getForwardedShortcuts,
+     getBrowserSession: Effect.fn("PreviewManager.getBrowserSession")(
+       function* (scope, persistent, namespace) {
+         const session = yield* browserSession
 diff --git a/apps/desktop/src/standaloneImport.test.ts b/apps/desktop/src/standaloneImport.test.ts
 new file mode 100644
 index 0000000000..c4883de958
@@ -2431,7 +2871,7 @@ index aa8f7ccedd..4a69b2f907 100644
        });
      }
 diff --git a/apps/desktop/src/window/DesktopWindow.test.ts b/apps/desktop/src/window/DesktopWindow.test.ts
-index f7a0cc1ed1..923b21e2fe 100644
+index f7a0cc1ed1..ad75648c3b 100644
 --- a/apps/desktop/src/window/DesktopWindow.test.ts
 +++ b/apps/desktop/src/window/DesktopWindow.test.ts
 @@ -86,7 +86,7 @@ function makeFakeBrowserWindow() {
@@ -2443,7 +2883,15 @@ index f7a0cc1ed1..923b21e2fe 100644
      getZoomLevel: vi.fn(() => zoomLevel),
      getZoomFactor: vi.fn(() => 1.2 ** zoomLevel),
      setZoomLevel: vi.fn((level: number) => {
-@@ -413,7 +413,7 @@ describe("DesktopWindow", () => {
+@@ -378,6 +378,7 @@ function layerTest(input: {
+           getBrowserSession: () => Effect.succeed({} as Electron.Session),
+           setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
+           prepareWebview: () => Effect.void,
++          getForwardedShortcuts: () => [],
+           isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
+           getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
+           reapplyZoom: () =>
+@@ -413,7 +414,7 @@ describe("DesktopWindow", () => {
    });
  
    it("rejects renderer navigations whose origin only serializes as null", () => {
@@ -2452,7 +2900,7 @@ index f7a0cc1ed1..923b21e2fe 100644
        assert.isTrue(
          DesktopWindow.isSameOriginRendererNavigation({
            applicationUrl,
-@@ -423,21 +423,21 @@ describe("DesktopWindow", () => {
+@@ -423,21 +424,21 @@ describe("DesktopWindow", () => {
        );
      }
      for (const navigationUrl of [
@@ -2481,7 +2929,52 @@ index f7a0cc1ed1..923b21e2fe 100644
            navigationUrl,
          }),
          navigationUrl,
-@@ -873,9 +873,9 @@ describe("DesktopWindow", () => {
+@@ -851,6 +852,44 @@ describe("DesktopWindow", () => {
+       }),
+   );
+ 
++  it.effect("gives a Gemini guest no preload, and the next Browser guest its own again", () =>
++    Effect.gen(function* () {
++      const fakeWindow = makeFakeBrowserWindow();
++      const layer = layerTest({
++        window: fakeWindow.window,
++        createCount: yield* Ref.make(0),
++        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
++        previewPasskeyBridgeEnabled: true,
++      });
++
++      yield* Effect.gen(function* () {
++        const desktopWindow = yield* DesktopWindow.DesktopWindow;
++        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
++
++        const willAttachWebview = fakeWindow.webContentsListeners.get("will-attach-webview");
++        if (!willAttachWebview) {
++          return yield* Effect.die("will-attach-webview listener was not registered");
++        }
++        const attach = (webpreferences: string) => {
++          const webPreferences: Electron.WebPreferences = { preload: "/repo/elsewhere/other.cjs" };
++          willAttachWebview({ preventDefault: () => {} }, webPreferences, {
++            partition: "persist:t3code-preview-test",
++            webpreferences,
++          });
++          return webPreferences;
++        };
++
++        const gemini = attach("sandbox=true,geminiApp=true");
++        assert.notProperty(gemini, "preload");
++        assert.notProperty(gemini, "additionalArguments");
++        assert.isTrue(gemini.sandbox);
++        assert.isTrue(gemini.contextIsolation);
++        assert.isFalse(gemini.nodeIntegration);
++        assert.include(attach("sandbox=true").preload, "preview-pick-preload.cjs");
++      }).pipe(Effect.provide(layer));
++    }),
++  );
++
+   it.effect("opens safe off-origin renderer navigations in the system browser", () =>
+     Effect.gen(function* () {
+       const fakeWindow = makeFakeBrowserWindow();
+@@ -873,9 +912,9 @@ describe("DesktopWindow", () => {
            return yield* Effect.die("will-navigate listener was not registered");
          }
          for (const [url, expectedPrevented] of [
@@ -2495,7 +2988,7 @@ index f7a0cc1ed1..923b21e2fe 100644
            const preventDefault = vi.fn();
            willNavigate({ preventDefault }, url);
 diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
-index d6fe65efe1..dcb94c9c42 100644
+index d6fe65efe1..b93ef293e0 100644
 --- a/apps/desktop/src/window/DesktopWindow.ts
 +++ b/apps/desktop/src/window/DesktopWindow.ts
 @@ -24,7 +24,6 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -2506,7 +2999,48 @@ index d6fe65efe1..dcb94c9c42 100644
  import * as ElectronMenu from "../electron/ElectronMenu.ts";
  import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
  import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
-@@ -1197,7 +1196,6 @@ export const make = Effect.gen(function* () {
+@@ -44,6 +43,7 @@ import {
+   PASSKEY_BRIDGE_ARGUMENT,
+   PRIMARY_PASTE_DISABLED_ARGUMENT,
+ } from "../preview/GuestProtocol.ts";
++import { attachGeminiGuest, isolateGeminiGuest } from "../preview/GeminiGuest.ts";
+ import { trackHostComposition } from "../preview/GuestInput.ts";
+ import * as PreviewManager from "../preview/Manager.ts";
+ import * as PreviewPasskeys from "../preview/Passkeys.ts";
+@@ -660,6 +660,8 @@ export const make = Effect.gen(function* () {
+     window.webContents.on("dom-ready", () => {
+       void trackHostComposition(window.webContents).catch(() => {});
+     });
++    // Attaching is synchronous, so this describes the guest that `did-attach-webview` hands over next.
++    let attachingGemini = false;
+     window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
+       if (
+         typeof params.partition !== "string" ||
+@@ -678,6 +680,8 @@ export const make = Effect.gen(function* () {
+       // Default mode keys zoom by host across the partition and resets it to app zoom on every
+       // cross-document commit; isolated keeps each tab's zoom on its own frame across navigations.
+       webPreferences.zoomMode = "isolated";
++      attachingGemini = isolateGeminiGuest(webPreferences, params.webpreferences);
++      if (attachingGemini) return;
+       if (previewPasskeys.bridgeEnabled) {
+         webPreferences.additionalArguments = [
+           ...(webPreferences.additionalArguments ?? []),
+@@ -814,6 +818,14 @@ export const make = Effect.gen(function* () {
+     installContextMenu(window, window.webContents);
+     window.webContents.on("did-attach-webview", (_event, contents) => {
+       installContextMenu(window, contents, true);
++      if (attachingGemini) {
++        attachGeminiGuest(contents, {
++          platform: environment.platform,
++          openInSystemBrowser: (url) => void openWebLink({ url }),
++          forwardedShortcuts: () => previewManager.getForwardedShortcuts(),
++        });
++        return;
++      }
+       void runPromise(previewManager.prepareWebview(contents));
+     });
+ 
+@@ -1197,7 +1209,6 @@ export const make = Effect.gen(function* () {
        )
          return;
        firstRevealComplete = true;
@@ -6613,6 +7147,26 @@ index 123ce1ee3f..7c5db6d1b1 100644
    it.effect(
      "queues a steering message until turn completion when the provider declines steering",
      () => {
+diff --git a/apps/web/src/AppRoot.tsx b/apps/web/src/AppRoot.tsx
+index 2c3f671ec0..dcb04e6b9a 100644
+--- a/apps/web/src/AppRoot.tsx
++++ b/apps/web/src/AppRoot.tsx
+@@ -15,6 +15,7 @@ import { useStableCallback } from "./hooks/useStableCallback";
+ import { appAtomRegistry } from "./rpc/atomRegistry";
+ 
+ import { ElectronBrowserHost } from "./browser/ElectronBrowserHost";
++import { GeminiWebviewHost } from "./components/gemini/GeminiWebviewHost";
+ import { QuitHoldOverlay } from "./components/QuitHoldOverlay";
+ import { I18nProvider } from "./i18n/I18nProvider";
+ import { AppAtomRegistryProvider } from "./rpc/atomRegistry";
+@@ -49,6 +50,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
+         <AppNotifications router={router} />
+         <RouterProvider router={router} />
+         <ElectronBrowserHost />
++        <GeminiWebviewHost />
+         <QuitHoldOverlay />
+       </AppAtomRegistryProvider>
+     </I18nProvider>
 diff --git a/apps/web/src/accountProfiles.test.ts b/apps/web/src/accountProfiles.test.ts
 index 8d3ac08d6e..4b226b6554 100644
 --- a/apps/web/src/accountProfiles.test.ts
@@ -6783,6 +7337,18 @@ index c9a54b21c7..29b682b1a3 100644
  
  const CLAUDE = ProviderDriverKind.make("claudeAgent");
  const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
+diff --git a/apps/web/src/closedViewStore.ts b/apps/web/src/closedViewStore.ts
+index a71e597a11..5dcefa29a6 100644
+--- a/apps/web/src/closedViewStore.ts
++++ b/apps/web/src/closedViewStore.ts
+@@ -66,6 +66,7 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
+     case "files":
+     case "pull-requests":
+     case "subagents":
++    case "gemini":
+       return surface.id === surface.kind;
+     case "preview":
+       return surface.resourceId === null || typeof surface.resourceId === "string";
 diff --git a/apps/web/src/components/ChatMarkdown.browser.test.tsx b/apps/web/src/components/ChatMarkdown.browser.test.tsx
 index f39700d01c..14cfbd9691 100644
 --- a/apps/web/src/components/ChatMarkdown.browser.test.tsx
@@ -7064,6 +7630,147 @@ index faa597f3e3..b632e98562 100644
  /** Wait for a character after '- ' so task markers reach their input rule before becoming bullets. */
  function listMarkerInputRule(find: RegExp, listType: "bulletList" | "orderedList"): InputRule {
    return new InputRule({
+diff --git a/apps/web/src/components/ReopenClosedViewShortcut.tsx b/apps/web/src/components/ReopenClosedViewShortcut.tsx
+index d5e0a698c2..e1aeb6a01d 100644
+--- a/apps/web/src/components/ReopenClosedViewShortcut.tsx
++++ b/apps/web/src/components/ReopenClosedViewShortcut.tsx
+@@ -80,6 +80,8 @@ const PREVIEW_FORWARDED_COMMANDS = [
+   "preview.zoomOut",
+   "preview.resetZoom",
+   "preview.find",
++  // Only Gemini App forwards this one; a page in Browser keeps the key.
++  "commandPalette.toggle",
+ ] as const;
+ 
+ const isGlobalPullRequests = (ref: ScopedThreadRef) =>
+diff --git a/apps/web/src/components/RightPanelTabs.browser.test.tsx b/apps/web/src/components/RightPanelTabs.browser.test.tsx
+index 5c627b1037..89c6261f5a 100644
+--- a/apps/web/src/components/RightPanelTabs.browser.test.tsx
++++ b/apps/web/src/components/RightPanelTabs.browser.test.tsx
+@@ -123,6 +123,51 @@ function releaseThumbButton(
+ 
+ const STAYS_PUT = { focusMoved: false, routerMoved: false };
+ 
++describe("Gemini App surface", () => {
++  const launcher = (overrides: Partial<RightPanelTabsProps>) =>
++    panel(BROWSER_SURFACE, [], { activeSurfaceId: null, ...overrides });
++
++  it("sits right below Browser and opens with a click or G, leaving B to Browser", async () => {
++    const onAddGemini = vi.fn();
++    const onAddBrowser = vi.fn();
++    await using screen = await render(launcher({ onAddGemini, onAddBrowser }));
++    const group = screen.getByRole("group", { name: "Open a surface" });
++    // Browser's profile menu button has no text of its own.
++    const rows = [...group.element().querySelectorAll("button")].flatMap(
++      (row) => row.textContent || [],
++    );
++    expect(rows.slice(0, 3)).toEqual(["BrowserB", "Gemini AppG", "TerminalT"]);
++    expect(group.element().getAttribute("data-surface-launcher-keys")).toBe("BGTFDPLM");
++
++    await group.getByRole("button", { name: "Gemini App G" }).click();
++    expect(onAddGemini).toHaveBeenCalledTimes(1);
++    await userEvent.keyboard("g");
++    expect(onAddGemini).toHaveBeenCalledTimes(2);
++    expect(onAddBrowser).not.toHaveBeenCalled();
++    await userEvent.keyboard("b");
++    expect(onAddBrowser).toHaveBeenCalledTimes(1);
++    expect(onAddGemini).toHaveBeenCalledTimes(2);
++  });
++
++  it("is in the Add menu below Browser", async () => {
++    const onAddGemini = vi.fn();
++    await using screen = await render(panel(BROWSER_SURFACE, [BROWSER_SURFACE], { onAddGemini }));
++    await screen.getByRole("button", { name: "Add panel surface" }).click();
++    await expect.element(page.getByRole("menuitem", { name: "Gemini App G" })).toBeVisible();
++    const items = page.getByRole("menuitem").elements();
++    expect(items.slice(0, 2).map((item) => item.textContent)).toEqual(["BrowserB", "Gemini AppG"]);
++    await userEvent.keyboard("g");
++    expect(onAddGemini).toHaveBeenCalledTimes(1);
++  });
++
++  it("is absent, and G does nothing, where it is not offered", async () => {
++    await using screen = await render(launcher({}));
++    const group = screen.getByRole("group", { name: "Open a surface" });
++    expect(group.element().textContent).not.toContain("Gemini");
++    expect(group.element().getAttribute("data-surface-launcher-keys")).toBe("BTFDPLM");
++  });
++});
++
+ describe("right panel thumb buttons", () => {
+   it("go back and forward in the active browser tab instead of the app router", async () => {
+     const actions: string[] = [];
+diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
+index a30422e3e2..cd1a539d1a 100644
+--- a/apps/web/src/components/RightPanelTabs.tsx
++++ b/apps/web/src/components/RightPanelTabs.tsx
+@@ -132,6 +132,8 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+ import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
+ import { textDirection } from "~/textDirection";
+ import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
++import { GeminiIcon } from "~/components/gemini/GeminiIcon";
++import { geminiSurfaceActions } from "~/components/gemini/geminiSurfaceActions";
+ 
+ export interface RightPanelTabsHandle {
+   closeSelectedTabs: () => boolean;
+@@ -177,6 +179,8 @@ export interface RightPanelTabsProps {
+   onAddBrowser: () => void;
+   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
+   onAddBrowserInProfile: (profileId: string) => void;
++  /** Absent where Gemini is not offered. */
++  onAddGemini?: (() => void) | undefined;
+   onAddTerminal: () => void;
+   onAddDiff: () => void;
+   onAddFiles: () => void;
+@@ -371,6 +375,7 @@ function RightPanelEmptyState(props: {
+   onAddBrowser: () => void;
+   onAddBrowserInProfile: (profileId: string) => void;
+   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
++  onAddGemini?: (() => void) | undefined;
+   onAddTerminal: () => void;
+   onAddDiff: () => void;
+   onAddFiles: () => void;
+@@ -405,6 +410,7 @@ function RightPanelEmptyState(props: {
+       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
+       onClick: props.onAddBrowser,
+     },
++    ...geminiSurfaceActions(props.onAddGemini),
+     {
+       label: msg("Terminal"),
+       icon: TerminalSquare,
+@@ -683,6 +689,8 @@ function surfaceTitle(
+       return resolve(msg("Linked items"));
+     case "subagents":
+       return resolve(msg("Subagents"));
++    case "gemini":
++      return resolve(msg("Gemini"));
+     case "issue":
+       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
+       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+@@ -785,6 +793,8 @@ function SurfaceIcon({
+       );
+     case "pull-requests":
+       return <PullRequestGlyph.link className="size-3 shrink-0" />;
++    case "gemini":
++      return <GeminiIcon className="size-3 shrink-0" />;
+     case "subagents":
+       return (
+         <>
+@@ -1371,6 +1381,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+       disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
+       onClick: props.onAddBrowser,
+     },
++    ...geminiSurfaceActions(props.onAddGemini),
+     {
+       label: msg("Terminal"),
+       icon: TerminalSquare,
+@@ -1984,6 +1995,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+             onAddBrowser={props.onAddBrowser}
+             onAddBrowserInProfile={props.onAddBrowserInProfile}
+             browserProfiles={browserProfiles}
++            onAddGemini={props.onAddGemini}
+             onAddTerminal={props.onAddTerminal}
+             onAddDiff={props.onAddDiff}
+             onAddFiles={props.onAddFiles}
 diff --git a/apps/web/src/components/UpdatingOverlay.browser.test.tsx b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
 new file mode 100644
 index 0000000000..9306e01cfb
@@ -7283,6 +7990,51 @@ index 1a3020de89..7d5e615337 100644
      toastManager.add({
        type: "info",
        title: m(msg("Open a thread to see the cheat sheet.")),
+diff --git a/apps/web/src/components/chat/ChatRightPanel.tsx b/apps/web/src/components/chat/ChatRightPanel.tsx
+index 98e9e9caf5..047c24cc0a 100644
+--- a/apps/web/src/components/chat/ChatRightPanel.tsx
++++ b/apps/web/src/components/chat/ChatRightPanel.tsx
+@@ -2,6 +2,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
+ import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
+ import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
+ import { useThreadPreviewState } from "../../previewStateStore";
++import { useRightPanelStore } from "../../rightPanelStore";
++import { useGeminiAvailable } from "../gemini/geminiSettings";
+ import { RightPanelSheet } from "../RightPanelSheet";
+ import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
+ 
+@@ -14,6 +16,7 @@ type ChatRightPanelProps = Omit<
+   | "desktopByTabId"
+   | "previewRuntimeTabId"
+   | "widthStorageKey"
++  | "onAddGemini"
+ > & {
+   readonly threadRef: ScopedThreadRef;
+   readonly sheet: boolean;
+@@ -48,10 +51,15 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+   const previewState = useThreadPreviewState(threadRef);
+   const resolvePreviewRuntimeTabId = (tabId: string) =>
+     previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
++  const geminiAvailable = useGeminiAvailable();
++  const openGemini = geminiAvailable
++    ? () => useRightPanelStore.getState().open(threadRef, "gemini")
++    : undefined;
+   if (!sheet) {
+     return (
+       <RightPanelTabs
+         {...tabs}
++        onAddGemini={openGemini}
+         mode="inline"
+         maximized={maximized}
+         inlineSize={inlineSize}
+@@ -69,6 +77,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+     >
+       <RightPanelTabs
+         {...tabs}
++        onAddGemini={openGemini}
+         mode="sheet"
+         inlineSize={inlineSize}
+         layoutControls={layoutControls}
 diff --git a/apps/web/src/components/chat/McpAppFrame.browser.test.tsx b/apps/web/src/components/chat/McpAppFrame.browser.test.tsx
 index 3277b5f2e3..e80a5255bf 100644
 --- a/apps/web/src/components/chat/McpAppFrame.browser.test.tsx
@@ -8051,6 +8803,33 @@ index e042a37850..59cd20f7c0 100644
        </DialogPopup>
      </Dialog>
    );
+diff --git a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+index c22532acd9..94ffc550c5 100644
+--- a/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
++++ b/apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+@@ -43,6 +43,9 @@ const PreviewPanel = lazy(() =>
+   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
+ );
+ const DiffPanel = lazy(() => import("../DiffPanel"));
++const GeminiSurface = lazy(() =>
++  import("../gemini/GeminiSurface").then((module) => ({ default: module.GeminiSurface })),
++);
+ const DevicePanel = lazy(() =>
+   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
+ );
+@@ -266,6 +269,12 @@ export function RightPanelSurfaceContent(props: {
+       );
+     case "subagents":
+       return <ThreadSubagentsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />;
++    case "gemini":
++      return (
++        <Suspense fallback={null}>
++          <GeminiSurface visible={visible} />
++        </Suspense>
++      );
+     case "thread":
+       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
+       return (
 diff --git a/apps/web/src/components/chat/ThoughtCitation.browser.test.tsx b/apps/web/src/components/chat/ThoughtCitation.browser.test.tsx
 new file mode 100644
 index 0000000000..11bd341352
@@ -9126,6 +9905,749 @@ index ded9971ec7..59f3a1c118 100644
      const result = await bridge.installUpdate(expectedVersion);
      if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
        return result;
+diff --git a/apps/web/src/components/gemini/GeminiIcon.tsx b/apps/web/src/components/gemini/GeminiIcon.tsx
+new file mode 100644
+index 0000000000..d0061cb9ae
+--- /dev/null
++++ b/apps/web/src/components/gemini/GeminiIcon.tsx
+@@ -0,0 +1,21 @@
++import type { SVGProps } from "react";
++
++/** A four-point star drawn on Lucide's 24px grid and stroke, like the other surface icons. */
++export function GeminiIcon(props: SVGProps<SVGSVGElement>) {
++  return (
++    <svg
++      viewBox="0 0 24 24"
++      width={24}
++      height={24}
++      fill="none"
++      stroke="currentColor"
++      strokeWidth={2}
++      strokeLinecap="round"
++      strokeLinejoin="round"
++      aria-hidden="true"
++      {...props}
++    >
++      <path d="M12 2c.8 6.4 3.6 9.2 10 10-6.4.8-9.2 3.6-10 10-.8-6.4-3.6-9.2-10-10 6.4-.8 9.2-3.6 10-10Z" />
++    </svg>
++  );
++}
+diff --git a/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
+new file mode 100644
+index 0000000000..f8ebdd4760
+--- /dev/null
++++ b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
+@@ -0,0 +1,206 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The panel, store and page host are real; only the desktop app's bridge is replaced.
++import "~/index.css";
++
++import { scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
++import type { ComponentProps } from "react";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
++import { render } from "../../../test/render";
++import { ChatRightPanel } from "../chat/ChatRightPanel";
++import { RightPanelSurfaceContent } from "../chat/RightPanelSurfaceContent";
++import { ConfirmDialogHost } from "../ConfirmDialogHost";
++import { setGeminiSetting } from "./geminiSettings";
++import { GEMINI_HOME, type GeminiWebviewElement } from "./geminiWebview";
++import { GeminiWebviewHost } from "./GeminiWebviewHost";
++
++const bridge = vi.hoisted(() => ({
++  clearCookies: vi.fn(async (_scope: string, _profileId?: string) => undefined),
++  clearCache: vi.fn(async (_scope: string, _profileId?: string) => undefined),
++  getPreviewConfig: vi.fn(async (scope: string) => ({
++    partition: `persist:${scope}`,
++    webPreferences: "sandbox=true",
++    preloadUrl: "file:///preload.cjs",
++  })),
++  openExternal: vi.fn(async (_url: string) => undefined),
++}));
++
++// The desktop bridge only exists inside Electron; the view reads it once at import.
++vi.mock(import("../preview/previewBridge"), async (original) => ({
++  ...(await original()),
++  previewBridge: bridge as never,
++}));
++vi.mock(import("~/localApi"), async (original) => {
++  const actual = await original();
++  return {
++    ...actual,
++    ensureLocalApi: () => {
++      const api = actual.ensureLocalApi();
++      return { ...api, shell: { ...api.shell, openExternal: bridge.openExternal } } as never;
++    },
++  };
++});
++
++const thread = (id: string) => scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make(id));
++
++/** The chat's right panel, driven by the real panel store. */
++function Panel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
++  const state = useRightPanelStore((store) =>
++    selectThreadRightPanelState(store.byThreadKey, threadRef),
++  );
++  const surface = state.surfaces.find((entry) => entry.id === state.activeSurfaceId) ?? null;
++  const noop = () => {};
++  const props = {
++    threadRef,
++    sheet: false,
++    maximized: false,
++    workspaceLayoutElement: null,
++    widthStorageKey: undefined,
++    sheetAnimationDurationMs: 0,
++    onCloseSheet: noop,
++    open: true,
++    keybindings: [],
++    getShortcutContext: () => ({}),
++    surfaces: state.surfaces,
++    environmentId: threadRef.environmentId,
++    activeSurfaceId: state.activeSurfaceId,
++    pendingSurfaceIds: new Set(),
++    terminalLabelsById: new Map(),
++    onActivate: noop,
++    onCloseSurface: (entry: { id: string }) =>
++      useRightPanelStore.getState().closeSurface(threadRef, entry.id),
++    onAddBrowser: noop,
++    browserAvailable: true,
++    children: (
++      <RightPanelSurfaceContent
++        {...({ surface, threadRef, visible: true } as unknown as ComponentProps<
++          typeof RightPanelSurfaceContent
++        >)}
++      />
++    ),
++  };
++  return <ChatRightPanel {...(props as unknown as ComponentProps<typeof ChatRightPanel>)} />;
++}
++
++const App = ({ threadId }: { readonly threadId: string }) => (
++  <>
++    <div style={{ height: 600 }}>
++      <Panel key={threadId} threadRef={thread(threadId)} />
++    </div>
++    <GeminiWebviewHost />
++    <ConfirmDialogHost />
++  </>
++);
++
++const webviews = () => [...document.querySelectorAll<GeminiWebviewElement>("webview")];
++
++/** The page element, with the calls Electron would add to it. */
++async function openGemini() {
++  await userEvent.keyboard("g");
++  await expect.poll(() => webviews().length).toBe(1);
++  const webview = webviews()[0]!;
++  webview.loadURL = vi.fn(async () => undefined);
++  webview.reload = vi.fn();
++  webview.getURL = () => "https://gemini.google.com/app/chat-1";
++  return webview;
++}
++
++const shown = (webview: HTMLElement) => getComputedStyle(webview).visibility === "visible";
++
++it("keeps one page alive across threads, tabs and closing", async () => {
++  await using screen = await render(<App threadId="a" />);
++  expect(webviews()).toEqual([]);
++  const webview = await openGemini();
++  expect(webview.getAttribute("src")).toBe(GEMINI_HOME);
++  expect(webview.getAttribute("partition")).toBe("persist:gemini-app");
++  expect(webview.getAttribute("webpreferences")).toBe("sandbox=true,geminiApp=true");
++  expect(webview.hasAttribute("preload")).toBe(false);
++  await expect.poll(() => shown(webview)).toBe(true);
++  // The page is see-through until it paints, so this is what shows meanwhile.
++  const color = (element: Element) => getComputedStyle(element).backgroundColor;
++  const panel = document.querySelector('[data-preview-panel-mode="inline"]')!;
++  expect(color(webview.parentElement!)).toBe(color(panel));
++  expect(color(panel)).not.toBe("rgba(0, 0, 0, 0)");
++
++  await screen.rerender(<App threadId="b" />);
++  await expect.poll(() => shown(webview)).toBe(false);
++  await userEvent.keyboard("g");
++  await expect.poll(() => shown(webview)).toBe(true);
++  expect(webviews()).toEqual([webview]);
++
++  await screen.getByRole("button", { name: "Close Gemini" }).click();
++  await expect.element(screen.getByRole("group", { name: "Open a surface" })).toBeVisible();
++  await expect.poll(() => shown(webview)).toBe(false);
++  expect(webviews()).toEqual([webview]);
++});
++
++it("offers New chat, Reload and the open chat in the system browser", async () => {
++  await using screen = await render(<App threadId="header" />);
++  const webview = await openGemini();
++  await screen.getByRole("button", { name: "New chat" }).click();
++  expect(webview.loadURL).toHaveBeenCalledWith(GEMINI_HOME);
++  await screen.getByRole("button", { name: "Reload" }).click();
++  expect(webview.reload).toHaveBeenCalledTimes(1);
++  await screen.getByRole("button", { name: "Open in browser" }).click();
++  expect(bridge.openExternal).toHaveBeenLastCalledWith("https://gemini.google.com/app/chat-1");
++});
++
++it("clears only Gemini's session, and only after a confirmation", async () => {
++  await using screen = await render(<App threadId="clear" />);
++  const webview = await openGemini();
++  const choose = async (answer: string) => {
++    await screen.getByRole("button", { name: "More Gemini options" }).click();
++    await page.getByRole("menuitem", { name: "Clear session" }).click();
++    await expect.element(page.getByText("Clear the Gemini session?")).toBeVisible();
++    await page.getByRole("button", { name: answer }).click();
++    await expect.element(page.getByText("Clear the Gemini session?")).not.toBeInTheDocument();
++  };
++  await choose("Cancel");
++  expect(bridge.clearCookies).not.toHaveBeenCalled();
++  await choose("Confirm");
++  await expect.poll(() => vi.mocked(webview.loadURL).mock.calls).toEqual([[GEMINI_HOME]]);
++  expect(bridge.clearCookies.mock.calls).toEqual([["gemini-app", "default"]]);
++  expect(bridge.clearCache.mock.calls).toEqual([["gemini-app", "default"]]);
++});
++
++it("replaces a refused Google sign-in with a way out", async () => {
++  await using screen = await render(<App threadId="rejected" />);
++  const webview = await openGemini();
++  const navigate = (url: string) =>
++    webview.dispatchEvent(Object.assign(new Event("did-navigate"), { url }));
++  webview.getURL = () => "https://accounts.google.com/v3/signin/rejected?x=1";
++  navigate(webview.getURL());
++  await expect.element(screen.getByText("Google did not allow sign-in here")).toBeVisible();
++  await expect.poll(() => shown(webview)).toBe(false);
++  await screen.getByRole("button", { name: "Open in system browser" }).click();
++  expect(bridge.openExternal).toHaveBeenLastCalledWith(GEMINI_HOME);
++
++  await screen.getByRole("button", { name: "Try again" }).click();
++  expect(webview.loadURL).toHaveBeenCalledWith(GEMINI_HOME);
++  navigate(GEMINI_HOME);
++  await expect.poll(() => shown(webview)).toBe(true);
++});
++
++it("starts a new page after a crash", async () => {
++  await using screen = await render(<App threadId="crash" />);
++  const webview = await openGemini();
++  webview.dispatchEvent(new Event("render-process-gone"));
++  await screen.getByRole("button", { name: "Try again" }).click();
++  await expect.poll(() => webviews().length === 1 && webviews()[0] !== webview).toBe(true);
++});
++
++it("closes the page and leaves the launcher when turned off in Settings", async () => {
++  await using screen = await render(<App threadId="off" />);
++  await openGemini();
++  setGeminiSetting("visible", false);
++  await expect.element(screen.getByText("Gemini App is off")).toBeVisible();
++  expect(webviews()).toEqual([]);
++  await screen.getByRole("button", { name: "Close Gemini" }).click();
++  const launcher = screen.getByRole("group", { name: "Open a surface" });
++  await expect.element(launcher).toBeVisible();
++  expect(launcher.element().textContent).not.toContain("Gemini");
++  setGeminiSetting("visible", true);
++  await expect.element(screen.getByRole("button", { name: "Gemini App G" })).toBeVisible();
++});
+diff --git a/apps/web/src/components/gemini/GeminiSurface.tsx b/apps/web/src/components/gemini/GeminiSurface.tsx
+new file mode 100644
+index 0000000000..03b0cc52ed
+--- /dev/null
++++ b/apps/web/src/components/gemini/GeminiSurface.tsx
+@@ -0,0 +1,205 @@
++import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts";
++import { msg, T, useGT, useMessages } from "gt-react";
++import { ExternalLink, MoreVertical, SquarePen } from "lucide-react";
++import { type ReactNode, useEffect } from "react";
++
++import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
++import { ensureLocalApi } from "~/localApi";
++import { previewBridge } from "../preview/previewBridge";
++import { Button } from "../ui/button";
++import {
++  Empty,
++  EmptyContent,
++  EmptyDescription,
++  EmptyHeader,
++  EmptyMedia,
++  EmptyTitle,
++} from "../ui/empty";
++import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
++import { RefreshIcon } from "../ui/refresh-icon";
++import { SharedTooltipTrigger } from "../ui/shared-tooltip";
++import { toastManager } from "../ui/toast";
++import { GeminiIcon } from "./GeminiIcon";
++import { setGeminiSetting, useGeminiAvailable, useGeminiSetting } from "./geminiSettings";
++import {
++  GEMINI_SURFACE_ID,
++  geminiSystemBrowserUrl,
++  openGeminiHome,
++  reloadGemini,
++  useGeminiCookieScope,
++  useGeminiWebview,
++} from "./geminiWebview";
++
++const openInSystemBrowser = () =>
++  void ensureLocalApi()
++    .shell.openExternal(geminiSystemBrowserUrl())
++    .catch(() => undefined);
++
++function Notice(props: {
++  readonly title: ReactNode;
++  readonly description: ReactNode;
++  readonly children?: ReactNode;
++}) {
++  return (
++    <div className="flex min-h-0 flex-1 overflow-y-auto">
++      <Empty size="compact">
++        <EmptyMedia variant="icon">
++          <GeminiIcon />
++        </EmptyMedia>
++        <EmptyHeader>
++          <EmptyTitle>{props.title}</EmptyTitle>
++          <EmptyDescription>{props.description}</EmptyDescription>
++        </EmptyHeader>
++        {props.children ? (
++          <EmptyContent>
++            <div className="flex flex-wrap justify-center gap-2">{props.children}</div>
++          </EmptyContent>
++        ) : null}
++      </Empty>
++    </div>
++  );
++}
++
++/** The Gemini App tab: a header over the place where the app's one Gemini page shows. */
++export function GeminiSurface({ visible }: { readonly visible: boolean }) {
++  const available = useGeminiAvailable();
++  if (available) return <GeminiPage visible={visible} />;
++  if (previewBridge === null) {
++    return (
++      <Notice
++        title={<T>Gemini App needs the desktop app</T>}
++        description={<T>Open this thread in the desktop app to use Gemini here.</T>}
++      />
++    );
++  }
++  return (
++    <Notice
++      title={<T>Gemini App is off</T>}
++      description={<T>You turned it off in Settings, under Browser.</T>}
++    >
++      <Button size="sm" variant="outline" onClick={() => setGeminiSetting("visible", true)}>
++        <T>Turn on</T>
++      </Button>
++    </Notice>
++  );
++}
++
++function GeminiPage({ visible }: { readonly visible: boolean }) {
++  const { problem, loading } = useGeminiWebview();
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the app-level host loads the page once the tab first shows
++  useEffect(() => {
++    if (visible) useGeminiWebview.setState({ opened: true });
++  }, [visible]);
++  return (
++    <div className="flex min-h-0 flex-1 flex-col" data-gemini-surface>
++      <GeminiHeader loading={loading} />
++      {problem === "sign-in-rejected" ? (
++        <Notice
++          title={<T>Google did not allow sign-in here</T>}
++          description={
++            <T>
++              Google sometimes refuses to sign in inside another app. You can use Gemini in your
++              system browser, or try again.
++            </T>
++          }
++        >
++          <Button size="sm" onClick={openInSystemBrowser}>
++            <T>Open in system browser</T>
++          </Button>
++          <Button size="sm" variant="outline" onClick={openGeminiHome}>
++            <T>Try again</T>
++          </Button>
++        </Notice>
++      ) : problem === "failed" ? (
++        <Notice
++          title={<T>Gemini did not load</T>}
++          description={<T>Check your connection, then try again.</T>}
++        >
++          <Button size="sm" variant="outline" onClick={reloadGemini}>
++            <T>Try again</T>
++          </Button>
++        </Notice>
++      ) : (
++        <BrowserSurfaceSlot
++          tabId={GEMINI_SURFACE_ID}
++          visible={visible}
++          className="min-h-0 flex-1"
++        />
++      )}
++    </div>
++  );
++}
++
++function GeminiHeader({ loading }: { readonly loading: boolean }) {
++  const gt = useGT();
++  const m = useMessages();
++  const scope = useGeminiCookieScope();
++  const shared = useGeminiSetting("shareBrowserCookies");
++
++  const clearSession = async () => {
++    if (scope === null || previewBridge === null) return;
++    const confirmed = await ensureLocalApi().dialogs.confirm(
++      shared
++        ? gt`Clear the shared session?\nGemini shares Browser's cookies, so this signs you out of every site in Browser's Default profile too. Your Gemini chats stay in your Google account.`
++        : gt`Clear the Gemini session?\nThis signs you out of Gemini in this app and removes its cookies and site data. Browser is not affected. Your Gemini chats stay in your Google account.`,
++      { variant: "destructive" },
++    );
++    if (!confirmed) return;
++    try {
++      // Always name the profile: without one, this clears every profile in the app.
++      await previewBridge.clearCookies(scope, DEFAULT_BROWSER_PROFILE_ID);
++      await previewBridge.clearCache(scope, DEFAULT_BROWSER_PROFILE_ID);
++    } catch {
++      toastManager.add({ type: "error", title: m(msg("The session could not be cleared.")) });
++      return;
++    }
++    openGeminiHome();
++  };
++
++  return (
++    <div
++      className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border/60 px-2"
++      role="group"
++      aria-label={gt`Gemini App`}
++    >
++      <Button size="xs" variant="ghost" onClick={openGeminiHome}>
++        <SquarePen />
++        <T>New chat</T>
++      </Button>
++      <span className="flex-1" />
++      <SharedTooltipTrigger
++        render={
++          <Button size="icon-xs" variant="ghost" onClick={reloadGemini} aria-label={gt`Reload`} />
++        }
++        label={gt`Reload`}
++      >
++        <RefreshIcon refreshing={loading} />
++      </SharedTooltipTrigger>
++      <SharedTooltipTrigger
++        render={
++          <Button
++            size="icon-xs"
++            variant="ghost"
++            onClick={openInSystemBrowser}
++            aria-label={gt`Open in browser`}
++          />
++        }
++        label={gt`Open in browser`}
++      >
++        <ExternalLink />
++      </SharedTooltipTrigger>
++      <Menu>
++        <MenuTrigger
++          render={<Button size="icon-xs" variant="ghost" aria-label={gt`More Gemini options`} />}
++        >
++          <MoreVertical />
++        </MenuTrigger>
++        <MenuPopup align="end">
++          <MenuItem variant="destructive" onClick={() => void clearSession()}>
++            <T>Clear session</T>
++          </MenuItem>
++        </MenuPopup>
++      </Menu>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/gemini/GeminiWebviewHost.tsx b/apps/web/src/components/gemini/GeminiWebviewHost.tsx
+new file mode 100644
+index 0000000000..4542a81f4d
+--- /dev/null
++++ b/apps/web/src/components/gemini/GeminiWebviewHost.tsx
+@@ -0,0 +1,68 @@
++import type { EnvironmentId } from "@t3tools/contracts";
++
++import { browserSurfaceElementId, useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
++import { resolveHostedBrowserWebviewWrapperStyle } from "~/browser/hostedBrowserWebviewStyle";
++import { usePreviewWebviewConfig } from "~/browser/previewWebviewConfigState";
++import { useGeminiAvailable } from "./geminiSettings";
++import {
++  followGeminiWebview,
++  GEMINI_HOME,
++  GEMINI_SURFACE_ID,
++  type GeminiWebviewElement,
++  useGeminiCookieScope,
++  useGeminiWebview,
++} from "./geminiWebview";
++
++const HIDDEN_SIZE = { width: 480, height: 800 };
++
++const followRef = (element: HTMLElement | null) =>
++  element ? followGeminiWebview(element as GeminiWebviewElement) : undefined;
++
++/**
++ * The app's one Gemini page. It sits outside the router and the panels, which only say where it
++ * shows, so switching tabs or threads hides it instead of loading it again.
++ */
++export function GeminiWebviewHost() {
++  const available = useGeminiAvailable();
++  const opened = useGeminiWebview((state) => state.opened);
++  const scope = useGeminiCookieScope();
++  return available && opened && scope !== null ? <GeminiWebview key={scope} scope={scope} /> : null;
++}
++
++function GeminiWebview({ scope }: { readonly scope: EnvironmentId }) {
++  const config = usePreviewWebviewConfig(scope);
++  const generation = useGeminiWebview((state) => state.generation);
++  const surface = useBrowserSurfaceStore((state) => state.byTabId[GEMINI_SURFACE_ID]);
++  if (!config) return null;
++  const rect = surface?.rect ?? null;
++  const active = surface?.visible === true;
++  return (
++    <div
++      id={browserSurfaceElementId(GEMINI_SURFACE_ID)}
++      className="fixed overflow-hidden bg-background"
++      style={resolveHostedBrowserWebviewWrapperStyle({
++        active,
++        renderingActive: false,
++        cornerRadius: surface?.cornerRadius ?? 0,
++        zIndex: surface?.zIndex ?? 30,
++        rect,
++        // Keeping the size means the page does not lay itself out again each time it hides.
++        hiddenSize: rect ?? HIDDEN_SIZE,
++      })}
++    >
++      <webview
++        key={generation}
++        ref={followRef}
++        // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
++        {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
++        src={GEMINI_HOME}
++        partition={config.partition}
++        // The mark tells the desktop app to leave out its preload (see GeminiGuest.ts).
++        webpreferences={`${config.webPreferences},geminiApp=true`}
++        aria-hidden={active ? undefined : true}
++        className="flex size-full"
++        data-gemini-webview
++      />
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/gemini/geminiSettings.ts b/apps/web/src/components/gemini/geminiSettings.ts
+new file mode 100644
+index 0000000000..dcf6493dd3
+--- /dev/null
++++ b/apps/web/src/components/gemini/geminiSettings.ts
+@@ -0,0 +1,42 @@
++import { useSyncExternalStore } from "react";
++
++import { previewBridge } from "../preview/previewBridge";
++
++const DEFAULTS = { visible: true, shareBrowserCookies: false };
++export type GeminiSetting = keyof typeof DEFAULTS;
++
++const storageKey = (setting: GeminiSetting) => `t3code:gemini-app:${setting}`;
++const listeners = new Set<() => void>();
++
++function readGeminiSetting(setting: GeminiSetting): boolean {
++  try {
++    const stored = window.localStorage.getItem(storageKey(setting));
++    if (stored === "true" || stored === "false") return stored === "true";
++  } catch {}
++  return DEFAULTS[setting];
++}
++
++export function setGeminiSetting(setting: GeminiSetting, value: boolean): void {
++  try {
++    window.localStorage.setItem(storageKey(setting), String(value));
++  } catch {}
++  for (const listener of listeners) listener();
++}
++
++function subscribe(listener: () => void) {
++  listeners.add(listener);
++  return () => void listeners.delete(listener);
++}
++
++export function useGeminiSetting(setting: GeminiSetting): boolean {
++  return useSyncExternalStore(
++    subscribe,
++    () => readGeminiSetting(setting),
++    () => DEFAULTS[setting],
++  );
++}
++
++/** The page needs the desktop app's webview, so a web client never offers it. */
++export function useGeminiAvailable(): boolean {
++  return useGeminiSetting("visible") && previewBridge !== null;
++}
+diff --git a/apps/web/src/components/gemini/geminiSurfaceActions.ts b/apps/web/src/components/gemini/geminiSurfaceActions.ts
+new file mode 100644
+index 0000000000..3c29bcbb66
+--- /dev/null
++++ b/apps/web/src/components/gemini/geminiSurfaceActions.ts
+@@ -0,0 +1,18 @@
++import { msg } from "gt-react";
++
++import { GeminiIcon } from "./GeminiIcon";
++
++/** The Gemini App row for both surface lists. Empty where Gemini is not offered. */
++export const geminiSurfaceActions = (onClick: (() => void) | undefined) =>
++  onClick
++    ? [
++        {
++          label: msg("Gemini App"),
++          icon: GeminiIcon,
++          shortcut: "G",
++          available: true,
++          disabledReason: "",
++          onClick,
++        },
++      ]
++    : [];
+diff --git a/apps/web/src/components/gemini/geminiWebview.ts b/apps/web/src/components/gemini/geminiWebview.ts
+new file mode 100644
+index 0000000000..b01dfa3ed2
+--- /dev/null
++++ b/apps/web/src/components/gemini/geminiWebview.ts
+@@ -0,0 +1,141 @@
++import { EnvironmentId } from "@t3tools/contracts";
++import { create } from "zustand";
++
++import { dispatchCommandPalette, isCommandPaletteMounted } from "~/commandPaletteStore";
++import { registerMenuAction } from "~/shortcuts/dispatcher";
++import { usePrimaryEnvironmentId } from "~/state/environments";
++import { useGeminiSetting } from "./geminiSettings";
++
++export const GEMINI_HOME = "https://gemini.google.com/app";
++/** Names the page's slot in the browser surface store. */
++export const GEMINI_SURFACE_ID = "gemini-app";
++/** Not a real environment. It names a cookie store of its own, apart from every Browser profile. */
++const GEMINI_COOKIE_SCOPE = EnvironmentId.make("gemini-app");
++
++export interface GeminiWebviewElement extends HTMLElement {
++  loadURL: (url: string) => Promise<void>;
++  reload: () => void;
++  getURL: () => string;
++}
++
++interface GeminiWebviewState {
++  /** The page loads the first time the tab shows, then stays for the life of the app. */
++  readonly opened: boolean;
++  readonly loading: boolean;
++  /** What stands in for the page: Google refused sign-in, or the page did not load. */
++  readonly problem: "sign-in-rejected" | "failed" | null;
++  /** Bumped to replace a page whose process is gone. */
++  readonly generation: number;
++}
++
++export const useGeminiWebview = create<GeminiWebviewState>()(() => ({
++  opened: false,
++  loading: false,
++  problem: null,
++  generation: 0,
++}));
++
++let element: GeminiWebviewElement | null = null;
++let crashed = false;
++
++export const isSignInRejected = (rawUrl: string): boolean => {
++  const url = URL.parse(rawUrl);
++  return url?.hostname === "accounts.google.com" && url.pathname.startsWith("/v3/signin/rejected");
++};
++
++/** Follows one webview element until it goes away. */
++export function followGeminiWebview(webview: GeminiWebviewElement): () => void {
++  element = webview;
++  crashed = false;
++  const { setState } = useGeminiWebview;
++  const listeners: ReadonlyArray<readonly [string, (event: Event) => void]> = [
++    ["did-start-loading", () => setState({ loading: true })],
++    ["did-stop-loading", () => setState({ loading: false })],
++    [
++      "did-navigate",
++      (event) => {
++        const { url } = event as Event & { url: string };
++        setState({ problem: isSignInRejected(url) ? "sign-in-rejected" : null });
++      },
++    ],
++    [
++      "did-navigate-in-page",
++      (event) => {
++        const { url, isMainFrame } = event as Event & { url: string; isMainFrame: boolean };
++        if (isMainFrame && isSignInRejected(url)) setState({ problem: "sign-in-rejected" });
++      },
++    ],
++    [
++      "did-fail-load",
++      (event) => {
++        const { errorCode, isMainFrame } = event as Event & {
++          errorCode: number;
++          isMainFrame: boolean;
++        };
++        // -3 is a load that another one replaced.
++        if (isMainFrame && errorCode !== -3) setState({ problem: "failed" });
++      },
++    ],
++    [
++      "render-process-gone",
++      () => {
++        crashed = true;
++        setState({ problem: "failed", loading: false });
++      },
++    ],
++    // Clicks in the page never reach the app, so an open app menu needs this to close.
++    [
++      "focus",
++      () =>
++        webview.dispatchEvent(
++          new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }),
++        ),
++    ],
++  ];
++  for (const [name, listener] of listeners) webview.addEventListener(name, listener);
++  // The desktop app forwards Ctrl+K from the page as a menu action.
++  const stopPaletteKey = registerMenuAction("commandPalette.toggle", () => {
++    if (isCommandPaletteMounted()) dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" });
++  });
++  return () => {
++    stopPaletteKey();
++    for (const [name, listener] of listeners) webview.removeEventListener(name, listener);
++    if (element === webview) element = null;
++    setState({ loading: false, problem: null });
++  };
++}
++
++function remountIfCrashed(): boolean {
++  if (!crashed) return false;
++  crashed = false;
++  useGeminiWebview.setState((state) => ({ generation: state.generation + 1, problem: null }));
++  return true;
++}
++
++export function openGeminiHome(): void {
++  if (remountIfCrashed()) return;
++  // A failed load reports itself through `did-fail-load`.
++  void element?.loadURL(GEMINI_HOME).catch(() => {});
++}
++
++export function reloadGemini(): void {
++  if (!remountIfCrashed()) element?.reload();
++}
++
++/** The open chat, or Gemini's start page while the tab is anywhere else, such as signing in. */
++export function geminiSystemBrowserUrl(): string {
++  let url = "";
++  try {
++    url = element?.getURL() ?? "";
++  } catch {
++    // The element throws until its page is attached.
++  }
++  return URL.parse(url)?.origin === new URL(GEMINI_HOME).origin ? url : GEMINI_HOME;
++}
++
++/** Whose cookies the page uses. Null until this computer's environment is known. */
++export function useGeminiCookieScope(): EnvironmentId | null {
++  const shared = useGeminiSetting("shareBrowserCookies");
++  const primaryEnvironmentId = usePrimaryEnvironmentId();
++  return shared ? primaryEnvironmentId : GEMINI_COOKIE_SCOPE;
++}
 diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
 index 31277046d7..3bf607a264 100644
 --- a/apps/web/src/components/onboarding/WelcomePage.tsx
@@ -9270,6 +10792,77 @@ index 2586f23026..ef07d6a029 100644
                  ? renderConnectionModeCard({
                      mode: "ssh",
                      title: SSH_PROTOCOL_NAME,
+diff --git a/apps/web/src/components/settings/GeminiSettingsSection.tsx b/apps/web/src/components/settings/GeminiSettingsSection.tsx
+new file mode 100644
+index 0000000000..6297e0936f
+--- /dev/null
++++ b/apps/web/src/components/settings/GeminiSettingsSection.tsx
+@@ -0,0 +1,45 @@
++import { useGT } from "gt-react";
++
++import { setGeminiSetting, useGeminiSetting } from "../gemini/geminiSettings";
++import { previewBridge } from "../preview/previewBridge";
++import { Switch } from "../ui/switch";
++import { SettingsRow, SettingsSection } from "./settingsLayout";
++import { useSearchableSetting } from "./settingsSearch";
++
++/** Gemini App lives in the desktop app only, so web clients do not see the section. */
++export function GeminiSettingsSection() {
++  const gt = useGT();
++  const searchableSetting = useSearchableSetting();
++  const visible = useGeminiSetting("visible");
++  const shared = useGeminiSetting("shareBrowserCookies");
++  if (previewBridge === null) return null;
++  return (
++    <SettingsSection id="gemini-app" title={gt`Gemini App`}>
++      <SettingsRow
++        {...searchableSetting("gemini-app-visible")}
++        devicePreference
++        description={gt`Offer Gemini App below Browser in the right panel. Turning this off closes the page but keeps you signed in.`}
++        control={
++          <Switch
++            checked={visible}
++            onCheckedChange={(checked) => setGeminiSetting("visible", Boolean(checked))}
++            aria-label={gt`Show Gemini App`}
++          />
++        }
++      />
++      <SettingsRow
++        {...searchableSetting("gemini-app-share-cookies")}
++        devicePreference
++        description={gt`Use the Google sign-in from Browser's Default profile on this computer. Agents that use Browser can then reach the same Google account. Off keeps Gemini separate.`}
++        control={
++          <Switch
++            checked={shared}
++            disabled={!visible}
++            onCheckedChange={(checked) => setGeminiSetting("shareBrowserCookies", Boolean(checked))}
++            aria-label={gt`Share Browser's cookies with Gemini App`}
++          />
++        }
++      />
++    </SettingsSection>
++  );
++}
+diff --git a/apps/web/src/components/settings/IntegrationsSettings.tsx b/apps/web/src/components/settings/IntegrationsSettings.tsx
+index 53caffe682..662e8cc9bc 100644
+--- a/apps/web/src/components/settings/IntegrationsSettings.tsx
++++ b/apps/web/src/components/settings/IntegrationsSettings.tsx
+@@ -120,6 +120,7 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
+ import { useSettingsScope } from "./SettingsScopeContext";
+ import { BrowserImportWizard, type WizardTarget } from "./BrowserImportWizard";
+ import type { ImportOutcome } from "./browserImportWizard.logic";
++import { GeminiSettingsSection } from "./GeminiSettingsSection";
+ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+ 
+ const FILL_VALUE = "fill";
+@@ -1717,6 +1718,7 @@ export function BrowserSettingsPanel() {
+           </SettingsUnavailableGroup>
+         </AdvancedSettings>
+       </SettingsSection>
++      <GeminiSettingsSection />
+       <SettingsSection id="browser-recordings" title={gt`Recordings`}>
+         <SettingsUnavailableGroup message={desktopOnlyMessage}>
+           <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
 diff --git a/apps/web/src/components/settings/OrchestratorSettings.tsx b/apps/web/src/components/settings/OrchestratorSettings.tsx
 new file mode 100644
 index 0000000000..12777ff1c0
@@ -10898,7 +12491,7 @@ index b45f2927a0..dbde02bfd4 100644
        const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
        const searchPaths = searchSettings(
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index abff0b9767..ff80d1601d 100644
+index abff0b9767..37e1604534 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -101,6 +101,9 @@ export interface SettingsSearchAvailability {
@@ -10962,7 +12555,28 @@ index abff0b9767..ff80d1601d 100644
    {
      id: "agent-browser-access",
      title: msg("Agent browser access"),
-@@ -1949,7 +1968,8 @@ export function settingsForThisPlatform(
+@@ -1461,6 +1480,20 @@ const SETTINGS_SEARCH_ITEMS = [
+     to: "/settings/browser",
+     searchTerms: [msg("agent opens browser device simulator pop into view hide")],
+   },
++  {
++    id: "gemini-app-visible",
++    title: msg("Show Gemini App"),
++    to: "/settings/browser",
++    searchTerms: [msg("google gemini right panel hide")],
++    desktopOnly: true,
++  },
++  {
++    id: "gemini-app-share-cookies",
++    title: msg("Share Browser's cookies with Gemini App"),
++    to: "/settings/browser",
++    searchTerms: [msg("google gemini sign-in login session")],
++    desktopOnly: true,
++  },
+   {
+     id: "automatic-pull",
+     title: msg("Automatically pull"),
+@@ -1949,7 +1982,8 @@ export function settingsForThisPlatform(
    return items.filter(
      (item) =>
        (isElectron || item.desktopOnly !== true) &&
@@ -16783,6 +18397,61 @@ index b6e931fece..0eace973e8 100644
    & body {
      /* Half a pixel over the Appearance code size: 13.5px by default. */
      --diffs-font-size: calc(var(--font-size-code, 13px) + 0.5px);
+diff --git a/apps/web/src/rightPanelStore.test.ts b/apps/web/src/rightPanelStore.test.ts
+index 7e1249eb88..0b6683c308 100644
+--- a/apps/web/src/rightPanelStore.test.ts
++++ b/apps/web/src/rightPanelStore.test.ts
+@@ -42,6 +42,21 @@ async function reloadRightPanelStore() {
+ }
+ 
+ describe("rightPanelStore", () => {
++  it("keeps one Gemini App tab and restores it, open and active, after a restart", async () => {
++    const store = useRightPanelStore.getState();
++    store.openBrowser(refA, "tab-1");
++    store.open(refA, "gemini");
++    store.open(refA, "gemini");
++    const before = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
++    expect(before.surfaces.map((surface) => surface.id)).toEqual(["browser:tab-1", "gemini"]);
++
++    await reloadRightPanelStore();
++    const { byThreadKey } = useRightPanelStore.getState();
++    expect(selectThreadRightPanelState(byThreadKey, refA)).toEqual(before);
++    expect(selectActiveRightPanel(byThreadKey, refA)).toBe("gemini");
++    expect(migratePersistedRightPanelState({ byThreadKey }).byThreadKey).toEqual(byThreadKey);
++  });
++
+   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
+     const store = useRightPanelStore.getState();
+     const unhost = hostRightPanel(refB, refA);
+diff --git a/apps/web/src/rightPanelStore.ts b/apps/web/src/rightPanelStore.ts
+index a9885f8aeb..de86438bd4 100644
+--- a/apps/web/src/rightPanelStore.ts
++++ b/apps/web/src/rightPanelStore.ts
+@@ -29,6 +29,7 @@ const RIGHT_PANEL_KINDS = [
+   "pull-request",
+   "pull-requests",
+   "subagents",
++  "gemini",
+   "issue",
+   "thread",
+   "linked-thread",
+@@ -93,6 +94,7 @@ export type RightPanelSurface =
+     }
+   | { id: "pull-requests"; kind: "pull-requests" }
+   | { id: "subagents"; kind: "subagents" }
++  | { id: "gemini"; kind: "gemini" }
+   /**
+    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
+    * the reference lives in the id so several issues can stay open as peer tabs.
+@@ -361,6 +363,8 @@ const singletonSurface = (
+       return { id: "pull-requests", kind };
+     case "subagents":
+       return { id: "subagents", kind };
++    case "gemini":
++      return { id: "gemini", kind };
+     case "device":
+       return { id: "device", kind };
+   }
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
 index 2f3766b263..0ec46e39d9 100644
 --- a/apps/web/src/routes/__root.tsx

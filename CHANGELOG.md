@@ -4,6 +4,14 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.9.0 (2026-12-24)
+
+### Added
+- **Gemini App in the right panel.** Use Google's own Gemini web app beside your work. It sits directly below **Browser**, and `G` opens it while the panel's list is showing. Sign in with your own Google account. It uses no API key, and it is in the desktop app only.
+- **One Gemini page that stays put.** The same page stays open when you switch tabs or threads, and you stay signed in after a restart. The bar above it has **New chat**, **Reload**, **Open in browser** and **Clear session**, which asks first.
+- **Its own sign-in.** Gemini App keeps its cookies apart from **Browser**. If you would rather sign in once for both, turn on **Share Browser's cookies with Gemini App** in **Settings > Browser > Gemini App**. Agents that use Browser can then reach the same Google account, so it is off by default.
+- **A switch to hide it.** Turn off **Show Gemini App** in the same place if you do not want it. You stay signed in for when you turn it back on.
+
 ## 1.8.0 (2026-12-24)
 
 ### Added

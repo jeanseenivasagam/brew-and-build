@@ -262,6 +262,28 @@ You can use models from OpenRouter, DeepSeek or Google AI Studio with your own k
 
 **Where keys are kept.** A value marked as sensitive is stored in its own file on your PC, apart from your settings, and is not shown again in the app. Brew & Build does not encrypt that file, so anyone who can read your Windows user folder can read the key. A value you do not mark as sensitive is saved as plain text in your settings.
 
+## Gemini App
+
+Use Google's own Gemini web app beside your work, in the desktop app. You sign in with your own Google account, so your chats, models and plan are the same as on the Gemini website. It needs no API key.
+
+**To open it:** open the right panel and choose **Gemini App**, directly below **Browser**. While that list is showing, you can also press `G`. The first time, sign in to Google as you would in a browser.
+
+- **It stays open.** There is one Gemini page for the whole app. Switching tabs or threads does not reload it, and you stay signed in after a restart.
+- **The bar above the page** has **New chat**, **Reload** and **Open in browser**. The `...` menu has **Clear session**, which signs you out of Gemini in this app. It asks first, and your chats stay in your Google account.
+- **Links to other sites** open in your normal browser.
+- **App shortcuts** such as `Ctrl+K` still work while you are in the page. Copy, paste and undo work as usual.
+
+**Settings → Browser → Gemini App** has two switches:
+
+| Switch | Starts | What it does |
+| --- | --- | --- |
+| **Show Gemini App** | On | Offers Gemini App in the right panel. Turning it off closes the page but keeps you signed in. |
+| **Share Browser's cookies with Gemini App** | Off | Uses the Google sign-in from Browser's Default profile, so you sign in once for both. Agents that use Browser can then reach the same Google account. Leave it off to keep Gemini separate. |
+
+If Google refuses to sign you in inside the app, a note says so and offers **Open in system browser**.
+
+Your agents and your Gemini chats do not see each other. To move something between them, copy and paste it. What you type or upload in Gemini goes to Google, just like on its website.
+
 ## Tools
 
 **Settings → Tools** is where you add MCP servers, which give your agents extra tools. You can add one yourself or bring in one that your agents already use, and see any that failed to start. Signing in to a server from this page needs the **MCP gateway**, which you turn on in **Settings → Labs**.
