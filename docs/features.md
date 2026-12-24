@@ -137,6 +137,17 @@ When the AI shows a **Thought** block, open it and select some text. **Cite** ad
 
 <img src="images/thought-cite.png" alt="Selected text in a Thought block with the Cite and Ask in side chat buttons" width="560">
 
+### Side chats
+
+A side chat is a small chat beside your main one. It knows what the main thread is about, and the main thread carries on without being disturbed.
+
+Open the right panel and choose **Side chat**, or press `S` while the panel's list is showing. The `+` menu at the top of the panel has it too.
+
+- **The first one** starts at once.
+- **After that,** Side chat shows a list: **New side chat** on top, then the saved ones, the last opened first. Press `S` again, or `Enter`, for a new one.
+
+**Closing is not deleting.** When you close a side chat, it stays saved under its main thread, and a short note offers **Reopen**. Only a side chat without any messages is dropped when you close it. To remove one for good, use the trash icon at the top of the side chat. It always asks first, even when **Delete confirmation** is off in **Settings > General**.
+
 ## Auto-Guard
 
 Auto-Guard pauses work that no person started, such as scheduled tasks, messages from other agents, and `/goal` loops, when either:

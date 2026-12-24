@@ -4,6 +4,16 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.9.1 (2026-12-24)
+
+### Added
+- **Find your side chats again.** **Side chat (S)** now lists the side chats saved in the thread, the last opened first, with **New side chat** on top. It works the same in **Open a surface** and in the `+` menu of the right panel. If the thread has no saved side chats, `S` still starts one at once. If it has some, press `S` twice for a new one.
+- **A note when you close a side chat.** It says that the side chat is saved, and **Reopen** brings it back. A side chat without any messages still closes without a note and is not kept.
+
+### Changed
+- **Clearer buttons.** Pointing at `x` on a side chat says which thread it stays saved under. Pointing at the trash icon says **Delete side chat**.
+- **Deleting a side chat with the trash icon always asks first**, even when **Delete confirmation** is off in **Settings > General**.
+
 ## 1.9.0 (2026-12-24)
 
 ### Added

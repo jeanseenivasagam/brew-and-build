@@ -7644,10 +7644,47 @@ index d5e0a698c2..e1aeb6a01d 100644
  
  const isGlobalPullRequests = (ref: ScopedThreadRef) =>
 diff --git a/apps/web/src/components/RightPanelTabs.browser.test.tsx b/apps/web/src/components/RightPanelTabs.browser.test.tsx
-index 5c627b1037..89c6261f5a 100644
+index 5c627b1037..b987c46bf1 100644
 --- a/apps/web/src/components/RightPanelTabs.browser.test.tsx
 +++ b/apps/web/src/components/RightPanelTabs.browser.test.tsx
-@@ -123,6 +123,51 @@ function releaseThumbButton(
+@@ -20,19 +20,34 @@ vi.mock(import("../localApi"), async (original) => ({
+ }));
+ 
+ const SIDE_CHAT_TITLE = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة (v2)";
++const LONG_PARENT_TITLE = `Plan the spring menu ${"and-the-opening-hours".repeat(6)} for every shop`;
+ vi.mock(import("../state/threads"), async (original) => {
+   const { Atom: EffectAtom } = await import("effect/reactivity");
+   const sideChatShellAtom = EffectAtom.make(() => ({
+     title: SIDE_CHAT_TITLE,
+-    lineage: { sideChat: true },
++    lineage: { sideChat: true, parentThreadId: "parent-1" },
++    latestRun: null,
++    latestUserMessageAt: "2026-01-01T00:00:00.000Z",
+     runtime: null,
+   }));
++  const emptySideChatAtom = EffectAtom.make((get) => ({
++    ...get(sideChatShellAtom),
++    title: "Side chat",
++    latestUserMessageAt: null,
++  }));
++  const parentShellAtom = EffectAtom.make(() => ({ title: LONG_PARENT_TITLE, lineage: {} }));
+   const emptyShellAtom = EffectAtom.make(null);
+   return {
+     ...(await original()),
+     environmentThreadShells: {
+       quietThreadShellAtom: (ref: { readonly threadId: string }) =>
+-        ref.threadId === "side-chat-1" ? sideChatShellAtom : emptyShellAtom,
++        ref.threadId === "side-chat-1"
++          ? sideChatShellAtom
++          : ref.threadId === "empty-side-chat"
++            ? emptySideChatAtom
++            : ref.threadId === "parent-1"
++              ? parentShellAtom
++              : emptyShellAtom,
+     } as never,
+   };
+ });
+@@ -123,6 +138,137 @@ function releaseThumbButton(
  
  const STAYS_PUT = { focusMoved: false, routerMoved: false };
  
@@ -7696,23 +7733,149 @@ index 5c627b1037..89c6261f5a 100644
 +  });
 +});
 +
++describe("Side chat (S)", () => {
++  const SAVED = [
++    { threadId: ThreadId.make("saved-new"), title: "Check the copy", openedAt: 2 },
++    { threadId: ThreadId.make("saved-old"), title: "Older question", openedAt: 1 },
++  ];
++  const props = () => ({
++    onAddSideChat: vi.fn(),
++    onOpenSideChat: vi.fn(),
++    sideChatAvailable: true,
++    sideChats: SAVED,
++  });
++  const launcher = (overrides: Partial<RightPanelTabsProps>) =>
++    panel(BROWSER_SURFACE, [], { activeSurfaceId: null, ...overrides });
++  const openAddMenu = (screen: Awaited<ReturnType<typeof render>>) =>
++    screen.getByRole("button", { name: "Add panel surface" }).click();
++  const newSideChat = page.getByRole("menuitem", { name: "New side chat S" });
++
++  it("starts one at once, from both places, while the thread has none", async () => {
++    const empty = { ...props(), sideChats: [] };
++    await using screen = await render(launcher(empty));
++    await userEvent.keyboard("s");
++    expect(empty.onAddSideChat).toHaveBeenCalledTimes(1);
++    await screen.rerender(panel(DIFF_SURFACE, [DIFF_SURFACE], empty));
++    await openAddMenu(screen);
++    await expect.element(page.getByRole("menuitem", { name: "Side chat S" })).toBeVisible();
++    await userEvent.keyboard("s");
++    expect(empty.onAddSideChat).toHaveBeenCalledTimes(2);
++  });
++
++  it.each(["empty panel", "Add menu"] as const)(
++    "lists the saved ones from the %s, with S again or Enter for a new one",
++    async (place) => {
++      const given = props();
++      const inAddMenu = place === "Add menu";
++      await using screen = await render(
++        inAddMenu ? panel(DIFF_SURFACE, [DIFF_SURFACE], given) : launcher(given),
++      );
++      const show = async () => {
++        if (inAddMenu) {
++          await openAddMenu(screen);
++          await expect.element(page.getByRole("menuitem", { name: "Side chat S" })).toBeVisible();
++        }
++        await userEvent.keyboard("s");
++        await expect.element(newSideChat).toBeVisible();
++      };
++      await show();
++      expect(given.onAddSideChat).not.toHaveBeenCalled();
++      const rows = page
++        .getByRole("menuitem")
++        .elements()
++        .map((row) => row.textContent ?? "");
++      const first = rows.findIndex((row) => row.startsWith("New side chat"));
++      expect(rows[first + 1]).toContain("Check the copy");
++      expect(rows[first + 2]).toContain("Older question");
++      await userEvent.keyboard("s");
++      expect(given.onAddSideChat).toHaveBeenCalledTimes(1);
++      await expect.element(newSideChat).not.toBeInTheDocument();
++
++      await show();
++      await vi.waitFor(() => {
++        expect(newSideChat.element()).toBe(document.activeElement);
++      });
++      await userEvent.keyboard("{Enter}");
++      expect(given.onAddSideChat).toHaveBeenCalledTimes(2);
++      await expect.element(newSideChat).not.toBeInTheDocument();
++
++      await show();
++      await page.getByRole("menuitem", { name: /^Older question/ }).click();
++      expect(given.onOpenSideChat).toHaveBeenCalledExactlyOnceWith("saved-old");
++      expect(given.onAddSideChat).toHaveBeenCalledTimes(2);
++    },
++  );
++
++  it("still lists the saved ones while a new one cannot start", async () => {
++    const given = { ...props(), sideChatDisabledReason: "Not yet." };
++    await using _screen = await render(launcher(given));
++    await userEvent.keyboard("s");
++    await expect.element(newSideChat).toBeVisible();
++    await expect.element(newSideChat).toHaveAttribute("aria-disabled", "true");
++    await userEvent.keyboard("s");
++    expect(given.onAddSideChat).not.toHaveBeenCalled();
++    await page.getByRole("menuitem", { name: /^Check the copy/ }).click();
++    expect(given.onOpenSideChat).toHaveBeenCalledExactlyOnceWith("saved-new");
++  });
++});
++
  describe("right panel thumb buttons", () => {
    it("go back and forward in the active browser tab instead of the app router", async () => {
      const actions: string[] = [];
+@@ -253,6 +399,27 @@ describe("preview file tab context menu", () => {
+ });
+ 
+ describe("side chat tab", () => {
++  it("says where a saved side chat stays, inside a narrow tooltip, and only Close tab for an empty one", async () => {
++    const tab = (id: string): RightPanelSurface => ({
++      id: `thread:${id}`,
++      kind: "thread",
++      threadId: ThreadId.make(id),
++    });
++    const saved = tab("side-chat-1");
++    const empty = tab("empty-side-chat");
++    await using screen = await render(panel(saved, [saved, empty, DIFF_SURFACE]));
++    await screen.getByRole("button", { name: `Close ${SIDE_CHAT_TITLE}` }).hover();
++    const tooltip = page.getByText(`Close tab (saved under ${LONG_PARENT_TITLE})`);
++    await expect.element(tooltip).toBeVisible();
++    const box = tooltip.element().getBoundingClientRect();
++    expect(box.width).toBeLessThanOrEqual(320);
++    expect(tooltip.element().scrollWidth).toBeLessThanOrEqual(tooltip.element().clientWidth);
++
++    await screen.getByRole("button", { name: "Close Side chat" }).hover();
++    await expect.element(page.getByText("Close tab", { exact: true })).toBeVisible();
++    await expect.element(tooltip).not.toBeInTheDocument();
++  });
++
+   it("lays a right-to-left title out right to left in its tooltip", async () => {
+     const sideChat: RightPanelSurface = {
+       id: "thread:side-chat-1",
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index a30422e3e2..cd1a539d1a 100644
+index a30422e3e2..39e11c01fe 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
-@@ -132,6 +132,8 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+@@ -7,7 +7,7 @@ import {
+   preloadThreadPullRequestsPanel,
+ } from "./chat/rightPanelSurfacePreload";
+ import type { MessageResolver } from "../i18n/messages";
+-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import {
+   threadRuntimeIsActive,
+   type EnvironmentThreadShell,
+@@ -132,6 +132,11 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
  import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
  import { textDirection } from "~/textDirection";
  import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 +import { GeminiIcon } from "~/components/gemini/GeminiIcon";
 +import { geminiSurfaceActions } from "~/components/gemini/geminiSurfaceActions";
++import { SideChatMenuItems } from "./chat/SideChatMenuItems";
++import { savedSideChatParentTitleAtom } from "./chat/sideChatList";
++import type { SideChatListEntry } from "./chat/sideChatList.logic";
  
  export interface RightPanelTabsHandle {
    closeSelectedTabs: () => boolean;
-@@ -177,6 +179,8 @@ export interface RightPanelTabsProps {
+@@ -177,6 +182,8 @@ export interface RightPanelTabsProps {
    onAddBrowser: () => void;
    /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
    onAddBrowserInProfile: (profileId: string) => void;
@@ -7721,7 +7884,17 @@ index a30422e3e2..cd1a539d1a 100644
    onAddTerminal: () => void;
    onAddDiff: () => void;
    onAddFiles: () => void;
-@@ -371,6 +375,7 @@ function RightPanelEmptyState(props: {
+@@ -187,6 +194,9 @@ export interface RightPanelTabsProps {
+   onAddSubagents?: (() => void) | undefined;
+   /** Absent where side chats are not offered. */
+   onAddSideChat?: (() => void) | undefined;
++  /** The thread's saved side chats, which Side chat lists beside a new one. */
++  sideChats?: ReadonlyArray<SideChatListEntry>;
++  onOpenSideChat?: ((threadId: ThreadId) => void) | undefined;
+   browserAvailable: boolean;
+   terminalAvailable: boolean;
+   diffAvailable: boolean;
+@@ -371,6 +381,7 @@ function RightPanelEmptyState(props: {
    onAddBrowser: () => void;
    onAddBrowserInProfile: (profileId: string) => void;
    browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
@@ -7729,7 +7902,25 @@ index a30422e3e2..cd1a539d1a 100644
    onAddTerminal: () => void;
    onAddDiff: () => void;
    onAddFiles: () => void;
-@@ -405,6 +410,7 @@ function RightPanelEmptyState(props: {
+@@ -391,10 +402,17 @@ function RightPanelEmptyState(props: {
+   subagentsAvailable: boolean;
+   sideChatAvailable: boolean;
+   sideChatDisabledReason: string | null;
++  sideChats: ReadonlyArray<SideChatListEntry>;
++  onOpenSideChat: ((threadId: ThreadId) => void) | undefined;
+ }) {
+   const gt = useGT();
+   const messages = useMessages();
+   const [highlight, setHighlight] = useState(-1);
++  const [sideChatMenuOpen, setSideChatMenuOpen] = useState(false);
++  const sideChatRowRef = useRef<HTMLButtonElement>(null);
++  const { onAddSideChat, onOpenSideChat } = props;
++  const canStartSideChat = props.sideChatAvailable && !props.sideChatDisabledReason;
++  const listsSideChats = onOpenSideChat !== undefined && props.sideChats.length > 0;
+ 
+   const actions = [
+     {
+@@ -405,6 +423,7 @@ function RightPanelEmptyState(props: {
        disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
        onClick: props.onAddBrowser,
      },
@@ -7737,7 +7928,69 @@ index a30422e3e2..cd1a539d1a 100644
      {
        label: msg("Terminal"),
        icon: TerminalSquare,
-@@ -683,6 +689,8 @@ function surfaceTitle(
+@@ -476,10 +495,10 @@ function RightPanelEmptyState(props: {
+             description: msg("Ask a side question while this thread keeps working."),
+             icon: MessagesSquare,
+             shortcut: "S",
+-            available: props.sideChatAvailable && !props.sideChatDisabledReason,
++            available: canStartSideChat || listsSideChats,
+             disabledReason:
+               props.sideChatDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.sideChat),
+-            onClick: props.onAddSideChat,
++            onClick: listsSideChats ? () => setSideChatMenuOpen(true) : props.onAddSideChat,
+           },
+         ]
+       : []),
+@@ -583,6 +602,13 @@ function RightPanelEmptyState(props: {
+               >
+                 <button
+                   type="button"
++                  ref={action.label === "Side chat" ? sideChatRowRef : undefined}
++                  aria-haspopup={
++                    action.label === "Side chat" && listsSideChats ? "menu" : undefined
++                  }
++                  aria-expanded={
++                    action.label === "Side chat" && listsSideChats ? sideChatMenuOpen : undefined
++                  }
+                   onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
+                   onFocus={"onPreload" in action ? action.onPreload : undefined}
+                   onClick={action.onClick}
+@@ -631,6 +657,34 @@ function RightPanelEmptyState(props: {
+                     </MenuPopup>
+                   </Menu>
+                 ) : null}
++                {action.label === "Side chat" && listsSideChats && onAddSideChat ? (
++                  <Menu open={sideChatMenuOpen} onOpenChange={setSideChatMenuOpen}>
++                    <MenuPopup
++                      anchor={sideChatRowRef}
++                      align="end"
++                      side="bottom"
++                      sideOffset={6}
++                      className="w-72"
++                      finalFocus={sideChatRowRef}
++                      onKeyDownCapture={(event) => {
++                        if (!surfaceShortcutActionForKey([action], event.nativeEvent)) return;
++                        event.preventDefault();
++                        event.stopPropagation();
++                        if (!canStartSideChat) return;
++                        setSideChatMenuOpen(false);
++                        onAddSideChat();
++                      }}
++                    >
++                      <SideChatMenuItems
++                        sideChats={props.sideChats}
++                        canStart={canStartSideChat}
++                        focusStart
++                        onStart={onAddSideChat}
++                        onOpen={onOpenSideChat}
++                      />
++                    </MenuPopup>
++                  </Menu>
++                ) : null}
+               </div>
+             ) : (
+               <DisabledReasonTooltip
+@@ -683,6 +737,8 @@ function surfaceTitle(
        return resolve(msg("Linked items"));
      case "subagents":
        return resolve(msg("Subagents"));
@@ -7746,7 +7999,7 @@ index a30422e3e2..cd1a539d1a 100644
      case "issue":
        // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
        return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
-@@ -785,6 +793,8 @@ function SurfaceIcon({
+@@ -785,6 +841,8 @@ function SurfaceIcon({
        );
      case "pull-requests":
        return <PullRequestGlyph.link className="size-3 shrink-0" />;
@@ -7755,7 +8008,72 @@ index a30422e3e2..cd1a539d1a 100644
      case "subagents":
        return (
          <>
-@@ -1371,6 +1381,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -838,8 +896,10 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
+ }
+ 
+ const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
++const NO_PARENT_TITLE = Atom.make<string | null>(null);
+ const selectIsSubagentTab = (shell: EnvironmentThreadShell | null) =>
+   shell !== null && shell.lineage.sideChat !== true;
++const selectIsSideChat = (shell: EnvironmentThreadShell | null) => shell?.lineage.sideChat === true;
+ const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
+   shell === null
+     ? null
+@@ -1124,6 +1184,14 @@ function RightPanelTab(
+   const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
+   const title = sideChatTitle ?? props.title;
+   const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
++  const isSideChat = useAtomValue(sideChatShellAtom, selectIsSideChat);
++  const savedUnder = useAtomValue(
++    surface.kind === "thread" && props.environmentId !== null
++      ? savedSideChatParentTitleAtom(
++          scopedThreadKey(scopeThreadRef(props.environmentId, surface.threadId)),
++        )
++      : NO_PARENT_TITLE,
++  );
+   const subagentsTabState =
+     surface.kind !== "subagents" ||
+     props.subagentsStatus === null ||
+@@ -1137,7 +1205,18 @@ function RightPanelTab(
+   const tabActivityState = sideChatState ?? subagentsTabState;
+   const content = (
+     <>
+-      <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
++      <PanelTabCloseButton
++        label={gt`Close ${{ title }}`}
++        onClick={() => onClose(surface)}
++        {...(isSideChat
++          ? {
++              tooltip:
++                savedUnder === null
++                  ? gt`Close tab`
++                  : gt`Close tab (saved under ${{ parent: savedUnder }})`,
++            }
++          : {})}
++      >
+         <SurfaceIcon
+           surface={surface}
+           previewUrl={props.previewUrl}
+@@ -1301,6 +1380,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+     endId: string;
+   } | null>(null);
+   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
++  const [sideChatSubmenuOpen, setSideChatSubmenuOpen] = useState(false);
++  const [sideChatSubmenuByKey, setSideChatSubmenuByKey] = useState(false);
+   const [tabScrollState, setTabScrollState] = useState({
+     hasOverflow: false,
+     canScrollLeft: false,
+@@ -1362,6 +1443,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+     });
+   };
+ 
++  const { onAddSideChat, onOpenSideChat, sideChats = [] } = props;
++  const canStartSideChat = props.sideChatAvailable === true && !props.sideChatDisabledReason;
++  const listsSideChats = onOpenSideChat !== undefined && sideChats.length > 0;
+   const addSurfaceActions = [
+     {
+       label: msg("Browser"),
+@@ -1371,6 +1455,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
        disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
        onClick: props.onAddBrowser,
      },
@@ -7763,7 +8081,74 @@ index a30422e3e2..cd1a539d1a 100644
      {
        label: msg("Terminal"),
        icon: TerminalSquare,
-@@ -1984,6 +1995,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1439,7 +1524,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+             label: msg("Side chat"),
+             icon: MessagesSquare,
+             shortcut: "S",
+-            available: props.sideChatAvailable === true && !props.sideChatDisabledReason,
++            available: canStartSideChat || listsSideChats,
+             disabledReason:
+               props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
+             onClick: props.onAddSideChat,
+@@ -1500,6 +1585,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+     if (!action) return;
+     event.preventDefault();
+     event.stopPropagation();
++    if (action.label === "Side chat" && listsSideChats) {
++      // The first S lists the side chats, as on the empty panel; the second starts a new one.
++      if (!sideChatSubmenuOpen) {
++        setSideChatSubmenuByKey(true);
++        setSideChatSubmenuOpen(true);
++        return;
++      }
++      if (!canStartSideChat) return;
++    }
+     setAddSurfaceMenuOpen(false);
+     action.onClick();
+   };
+@@ -1898,6 +1992,41 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+                           </MenuSub>
+                         );
+                       }
++                      if (
++                        action.label === "Side chat" &&
++                        listsSideChats &&
++                        onAddSideChat &&
++                        onOpenSideChat
++                      ) {
++                        return (
++                          <MenuSub
++                            key={action.label}
++                            open={sideChatSubmenuOpen}
++                            onOpenChange={(open) => {
++                              setSideChatSubmenuByKey(false);
++                              setSideChatSubmenuOpen(open);
++                            }}
++                          >
++                            <MenuSubTrigger
++                              className="[&>svg:last-child]:ms-0"
++                              aria-keyshortcuts={action.shortcut}
++                            >
++                              <Icon />
++                              {messages(action.label)}
++                              <MenuShortcut>{action.shortcut}</MenuShortcut>
++                            </MenuSubTrigger>
++                            <MenuSubPopup className="w-72">
++                              <SideChatMenuItems
++                                sideChats={sideChats}
++                                canStart={canStartSideChat}
++                                focusStart={sideChatSubmenuByKey}
++                                onStart={onAddSideChat}
++                                onOpen={onOpenSideChat}
++                              />
++                            </MenuSubPopup>
++                          </MenuSub>
++                        );
++                      }
+                       return (
+                         <SurfaceMenuItem
+                           key={action.label}
+@@ -1984,6 +2113,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
              onAddBrowser={props.onAddBrowser}
              onAddBrowserInProfile={props.onAddBrowserInProfile}
              browserProfiles={browserProfiles}
@@ -7771,6 +8156,15 @@ index a30422e3e2..cd1a539d1a 100644
              onAddTerminal={props.onAddTerminal}
              onAddDiff={props.onAddDiff}
              onAddFiles={props.onAddFiles}
+@@ -2002,6 +2132,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+             subagentsAvailable={props.subagentsAvailable === true}
+             sideChatAvailable={props.sideChatAvailable === true}
+             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
++            sideChats={sideChats}
++            onOpenSideChat={onOpenSideChat}
+           />
+         ) : (
+           props.children
 diff --git a/apps/web/src/components/UpdatingOverlay.browser.test.tsx b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
 new file mode 100644
 index 0000000000..9306e01cfb
@@ -7991,10 +8385,14 @@ index 1a3020de89..7d5e615337 100644
        type: "info",
        title: m(msg("Open a thread to see the cheat sheet.")),
 diff --git a/apps/web/src/components/chat/ChatRightPanel.tsx b/apps/web/src/components/chat/ChatRightPanel.tsx
-index 98e9e9caf5..047c24cc0a 100644
+index 98e9e9caf5..b080595d58 100644
 --- a/apps/web/src/components/chat/ChatRightPanel.tsx
 +++ b/apps/web/src/components/chat/ChatRightPanel.tsx
-@@ -2,6 +2,8 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
+@@ -1,9 +1,14 @@
+-import type { ScopedThreadRef } from "@t3tools/contracts";
++import { useAtomValue } from "@effect/atom-react";
++import { scopedThreadKey } from "@t3tools/client-runtime/environment";
++import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
  import { previewRuntimeTabId } from "../../browser/previewRuntimeTabId";
  import { usePreviewPanelInlineSize } from "../../hooks/usePreviewPanelInlineSize";
  import { useThreadPreviewState } from "../../previewStateStore";
@@ -8002,16 +8400,21 @@ index 98e9e9caf5..047c24cc0a 100644
 +import { useGeminiAvailable } from "../gemini/geminiSettings";
  import { RightPanelSheet } from "../RightPanelSheet";
  import { RightPanelTabs, type RightPanelTabsProps } from "../RightPanelTabs";
++import { NO_SIDE_CHATS, sideChatListAtom } from "./sideChatList";
  
-@@ -14,6 +16,7 @@ type ChatRightPanelProps = Omit<
+ type ChatRightPanelProps = Omit<
+   RightPanelTabsProps,
+@@ -14,6 +19,9 @@ type ChatRightPanelProps = Omit<
    | "desktopByTabId"
    | "previewRuntimeTabId"
    | "widthStorageKey"
 +  | "onAddGemini"
++  | "sideChats"
++  | "onOpenSideChat"
  > & {
    readonly threadRef: ScopedThreadRef;
    readonly sheet: boolean;
-@@ -48,10 +51,15 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+@@ -48,10 +56,22 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
    const previewState = useThreadPreviewState(threadRef);
    const resolvePreviewRuntimeTabId = (tabId: string) =>
      previewRuntimeTabId(threadRef, previewState.serverEpoch, tabId);
@@ -8019,19 +8422,28 @@ index 98e9e9caf5..047c24cc0a 100644
 +  const openGemini = geminiAvailable
 +    ? () => useRightPanelStore.getState().open(threadRef, "gemini")
 +    : undefined;
++  const sideChats = useAtomValue(
++    tabs.onAddSideChat ? sideChatListAtom(scopedThreadKey(threadRef)) : NO_SIDE_CHATS,
++  );
++  const openSideChat = (threadId: ThreadId) =>
++    useRightPanelStore.getState().openThread(threadRef, threadId);
    if (!sheet) {
      return (
        <RightPanelTabs
          {...tabs}
 +        onAddGemini={openGemini}
++        sideChats={sideChats}
++        onOpenSideChat={openSideChat}
          mode="inline"
          maximized={maximized}
          inlineSize={inlineSize}
-@@ -69,6 +77,7 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
+@@ -69,6 +89,9 @@ export function ChatRightPanel(props: ChatRightPanelProps) {
      >
        <RightPanelTabs
          {...tabs}
 +        onAddGemini={openGemini}
++        sideChats={sideChats}
++        onOpenSideChat={openSideChat}
          mode="sheet"
          inlineSize={inlineSize}
          layoutControls={layoutControls}
@@ -8830,6 +9242,200 @@ index c22532acd9..94ffc550c5 100644
      case "thread":
        // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
        return (
+diff --git a/apps/web/src/components/chat/SideChatMenuItems.tsx b/apps/web/src/components/chat/SideChatMenuItems.tsx
+new file mode 100644
+index 0000000000..d00dca2f14
+--- /dev/null
++++ b/apps/web/src/components/chat/SideChatMenuItems.tsx
+@@ -0,0 +1,68 @@
++import type { ThreadId } from "@t3tools/contracts";
++import { T, useGT } from "gt-react";
++import { Plus } from "lucide-react";
++import { useEffect, useRef } from "react";
++
++import { textDirection } from "~/textDirection";
++import { RelativeTime } from "../RelativeTime";
++import {
++  MenuGroup,
++  MenuGroupLabel,
++  MenuItem,
++  MenuItemDetail,
++  MenuSeparator,
++  MenuShortcut,
++} from "../ui/menu";
++import type { SideChatListEntry } from "./sideChatList.logic";
++
++/** What Side chat (S) offers once the thread has side chats: a new one, then the saved ones. */
++export function SideChatMenuItems(props: {
++  readonly sideChats: ReadonlyArray<SideChatListEntry>;
++  readonly canStart: boolean;
++  /** Opened with S or from the empty panel, which leaves focus on the popup: Enter then starts one. */
++  readonly focusStart: boolean;
++  readonly onStart: () => void;
++  readonly onOpen: (threadId: ThreadId) => void;
++}) {
++  const gt = useGT();
++  const startRef = useRef<HTMLDivElement>(null);
++  const { focusStart } = props;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus after the popup has taken it
++  useEffect(() => {
++    const start = startRef.current;
++    if (!focusStart || !start) return;
++    const view = start.ownerDocument.defaultView ?? window;
++    const frame = view.requestAnimationFrame(() => start.focus({ preventScroll: true }));
++    return () => view.cancelAnimationFrame(frame);
++  }, [focusStart]);
++  return (
++    <>
++      <MenuItem
++        ref={startRef}
++        disabled={!props.canStart}
++        aria-keyshortcuts="S"
++        onClick={props.onStart}
++      >
++        <Plus />
++        <T>New side chat</T>
++        <MenuShortcut>S</MenuShortcut>
++      </MenuItem>
++      <MenuSeparator />
++      <MenuGroup>
++        <MenuGroupLabel>
++          <T>Saved side chats</T>
++        </MenuGroupLabel>
++        {props.sideChats.map((sideChat) => (
++          <MenuItem key={sideChat.threadId} onClick={() => props.onOpen(sideChat.threadId)}>
++            <span className="min-w-0 truncate" dir={textDirection(sideChat.title)}>
++              {sideChat.title || gt`Side chat`}
++            </span>
++            <MenuItemDetail>
++              <RelativeTime timestamp={new Date(sideChat.openedAt).toISOString()} />
++            </MenuItemDetail>
++          </MenuItem>
++        ))}
++      </MenuGroup>
++    </>
++  );
++}
+diff --git a/apps/web/src/components/chat/SideThreadPane.tsx b/apps/web/src/components/chat/SideThreadPane.tsx
+index 7fcf620636..76e7f2c3f3 100644
+--- a/apps/web/src/components/chat/SideThreadPane.tsx
++++ b/apps/web/src/components/chat/SideThreadPane.tsx
+@@ -26,7 +26,6 @@ import { useEffect, useState, type ReactNode } from "react";
+ import { useClosedViewStore } from "../../closedViewStore";
+ import { useComposerDraftStore } from "../../composerDraftStore";
+ import { ComposerHandleContext } from "../../composerHandleContext";
+-import { useClientSettings } from "../../hooks/useSettings";
+ import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
+ import type { SideChatParentPanel } from "../../lib/sideChatPane";
+ import { readLocalApi } from "../../localApi";
+@@ -58,6 +57,7 @@ import { toastManager } from "../ui/toast";
+ import { AgentElapsed } from "./AgentElapsed";
+ import { BackgroundThreadContext } from "./backgroundThread";
+ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
++import { savedSideChatParentTitleAtom } from "./sideChatList";
+ import { closeThreadFindIn } from "./threadFindStore";
+ import {
+   projectionToTimingSource,
+@@ -204,7 +204,7 @@ export default function SideThreadPane(props: {
+   const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow, {
+     reportFailure: false,
+   });
+-  const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
++  const savedUnder = useAtomValue(savedSideChatParentTitleAtom(scopedThreadKey(threadRef)));
+   const [deleting, setDeleting] = useState(false);
+   const [stopping, setStopping] = useState(false);
+   // Closing an unused side chat deletes it, which would leave the link unreadable.
+@@ -220,20 +220,19 @@ export default function SideThreadPane(props: {
+ 
+   const deleteSideChat = async () => {
+     if (!canOperate || shell === null || deleting) return;
+-    if (confirmThreadDelete) {
+-      const api = readLocalApi();
+-      if (!api) return;
+-      const confirmed = await settlePromise(() =>
+-        api.dialogs.confirm(
+-          [
+-            gt`Delete side chat "${{ title: shell.title }}"?`,
+-            gt`This permanently clears its conversation history.`,
+-          ].join("\n"),
+-          { variant: "destructive" },
+-        ),
+-      );
+-      if (confirmed._tag === "Failure" || !confirmed.value) return;
+-    }
++    // Always asks, whatever Delete confirmation says: the button sits right next to Close.
++    const api = readLocalApi();
++    if (!api) return;
++    const confirmed = await settlePromise(() =>
++      api.dialogs.confirm(
++        [
++          gt`Delete side chat "${{ title: shell.title }}"?`,
++          gt`This permanently clears its conversation history.`,
++        ].join("\n"),
++        { variant: "destructive" },
++      ),
++    );
++    if (confirmed._tag === "Failure" || !confirmed.value) return;
+     setDeleting(true);
+     const result = await deleteThread({
+       environmentId: parentRef.environmentId,
+@@ -369,23 +368,39 @@ export default function SideThreadPane(props: {
+             }
+             side="bottom"
+           />
+-          <Button
+-            variant="ghost"
+-            size="icon-xs"
+-            aria-label={gt`Delete side chat`}
+-            disabled={!canOperate || shell === null || deleting}
+-            onClick={() => void deleteSideChat()}
+-          >
+-            <Trash2Icon />
+-          </Button>
+-          <Button
+-            variant="ghost"
+-            size="icon-xs"
+-            aria-label={gt`Close side chat`}
+-            onClick={props.onClose}
+-          >
+-            <XIcon />
+-          </Button>
++          <SharedTooltipTrigger
++            render={
++              <Button
++                variant="ghost"
++                size="icon-xs"
++                aria-label={gt`Delete side chat`}
++                disabled={!canOperate || shell === null || deleting}
++                onClick={() => void deleteSideChat()}
++              >
++                <Trash2Icon />
++              </Button>
++            }
++            label={gt`Delete side chat`}
++            side="bottom"
++          />
++          <SharedTooltipTrigger
++            render={
++              <Button
++                variant="ghost"
++                size="icon-xs"
++                aria-label={gt`Close side chat`}
++                onClick={props.onClose}
++              >
++                <XIcon />
++              </Button>
++            }
++            label={
++              savedUnder === null
++                ? gt`Close tab`
++                : gt`Close tab (saved under ${{ parent: savedUnder }})`
++            }
++            side="bottom"
++          />
+         </div>
+       ) : (
+         <SubagentPaneHeader
 diff --git a/apps/web/src/components/chat/ThoughtCitation.browser.test.tsx b/apps/web/src/components/chat/ThoughtCitation.browser.test.tsx
 new file mode 100644
 index 0000000000..11bd341352
@@ -9610,6 +10216,164 @@ index 1981c8217c..e3ab837aa9 100644
      // A message the thread lacks can also sit in a gap a jump left or inside a deferred turn fold.
      hasMoreHistory:
        input.history.hasMoreHistory ||
+diff --git a/apps/web/src/components/chat/sideChatList.logic.test.ts b/apps/web/src/components/chat/sideChatList.logic.test.ts
+new file mode 100644
+index 0000000000..216cb9e059
+--- /dev/null
++++ b/apps/web/src/components/chat/sideChatList.logic.test.ts
+@@ -0,0 +1,51 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import { describe, expect, it } from "vite-plus/test";
++
++import { listSavedSideChats, sameSideChatList } from "./sideChatList.logic";
++
++const DAY = Date.parse("2026-01-02T00:00:00.000Z");
++const sideChat = (id: string, openedAt: number | null, fields: Record<string, unknown> = {}) =>
++  ({
++    environmentId: "environment-a",
++    id,
++    title: id,
++    lineage: { sideChat: true, parentThreadId: "parent" },
++    createdAt: "2026-01-01T00:00:00.000Z",
++    updatedAt: "2026-01-01T00:00:00.000Z",
++    latestRun: null,
++    latestUserMessageAt: "2026-01-01T00:00:00.000Z",
++    opens: openedAt === null ? null : { openedAt, score: 1, picks: [] },
++    ...fields,
++  }) as unknown as EnvironmentThreadShell;
++
++describe("saved side chats", () => {
++  it("puts the last opened first and one without an open by its last change", () => {
++    const list = listSavedSideChats([
++      sideChat("never-opened", null),
++      sideChat("opened-early", DAY),
++      sideChat("opened-late", DAY + 1),
++    ]);
++    expect(list.map((entry) => entry.threadId)).toEqual([
++      "opened-late",
++      "opened-early",
++      "never-opened",
++    ]);
++  });
++
++  it("leaves out empty side chats, other threads and removed ones", () => {
++    expect(
++      listSavedSideChats([
++        sideChat("empty", DAY, { latestUserMessageAt: null }),
++        sideChat("subagent", DAY, { lineage: { parentThreadId: "parent" } }),
++        null,
++      ]),
++    ).toEqual([]);
++  });
++
++  it("counts a later open as a change, but not an update that keeps order, titles and times", () => {
++    const before = listSavedSideChats([sideChat("one", DAY)]);
++    const streaming = sideChat("one", DAY, { updatedAt: "2026-01-03T00:00:00.000Z" });
++    expect(sameSideChatList(before, listSavedSideChats([streaming]))).toBe(true);
++    expect(sameSideChatList(before, listSavedSideChats([sideChat("one", DAY + 1)]))).toBe(false);
++  });
++});
+diff --git a/apps/web/src/components/chat/sideChatList.logic.ts b/apps/web/src/components/chat/sideChatList.logic.ts
+new file mode 100644
+index 0000000000..735e00a6d9
+--- /dev/null
++++ b/apps/web/src/components/chat/sideChatList.logic.ts
+@@ -0,0 +1,49 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import { sideChatHasStarted } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
++import type { ThreadId } from "@t3tools/contracts";
++
++import { threadOpens } from "../../state/threadOpens";
++
++export interface SideChatListEntry {
++  readonly threadId: ThreadId;
++  readonly title: string;
++  /** Epoch milliseconds of the last open, or of the last change for one opened before opens were kept. */
++  readonly openedAt: number;
++}
++
++/** A side chat with a message, which stays when its tab closes. The server deletes an empty one. */
++export const isSavedSideChat = (shell: EnvironmentThreadShell | null) =>
++  shell !== null && shell.lineage.sideChat === true && sideChatHasStarted(shell);
++
++/** The saved side chats among `shells`, most recently opened first. */
++export const listSavedSideChats = (
++  shells: ReadonlyArray<EnvironmentThreadShell | null>,
++): ReadonlyArray<SideChatListEntry> =>
++  shells
++    .flatMap((shell) =>
++      shell !== null && isSavedSideChat(shell)
++        ? [
++            {
++              threadId: shell.id,
++              title: shell.title,
++              openedAt:
++                threadOpens.recency(shell).opens?.openedAt ?? (Date.parse(shell.updatedAt) || 0),
++            },
++          ]
++        : [],
++    )
++    .toSorted((left, right) => right.openedAt - left.openedAt);
++
++export const sameSideChatList = (
++  left: ReadonlyArray<SideChatListEntry>,
++  right: ReadonlyArray<SideChatListEntry>,
++) =>
++  left.length === right.length &&
++  left.every((entry, index) => {
++    const other = right[index]!;
++    return (
++      entry.threadId === other.threadId &&
++      entry.title === other.title &&
++      entry.openedAt === other.openedAt
++    );
++  });
+diff --git a/apps/web/src/components/chat/sideChatList.ts b/apps/web/src/components/chat/sideChatList.ts
+new file mode 100644
+index 0000000000..83345cd868
+--- /dev/null
++++ b/apps/web/src/components/chat/sideChatList.ts
+@@ -0,0 +1,40 @@
++import { parseScopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
++import { Atom } from "effect/reactivity";
++
++import { environmentThreadShells } from "../../state/threads";
++import {
++  isSavedSideChat,
++  listSavedSideChats,
++  sameSideChatList,
++  type SideChatListEntry,
++} from "./sideChatList.logic";
++
++export const NO_SIDE_CHATS: Atom.Atom<ReadonlyArray<SideChatListEntry>> = Atom.make([]);
++
++/**
++ * A thread's saved side chats. `sideChatsAtom` keeps its array when only an open changes, so each
++ * chat's own shell is read for the time.
++ */
++export const sideChatListAtom = Atom.family((parentKey: string) => {
++  const parentRef = parseScopedThreadKey(parentKey);
++  if (parentRef === null) return NO_SIDE_CHATS;
++  return Atom.make((get) =>
++    listSavedSideChats(
++      get(environmentThreadShells.sideChatsAtom(parentRef)).map(({ id }) =>
++        get(environmentThreadShells.threadShellAtom(scopeThreadRef(parentRef.environmentId, id))),
++      ),
++    ),
++  ).pipe(Atom.withEquality(sameSideChatList), Atom.withLabel(`side-chat-list:${parentKey}`));
++});
++
++/** The title of the thread a saved side chat stays under when its tab closes, or null. */
++export const savedSideChatParentTitleAtom = Atom.family((key: string) => {
++  const ref = parseScopedThreadKey(key);
++  return Atom.make((get) => {
++    const shell = ref === null ? null : get(environmentThreadShells.quietThreadShellAtom(ref));
++    const parentId = shell?.lineage.parentThreadId;
++    if (ref === null || !parentId || !isSavedSideChat(shell)) return null;
++    const parentRef = scopeThreadRef(ref.environmentId, parentId);
++    return get(environmentThreadShells.quietThreadShellAtom(parentRef))?.title ?? null;
++  }).pipe(Atom.withLabel(`saved-side-chat-parent-title:${key}`));
++});
 diff --git a/apps/web/src/components/chat/threadJumpGuard.ts b/apps/web/src/components/chat/threadJumpGuard.ts
 index a2fe80513f..82c3352462 100644
 --- a/apps/web/src/components/chat/threadJumpGuard.ts
@@ -18210,6 +18974,149 @@ index 87d61c6aa6..08fa3c70f3 100644
      });
  
      expect(
+diff --git a/apps/web/src/hooks/useRightPanelSurfaceClose.browser.test.tsx b/apps/web/src/hooks/useRightPanelSurfaceClose.browser.test.tsx
+index 2b58400409..d9a76bcb4b 100644
+--- a/apps/web/src/hooks/useRightPanelSurfaceClose.browser.test.tsx
++++ b/apps/web/src/hooks/useRightPanelSurfaceClose.browser.test.tsx
+@@ -42,6 +42,8 @@ vi.mock("../state/entities", () => ({
+   readThreadShell: (ref: ScopedThreadRef) => fixture.shells.get(ref.threadId) ?? null,
+   waitForThreadShellRemoval: async () => true,
+ }));
++const toasts = vi.hoisted(() => ({ add: vi.fn((_toast: unknown) => "toast-1"), close: vi.fn() }));
++vi.mock("~/components/ui/toast", () => ({ toastManager: toasts }));
+ vi.mock("../state/terminalSessions", () => ({ useKnownTerminalSessions: () => null }));
+ vi.mock("../composerDraftStore", async () => {
+   const Schema = await import("effect/Schema");
+@@ -158,3 +160,54 @@ it.each([
+     ).toHaveLength(1);
+   },
+ );
++
++it("says a closed side chat with messages is saved, and reopens it", async () => {
++  const { original, Harness } = setup("all");
++  fixture.confirm = async () => true;
++  toasts.add.mockClear();
++  const sideChat = (used: boolean) => ({
++    lineage: { sideChat: true },
++    latestRun: null,
++    latestUserMessageAt: used ? "2026-01-01T00:00:00.000Z" : null,
++  });
++  fixture.shells = new Map<string, unknown>([
++    ["used", sideChat(true)],
++    ["empty", sideChat(false)],
++    ["subagent", { ...sideChat(true), lineage: {} }],
++  ]);
++  const open = (...ids: string[]) => {
++    for (const id of ids) {
++      useRightPanelStore.getState().openThread(original, ThreadId.make(id));
++    }
++  };
++  await using screen = await render(<Harness threadRef={original} />);
++  const closeAll = () => screen.getByRole("button").click();
++
++  open("empty", "subagent");
++  await closeAll();
++  await vi.waitFor(() => {
++    expect(
++      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, original).surfaces,
++    ).toEqual([]);
++  });
++  expect(toasts.add).not.toHaveBeenCalled();
++
++  open("used", "empty");
++  await closeAll();
++  expect(toasts.add).toHaveBeenCalledTimes(1);
++  const toast = toasts.add.mock.calls[0]![0] as {
++    title: string;
++    description: string;
++    actionProps: { onClick: () => void };
++  };
++  expect(toast).toMatchObject({
++    title: "Side chat saved",
++    description: "Reopen it anytime from Side chat (S).",
++    data: { threadRef: original },
++  });
++  await act(async () => toast.actionProps.onClick());
++  expect(toasts.close).toHaveBeenCalledWith("toast-1");
++  expect(
++    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, original).surfaces,
++  ).toMatchObject([{ kind: "thread", threadId: "used" }]);
++});
+diff --git a/apps/web/src/hooks/useRightPanelSurfaceClose.ts b/apps/web/src/hooks/useRightPanelSurfaceClose.ts
+index a66fd57c9b..9b877455f7 100644
+--- a/apps/web/src/hooks/useRightPanelSurfaceClose.ts
++++ b/apps/web/src/hooks/useRightPanelSurfaceClose.ts
+@@ -3,15 +3,18 @@ import {
+   AuthPreviewOperateScope,
+   AuthTerminalOperateScope,
+   type ScopedThreadRef,
++  type ThreadId,
+ } from "@t3tools/contracts";
+ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+ import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
++import { isSavedSideChat } from "../components/chat/sideChatList.logic";
+ import { agentControlledBrowserCloseConfirmation } from "../components/ChatView.logic";
+ import { useClosedViewStore } from "../closedViewStore";
+ import { closePreviewSession } from "../components/preview/closePreviewSession";
+ import { useThreadTerminalActions } from "../components/terminal/useThreadTerminalActions";
+-import { useMessages } from "gt-react";
++import { msg, useMessages } from "gt-react";
+ 
++import { toastManager } from "~/components/ui/toast";
+ import { useOwnerWindow } from "~/lib/ownerWindow";
+ import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
+ import { focusPanelTerminalAfterClose } from "../lib/terminalFocus";
+@@ -32,7 +35,8 @@ import { useTerminalUiStateStore } from "../terminalUiStateStore";
+ import { useStableCallback } from "./useStableCallback";
+ 
+ /**
+- * Closing releases preview and terminal sessions, and deletes a side chat that never ran.
++ * Closing releases preview and terminal sessions, and deletes a side chat that never ran. One with
++ * messages stays saved, which a short toast says with a way back.
+  * Agent-driven browsers and terminal tabs require confirmation.
+  */
+ export function useRightPanelSurfaceClose(input: {
+@@ -93,6 +97,29 @@ export function useRightPanelSurfaceClose(input: {
+       });
+     }
+   };
++  const announceSavedSideChats = (ref: ScopedThreadRef, closed: readonly ThreadId[]) => {
++    const saved = closed.filter((threadId) =>
++      isSavedSideChat(readThreadShell(scopeThreadRef(ref.environmentId, threadId))),
++    );
++    if (saved.length === 0) return;
++    const toastId = toastManager.add({
++      type: "success",
++      title: saved.length === 1 ? m(msg("Side chat saved")) : m(msg("Side chats saved")),
++      description:
++        saved.length === 1
++          ? m(msg("Reopen it anytime from Side chat (S)."))
++          : m(msg("Reopen them anytime from Side chat (S).")),
++      actionProps: {
++        children: m(msg("Reopen")),
++        onClick: () => {
++          toastManager.close(toastId);
++          for (const threadId of saved) useRightPanelStore.getState().openThread(ref, threadId);
++        },
++      },
++      // Reopen shows the tab in this thread's panel, so the toast stays with the thread.
++      data: { threadRef: ref },
++    });
++  };
+   const closeAfterAgentBrowserConfirmation = (
+     toClose: readonly RightPanelSurface[],
+     closeSurfaces: () => void,
+@@ -132,6 +159,10 @@ export function useRightPanelSurfaceClose(input: {
+     const releaseOrder = closingSurfaces.toSorted(
+       (left, right) => Number(left.id === activeSurfaceId) - Number(right.id === activeSurfaceId),
+     );
++    announceSavedSideChats(
++      threadRef,
++      releaseOrder.flatMap((surface) => (surface.kind === "thread" ? [surface.threadId] : [])),
++    );
+     for (const surface of releaseOrder) {
+       releaseSurfaceResources(threadRef, surface);
+     }
 diff --git a/apps/web/src/i18n/translations/de.json b/apps/web/src/i18n/translations/de.json
 index 34964e2ec9..32318f3f21 100644
 --- a/apps/web/src/i18n/translations/de.json
