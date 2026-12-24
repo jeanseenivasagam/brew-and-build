@@ -703,6 +703,234 @@ index a96d98c69e..98f537c2ba 100644
      const destinationPath = path.join(input.appDataDirectory, names.current);
      const legacyPath = path.join(input.appDataDirectory, names.legacy);
      const inspect = (resourcePath: string) =>
+diff --git a/apps/desktop/src/app/recycleBin.test.ts b/apps/desktop/src/app/recycleBin.test.ts
+new file mode 100644
+index 0000000000..a67108dad9
+--- /dev/null
++++ b/apps/desktop/src/app/recycleBin.test.ts
+@@ -0,0 +1,110 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, describe, it } from "@effect/vitest";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import { linkDirectory } from "@t3tools/shared/testing/symlinks";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++
++import { RecycleBinError, recycleSkill, windowsDeletesAtOnce } from "./recycleBin.ts";
++
++describe("recycleSkill", () => {
++  it.effect("moves only a real personal skill folder, and never deletes", () =>
++    Effect.gen(function* () {
++      const fileSystem = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const home = yield* fileSystem.realPath(
++        yield* fileSystem.makeTempDirectoryScoped({ prefix: "skill-recycle-" }),
++      );
++      const skills = path.join(home, ".claude", "skills");
++      const bin = path.join(home, "bin");
++      yield* fileSystem.makeDirectory(bin);
++      const add = Effect.fn(function* (folder: string) {
++        yield* fileSystem.makeDirectory(folder, { recursive: true });
++        yield* fileSystem.writeFileString(path.join(folder, "SKILL.md"), "skill");
++        return folder;
++      });
++      const trashed: string[] = [];
++      const failure = Effect.fail(new RecycleBinError({ cause: "refused" }));
++      const working: Parameters<typeof recycleSkill>[1] = {
++        deletesAtOnce: () => Effect.succeed(false),
++        trash: (folder) => {
++          trashed.push(folder);
++          return fileSystem
++            .rename(folder, path.join(bin, path.basename(folder)))
++            .pipe(Effect.mapError((cause) => new RecycleBinError({ cause })));
++        },
++      };
++      const attempt = (folder: string, overrides: Partial<typeof working> = {}) =>
++        recycleSkill(folder, { ...working, ...overrides }).pipe(
++          Effect.provideService(HostProcess.HomeDirectory, home),
++          Effect.provideService(HostProcess.Platform, "win32"),
++        );
++
++      const own = yield* add(path.join(skills, "own"));
++      // The bin is off, its settings cannot be read, it refuses, or it does nothing.
++      for (const broken of [
++        { deletesAtOnce: () => Effect.succeed(true) },
++        { deletesAtOnce: () => failure },
++        { trash: () => failure },
++        { trash: () => Effect.void },
++      ]) {
++        assert.strictEqual(yield* attempt(own, broken), "unavailable");
++        assert.isTrue(yield* fileSystem.exists(path.join(own, "SKILL.md")));
++      }
++
++      const outside = yield* add(path.join(home, "work", ".claude", "skills", "project"));
++      const linked = path.join(skills, "linked");
++      yield* linkDirectory(outside, linked);
++      const synced = yield* add(path.join(skills, "synced", "account", "cloud"));
++      for (const folder of [outside, linked, synced, skills, home]) {
++        assert.strictEqual(yield* attempt(folder), "refused");
++      }
++      // The folder turns into a link while the settings are read.
++      const swapped = yield* add(path.join(skills, "swapped"));
++      const swap = Effect.gen(function* () {
++        yield* fileSystem.remove(swapped, { recursive: true });
++        yield* linkDirectory(outside, swapped);
++        return false;
++      }).pipe(Effect.mapError((cause) => new RecycleBinError({ cause })));
++      assert.strictEqual(yield* attempt(swapped, { deletesAtOnce: () => swap }), "refused");
++      assert.deepStrictEqual(trashed, []);
++      assert.isTrue(yield* fileSystem.exists(path.join(outside, "SKILL.md")));
++
++      assert.strictEqual(yield* attempt(own), "recycled");
++      assert.isTrue(yield* fileSystem.exists(path.join(bin, "own", "SKILL.md")));
++    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++  );
++
++  /** Registry values by `root\key\name`; anything else reads as not set. */
++  const koffi = (values: Record<string, number>, status = 2) => ({
++    load: () => ({
++      func: (_convention: string, name: string) =>
++        name === "RegGetValueW"
++          ? (_root: number, key: string, value: string, _f: number, _t: null, data: Buffer) => {
++              const found = Object.entries(values).find(([id]) => `${key}\\${value}`.endsWith(id));
++              if (found === undefined) return status;
++              data.writeUInt32LE(found[1]);
++              return 0;
++            }
++          : (_drive: string, volume: Buffer) => {
++              volume.write("\\\\?\\Volume{abc}\\\0", "utf16le");
++              return 1;
++            },
++    }),
++  });
++  const deletesAtOnce = (fake: ReturnType<typeof koffi>) =>
++    Effect.promise(() =>
++      windowsDeletesAtOnce(async () => fake as never, "C:\\Users\\x").catch(() => "unreadable"),
++    );
++
++  it.effect("reads the drive's Recycle Bin setting and the policy", () =>
++    Effect.gen(function* () {
++      assert.strictEqual(yield* deletesAtOnce(koffi({})), false);
++      assert.strictEqual(yield* deletesAtOnce(koffi({ "{abc}\\NukeOnDelete": 0 })), false);
++      assert.strictEqual(yield* deletesAtOnce(koffi({ "{abc}\\NukeOnDelete": 1 })), true);
++      assert.strictEqual(yield* deletesAtOnce(koffi({ "Explorer\\NoRecycleFiles": 1 })), true);
++      assert.strictEqual(yield* deletesAtOnce(koffi({}, 5)), "unreadable");
++    }),
++  );
++});
+diff --git a/apps/desktop/src/app/recycleBin.ts b/apps/desktop/src/app/recycleBin.ts
+new file mode 100644
+index 0000000000..1e7751db2a
+--- /dev/null
++++ b/apps/desktop/src/app/recycleBin.ts
+@@ -0,0 +1,106 @@
++import type { RecycleSkillResult } from "@t3tools/contracts";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import { checkPersonalSkillFolder } from "@t3tools/shared/personalSkillFolder";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import type * as Path from "effect/Path";
++import * as Schema from "effect/Schema";
++import type * as Koffi from "koffi";
++
++const HKEY_CURRENT_USER = -0x7fffffff;
++const HKEY_LOCAL_MACHINE = -0x7ffffffe;
++const ERROR_FILE_NOT_FOUND = 2;
++const RRF_RT_REG_DWORD = 0x10;
++const VOLUMES = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\BitBucket\\Volume";
++const POLICIES = "Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\Explorer";
++
++/**
++ * Whether Windows is set to delete at once instead of using the Recycle Bin of the drive that holds
++ * `folder`, by the drive's own setting or by policy. Throws when the settings cannot be read.
++ */
++export async function windowsDeletesAtOnce(
++  loadKoffi: () => Promise<Pick<typeof Koffi, "load">>,
++  folder: string,
++): Promise<boolean> {
++  const koffi = await loadKoffi();
++  const getValue = koffi
++    .load("advapi32.dll")
++    .func("__stdcall", "RegGetValueW", "int32", [
++      "intptr_t",
++      "str16",
++      "str16",
++      "uint32",
++      "void *",
++      "void *",
++      "void *",
++    ]);
++  const getVolumeName = koffi
++    .load("kernel32.dll")
++    .func("__stdcall", "GetVolumeNameForVolumeMountPointW", "int32", ["str16", "void *", "uint32"]);
++  const isSet = (root: number, key: string, name: string) => {
++    const data = Buffer.alloc(4);
++    const size = Buffer.alloc(4);
++    size.writeUInt32LE(data.length);
++    const status = getValue(root, key, name, RRF_RT_REG_DWORD, null, data, size) as number;
++    if (status === ERROR_FILE_NOT_FOUND) return false;
++    if (status !== 0) throw new Error(`RegGetValueW failed with status ${status}`);
++    return data.readUInt32LE() !== 0;
++  };
++
++  const volume = Buffer.alloc(128);
++  const drive = folder.slice(0, 3);
++  if (getVolumeName(drive, volume, volume.length / 2) === 0) {
++    throw new Error(`No volume found for ${drive}`);
++  }
++  const id = /\{[^}]+\}/u.exec(volume.toString("utf16le"))?.[0];
++  if (id === undefined) throw new Error(`No volume id found for ${drive}`);
++  return (
++    isSet(HKEY_CURRENT_USER, `${VOLUMES}\\${id}`, "NukeOnDelete") ||
++    isSet(HKEY_CURRENT_USER, POLICIES, "NoRecycleFiles") ||
++    isSet(HKEY_LOCAL_MACHINE, POLICIES, "NoRecycleFiles")
++  );
++}
++
++export class RecycleBinError extends Schema.TaggedError<RecycleBinError>()("RecycleBinError", {
++  cause: Schema.Defect(),
++}) {
++  override get message(): string {
++    return "The Recycle Bin did not take the skill folder.";
++  }
++}
++
++export const askWindows = <A>(run: () => Promise<A>) =>
++  Effect.tryPromise({ try: run, catch: (cause) => new RecycleBinError({ cause }) });
++
++/**
++ * Moves a personal skill folder to the Recycle Bin. The page's path is only a request: this checks
++ * the folder itself, twice, and there is no fallback that deletes.
++ */
++export const recycleSkill = Effect.fn("desktop.recycleBin.recycleSkill")(function* (
++  requested: string,
++  bin: {
++    readonly deletesAtOnce: (folder: string) => Effect.Effect<boolean, RecycleBinError>;
++    readonly trash: (folder: string) => Effect.Effect<void, RecycleBinError>;
++  },
++): Effect.fn.Return<RecycleSkillResult, never, FileSystem.FileSystem | Path.Path> {
++  const fileSystem = yield* FileSystem.FileSystem;
++  const platform = yield* HostProcess.Platform;
++  return yield* Effect.gen(function* () {
++    const folder = yield* checkPersonalSkillFolder(requested);
++    if (platform === "win32" && (yield* bin.deletesAtOnce(folder))) {
++      return "unavailable" as const;
++    }
++    // The settings read takes a moment, in which the folder could have become a link.
++    yield* checkPersonalSkillFolder(folder);
++    yield* bin.trash(folder);
++    return (yield* fileSystem.exists(folder)) ? ("unavailable" as const) : ("recycled" as const);
++  }).pipe(
++    Effect.catchTags({
++      SkillFolderRefusedError: (error) =>
++        Effect.logWarning(error.message).pipe(Effect.as("refused" as const)),
++      RecycleBinError: (error) =>
++        Effect.logWarning(error.message, error.cause).pipe(Effect.as("unavailable" as const)),
++      PlatformError: (error) => Effect.logWarning(error).pipe(Effect.as("unavailable" as const)),
++    }),
++  );
++});
 diff --git a/apps/desktop/src/boot.ts b/apps/desktop/src/boot.ts
 index f2524f246c..e0eca75e85 100644
 --- a/apps/desktop/src/boot.ts
@@ -885,37 +1113,64 @@ index 0000000000..bf17f9a04f
 +
 +export const layer = Layer.succeed(ElectronUpdater.ElectronUpdater, make);
 diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-index b702470851..7fe94788f9 100644
+index b702470851..3c7e44a467 100644
 --- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
 +++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
-@@ -7,6 +7,7 @@ import {
+@@ -7,6 +7,8 @@ import {
    appleSpeechPrepare,
    appleSpeechTranscribe,
  } from "./methods/appleSpeech.ts";
 +import { printReportToPdf } from "./methods/usageReport.ts";
++import { recycleSkillFolder } from "./methods/skillFolder.ts";
  import * as DesktopIpc from "./DesktopIpc.ts";
  import { installNotificationBadge } from "./methods/notificationBadge.ts";
  import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
-@@ -176,6 +177,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+@@ -176,6 +178,8 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
    yield* ipc.handle(openExternal);
    yield* ipc.handle(readMedia);
    yield* ipc.handle(writeClipboardPng);
 +  yield* ipc.handle(printReportToPdf);
++  yield* ipc.handle(recycleSkillFolder);
    yield* ipc.handle(receiveProviderAuthCallback);
    yield* ipc.handle(cancelProviderAuthCallback);
    yield* ipc.handle(openSystemSettings);
 diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
-index 159cd1af2f..4b342b85cc 100644
+index 159cd1af2f..97820fd86a 100644
 --- a/apps/desktop/src/ipc/channels.ts
 +++ b/apps/desktop/src/ipc/channels.ts
-@@ -8,6 +8,7 @@ export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
+@@ -8,6 +8,8 @@ export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
  export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
  export const READ_MEDIA_CHANNEL = "desktop:read-media";
  export const WRITE_CLIPBOARD_PNG_CHANNEL = "desktop:write-clipboard-png";
 +export const PRINT_REPORT_TO_PDF_CHANNEL = "desktop:print-report-to-pdf";
++export const RECYCLE_SKILL_FOLDER_CHANNEL = "desktop:recycle-skill-folder";
  export const OPEN_SYSTEM_SETTINGS_CHANNEL = "desktop:open-system-settings";
  export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
  export const MENU_ACTION_CHANNEL = "desktop:menu-action";
+diff --git a/apps/desktop/src/ipc/methods/skillFolder.ts b/apps/desktop/src/ipc/methods/skillFolder.ts
+new file mode 100644
+index 0000000000..0f6a2f0805
+--- /dev/null
++++ b/apps/desktop/src/ipc/methods/skillFolder.ts
+@@ -0,0 +1,18 @@
++import { RecycleSkillResult } from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
++import * as Electron from "electron";
++
++import { askWindows, recycleSkill, windowsDeletesAtOnce } from "../../app/recycleBin.ts";
++import * as IpcChannels from "../channels.ts";
++import * as DesktopIpc from "../DesktopIpc.ts";
++
++export const recycleSkillFolder = DesktopIpc.makeIpcMethod({
++  channel: IpcChannels.RECYCLE_SKILL_FOLDER_CHANNEL,
++  payload: Schema.String.check(Schema.isMaxLength(4_096)),
++  result: RecycleSkillResult,
++  handler: (folder) =>
++    recycleSkill(folder, {
++      deletesAtOnce: (path) => askWindows(() => windowsDeletesAtOnce(() => import("koffi"), path)),
++      trash: (path) => askWindows(() => Electron.shell.trashItem(path)),
++    }),
++});
 diff --git a/apps/desktop/src/ipc/methods/usageReport.ts b/apps/desktop/src/ipc/methods/usageReport.ts
 new file mode 100644
 index 0000000000..01132a3543
@@ -1136,15 +1391,17 @@ index 0000000000..a0bd397652
 +  };
 +}
 diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
-index 8b11918b68..76f8e566f5 100644
+index 8b11918b68..3b848c388b 100644
 --- a/apps/desktop/src/preload.ts
 +++ b/apps/desktop/src/preload.ts
-@@ -290,6 +290,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+@@ -290,6 +290,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
    readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
    writeClipboardPng: (png: Uint8Array) =>
      ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
 +  printReportToPdf: (html: string) =>
 +    ipcRenderer.invoke(IpcChannels.PRINT_REPORT_TO_PDF_CHANNEL, html),
++  recycleSkillFolder: (folder: string) =>
++    ipcRenderer.invoke(IpcChannels.RECYCLE_SKILL_FOLDER_CHANNEL, folder),
    checkSystemPermission: (pane: string) =>
      ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
    appleSpeech: {
@@ -2325,6 +2582,21 @@ index c3b4739145..195148920d 100644
        expect(hosted.searchParams.get("environment")).toEqual(expect.any(String));
        hosted.searchParams.delete("environment");
        expect(hosted.searchParams.toString()).toBe(onTunnel.query);
+diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
+index 914ca901ec..62129c5eeb 100644
+--- a/apps/server/src/auth/RpcAuthorization.ts
++++ b/apps/server/src/auth/RpcAuthorization.ts
+@@ -141,6 +141,10 @@ export const RPC_REQUIRED_SCOPES = {
+   [WS_METHODS.serverRetryResourceTelemetry]: AuthDiagnosticsReadScope,
+   [WS_METHODS.serverGetUsageSummary]: AuthDiagnosticsReadScope,
+   [WS_METHODS.serverGetWorkUsage]: AuthDiagnosticsReadScope,
++  // A skill tells every agent here what to do, as settings do.
++  [WS_METHODS.serverLocateSkill]: AuthSettingsWriteScope,
++  [WS_METHODS.serverReadSkill]: AuthSettingsWriteScope,
++  [WS_METHODS.serverWriteSkill]: AuthSettingsWriteScope,
+   [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
+   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
+   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
 diff --git a/apps/server/src/cli/browser.ts b/apps/server/src/cli/browser.ts
 index 20862e390b..b0b4f6fc8a 100644
 --- a/apps/server/src/cli/browser.ts
@@ -2377,6 +2649,20 @@ index fca5603d5e..8f927fd6e0 100644
  
  /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */
  export const MCP_HTTP_PATH = "/mcp";
+diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
+index 7c12f9231b..37c6465431 100644
+--- a/apps/server/src/observability/RpcInstrumentation.ts
++++ b/apps/server/src/observability/RpcInstrumentation.ts
+@@ -115,6 +115,9 @@ const RPC_AGGREGATES = {
+   [WS_METHODS.serverPrepareTriage]: "server",
+   [WS_METHODS.serverGetUsageSummary]: "server",
+   [WS_METHODS.serverGetWorkUsage]: "server",
++  [WS_METHODS.serverLocateSkill]: "server",
++  [WS_METHODS.serverReadSkill]: "server",
++  [WS_METHODS.serverWriteSkill]: "server",
+   [WS_METHODS.serverRefreshUsageRates]: "server",
+   [WS_METHODS.serverSignalProcess]: "server",
+   [WS_METHODS.serverReportClientActivity]: "server",
 diff --git a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts b/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
 index cef04c3e76..e6b1d2e25a 100644
 --- a/apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
@@ -2834,6 +3120,474 @@ index 97efe088e2..0000000000
 -    );
 -  },
 -);
+diff --git a/apps/server/src/provider/Drivers/antigravityUsageReader.test.ts b/apps/server/src/provider/Drivers/antigravityUsageReader.test.ts
+index 5b06a845de..5e87447786 100644
+--- a/apps/server/src/provider/Drivers/antigravityUsageReader.test.ts
++++ b/apps/server/src/provider/Drivers/antigravityUsageReader.test.ts
+@@ -231,6 +231,15 @@ describe("readAntigravityUsage", () => {
+               ]),
+             ),
+           ]);
++          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
++            6,
++            new Uint8Array(
++              protoBytes(1, [
++                ...protoText(19, "gemini-4-hydrogen-tiered-high"),
++                ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, "response-tiered")]),
++              ]),
++            ),
++          ]);
+         }),
+       );
+       const result = yield* readAntigravityUsage(dir, 0);
+@@ -243,6 +252,7 @@ describe("readAntigravityUsage", () => {
+           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
+           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
+           ["gemini-4-neon-h", "gemini-4-neon"],
++          ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen"],
+         ],
+       );
+       const table = parseRateTable({
+@@ -250,13 +260,14 @@ describe("readAntigravityUsage", () => {
+         "gemini-3.8-flash": { input_cost_per_token: 0.75e-6, output_cost_per_token: 3.75e-6 },
+         "gemini-3.5-flash": { input_cost_per_token: 0.5e-6, output_cost_per_token: 3e-6 },
+         "gemini-4-neon": { input_cost_per_token: 2e-6, output_cost_per_token: 12e-6 },
++        "gemini-4-hydrogen": { input_cost_per_token: 1e-6, output_cost_per_token: 6e-6 },
+       });
+       const priced = records(result).map((record) => priceUsage(table, record));
+       assert.deepStrictEqual(
+         priced.map(({ costSource }) => costSource),
+-        Array(5).fill("modelPriced"),
++        Array(6).fill("modelPriced"),
+       );
+-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6].entries()) {
++      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6, 10e-6].entries()) {
+         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
+       }
+     }).pipe(Effect.provide(NodeServices.layer)),
+diff --git a/apps/server/src/provider/Drivers/antigravityUsageReader.ts b/apps/server/src/provider/Drivers/antigravityUsageReader.ts
+index 9e1d51d39c..ceb83230d8 100644
+--- a/apps/server/src/provider/Drivers/antigravityUsageReader.ts
++++ b/apps/server/src/provider/Drivers/antigravityUsageReader.ts
+@@ -168,7 +168,7 @@ export const antigravityRateModel = (model: string) => {
+     model.startsWith("gemini-") && model.endsWith("-h")
+       ? model.slice(0, -2)
+       : model.replace(
+-          /-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
++          /(?:-tiered)?-(?:extra-low|low|medium|high|tiered|control|thinking|agent|orchestrator|trial|n|r)$/,
+           "",
+         );
+   return /^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
+diff --git a/apps/server/src/provider/SkillFiles.test.ts b/apps/server/src/provider/SkillFiles.test.ts
+new file mode 100644
+index 0000000000..651d02f967
+--- /dev/null
++++ b/apps/server/src/provider/SkillFiles.test.ts
+@@ -0,0 +1,249 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The files are real; only the lists of skills and projects are given.
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { describe, expect, it } from "@effect/vitest";
++import type { ServerProvider, ServerProviderSkill } from "@t3tools/contracts";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import { linkDirectory } from "@t3tools/shared/testing/symlinks";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Path from "effect/Path";
++
++import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
++import * as ProviderRegistry from "./ProviderRegistry.ts";
++import * as SkillFiles from "./SkillFiles.ts";
++
++const TEXT = "---\nname: test\n---\nPull the shot.\n";
++
++const setup = Effect.gen(function* () {
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const base = yield* fileSystem.realPath(
++    yield* fileSystem.makeTempDirectoryScoped({ prefix: "skill-files-" }),
++  );
++  const home = path.join(base, "home");
++  const project = path.join(base, "project");
++  const claude: ServerProviderSkill[] = [];
++  const antigravity: ServerProviderSkill[] = [];
++
++  const files = yield* SkillFiles.make.pipe(
++    Effect.provide(
++      Layer.mergeAll(
++        Layer.mock(ProviderRegistry.ProviderRegistry)({
++          getProviders: Effect.sync(() => [
++            { driver: "claudeAgent", skills: claude } as unknown as ServerProvider,
++            {
++              driver: "antigravity",
++              skills: [],
++              workspaceSnapshots: [{ cwd: project, skills: antigravity }],
++            } as unknown as ServerProvider,
++          ]),
++        }),
++        NodeCrypto.layerDigest,
++        Layer.mock(KnownWorkspaces.KnownWorkspaces)({
++          contains: (realPath) =>
++            Effect.succeed(KnownWorkspaces.isWithinRoot(path, realPath, project)),
++        }),
++      ),
++    ),
++  );
++  /** Writes a skill and lists it as the provider would. Returns its SKILL.md path. */
++  const add = Effect.fn(function* (
++    folder: ReadonlyArray<string>,
++    options: Partial<ServerProviderSkill> & {
++      readonly contents?: string | Uint8Array;
++      readonly list?: ServerProviderSkill[];
++    } = {},
++  ) {
++    const { contents = TEXT, list = claude, ...skill } = options;
++    const file = path.join(...folder, "SKILL.md");
++    yield* fileSystem.makeDirectory(path.dirname(file), { recursive: true });
++    yield* typeof contents === "string"
++      ? fileSystem.writeFileString(file, contents)
++      : fileSystem.writeFile(file, contents);
++    list.push({ name: folder.at(-1)!, path: file, scope: "user", enabled: true, ...skill });
++    return file;
++  });
++  const skills = path.join(home, ".claude", "skills");
++  return { fileSystem, path, base, home, project, skills, claude, antigravity, files, add };
++});
++
++const run = <A, E>(
++  body: (
++    context: Effect.Success<typeof setup>,
++  ) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
++) =>
++  Effect.gen(function* () {
++    const context = yield* setup;
++    return yield* body(context).pipe(
++      Effect.provideService(HostProcess.HomeDirectory, context.home),
++    );
++  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
++
++const reasonOf = <A, R>(effect: Effect.Effect<A, { readonly reason: string }, R>) =>
++  effect.pipe(
++    Effect.as("allowed"),
++    Effect.catch((error) => Effect.succeed(error.reason)),
++  );
++
++describe("SkillFiles", () => {
++  it.effect("allows only listed personal and project skills", () =>
++    run(({ add, antigravity, base, claude, files, fileSystem, path, project, skills }) =>
++      Effect.gen(function* () {
++        const own = yield* add([skills, "own"]);
++        expect(yield* files.locate(own)).toEqual({
++          kind: "personal",
++          folder: path.join(skills, "own"),
++        });
++        const shared = yield* add([project, ".agents", "skills", "shared"], {
++          scope: "project",
++          list: antigravity,
++        });
++        expect(yield* files.locate(shared)).toMatchObject({ kind: "project" });
++
++        const unlisted = path.join(skills, "unlisted", "SKILL.md");
++        yield* fileSystem.makeDirectory(path.dirname(unlisted));
++        yield* fileSystem.writeFileString(unlisted, TEXT);
++        const refused = {
++          unlisted,
++          synced: yield* add([skills, "synced", "account", "cloud"]),
++          // Another agent may list the same synced folder as the project's.
++          syncedInProject: yield* add(
++            [project, ".claude", "skills", "synced", "account", "cloud"],
++            { scope: "project" },
++          ),
++          managed: yield* add([base, "ClaudeCode", ".claude", "skills", "company"]),
++          builtIn: yield* add([skills, "built-in"], { scope: "system" }),
++          noScope: yield* add([skills, "no-scope"], { scope: undefined }),
++          claudePlugin: yield* add([skills, "plug"], { name: "plug:brew" }),
++          antigravityPlugin: yield* add([project, ".agents", "skills", "brew"], {
++            scope: "project",
++            displayName: "plug:brew",
++            list: antigravity,
++          }),
++          otherProject: yield* add([base, "other", ".claude", "skills", "x"], { scope: "project" }),
++        };
++        for (const [name, file] of Object.entries(refused)) {
++          const write = files.write({ path: file, contents: "x", version: "x" });
++          expect([name, yield* reasonOf(files.locate(file))]).toEqual([name, "notAllowed"]);
++          expect([name, yield* reasonOf(files.read(file))]).toEqual([name, "notAllowed"]);
++          expect([name, yield* reasonOf(write)]).toEqual([name, "notAllowed"]);
++          expect(yield* fileSystem.readFileString(file)).toBe(TEXT);
++        }
++        // One agent calling it built in is enough to refuse it for all.
++        claude.push({ name: "own", path: own, scope: "system", enabled: true });
++        expect(yield* reasonOf(files.locate(own))).toBe("notAllowed");
++      }),
++    ),
++  );
++
++  it.effect("refuses linked skill folders, also inside a project", () =>
++    run(({ add, base, claude, files, fileSystem, path, project, skills }) =>
++      Effect.gen(function* () {
++        const target = yield* add([base, "elsewhere", "target"], { list: [] });
++        for (const [root, scope] of [
++          [skills, "user"],
++          [path.join(project, ".claude", "skills"), "project"],
++        ] as const) {
++          yield* fileSystem.makeDirectory(root, { recursive: true });
++          yield* linkDirectory(path.dirname(target), path.join(root, "linked"));
++          const file = path.join(root, "linked", "SKILL.md");
++          claude.push({ name: "linked", path: file, scope, enabled: true });
++          expect(yield* reasonOf(files.read(file))).toBe("linked");
++          const write = files.write({ path: file, contents: "x", version: "x" });
++          expect(yield* reasonOf(write)).toBe("linked");
++        }
++        // A whole skills folder linked out of the project.
++        yield* fileSystem.makeDirectory(path.join(project, ".codex"));
++        yield* linkDirectory(path.join(base, "elsewhere"), path.join(project, ".codex", "skills"));
++        const outside = path.join(project, ".codex", "skills", "target", "SKILL.md");
++        claude.push({ name: "target", path: outside, scope: "project", enabled: true });
++        expect(yield* reasonOf(files.read(outside))).toBe("notAllowed");
++        expect(yield* fileSystem.readFileString(target)).toBe(TEXT);
++      }),
++    ),
++  );
++
++  it.effect("saves only over the version that was opened, and leaves nothing else behind", () =>
++    run(({ add, files, fileSystem, path, skills }) =>
++      Effect.gen(function* () {
++        const file = yield* add([skills, "own"]);
++        const opened = yield* files.read(file);
++        expect(opened.contents).toBe(TEXT);
++        const saved = yield* files.write({
++          path: file,
++          contents: "new\n",
++          version: opened.version,
++        });
++        expect(yield* fileSystem.readFileString(file)).toBe("new\n");
++        expect(yield* files.read(file)).toEqual({ contents: "new\n", version: saved.version });
++
++        yield* fileSystem.writeFileString(file, "edited elsewhere\n");
++        const stale = files.write({ path: file, contents: "mine\n", version: saved.version });
++        expect(yield* reasonOf(stale)).toBe("changed");
++        expect(yield* fileSystem.readFileString(file)).toBe("edited elsewhere\n");
++        expect(yield* fileSystem.readDirectory(path.dirname(file))).toEqual(["SKILL.md"]);
++
++        yield* fileSystem.remove(file);
++        const gone = files.write({ path: file, contents: "mine\n", version: saved.version });
++        expect(yield* reasonOf(gone)).toBe("missing");
++        expect(yield* fileSystem.exists(file)).toBe(false);
++      }),
++    ),
++  );
++
++  it.effect("keeps the old file whole when a save fails", () =>
++    run(({ add, files, fileSystem, path, skills }) =>
++      Effect.gen(function* () {
++        const file = yield* add([skills, "own"]);
++        const { version } = yield* files.read(file);
++        // A read-only file on Windows, and a read-only folder elsewhere, stop the final rename.
++        const locked = HostProcess.Platform.defaultValue() === "win32" ? file : path.dirname(file);
++        yield* fileSystem.chmod(locked, 0o555);
++        const failed = yield* reasonOf(files.write({ path: file, contents: "mine\n", version }));
++        yield* fileSystem.chmod(locked, 0o755);
++        expect(failed).toBe("failed");
++        expect(yield* fileSystem.readFileString(file)).toBe(TEXT);
++        expect(yield* fileSystem.readDirectory(path.dirname(file))).toEqual(["SKILL.md"]);
++      }),
++    ),
++  );
++
++  it.effect("keeps a byte order mark and Windows line breaks", () =>
++    run(({ add, files, fileSystem, skills }) =>
++      Effect.gen(function* () {
++        const file = yield* add([skills, "own"], { contents: "\uFEFFone\r\ntwo\r\n" });
++        const { contents, version } = yield* files.read(file);
++        expect(contents).toBe("one\r\ntwo\r\n");
++        yield* files.write({ path: file, contents: "one\nthree\n", version });
++        expect(new Uint8Array(yield* fileSystem.readFile(file))).toEqual(
++          new TextEncoder().encode("\uFEFFone\r\nthree\r\n"),
++        );
++      }),
++    ),
++  );
++
++  it.effect("refuses empty, oversized and non-text files", () =>
++    run(({ add, files, skills }) =>
++      Effect.gen(function* () {
++        const file = yield* add([skills, "own"]);
++        const { version } = yield* files.read(file);
++        expect(yield* reasonOf(files.write({ path: file, contents: " \n", version }))).toBe(
++          "empty",
++        );
++        // Under the limit in characters, over it in bytes.
++        const wide = "é".repeat(600_000);
++        expect(yield* reasonOf(files.write({ path: file, contents: wide, version }))).toBe(
++          "tooLarge",
++        );
++        const large = yield* add([skills, "large"], { contents: "x".repeat(1_000_001) });
++        expect(yield* reasonOf(files.read(large))).toBe("tooLarge");
++        const binary = yield* add([skills, "binary"], {
++          contents: new Uint8Array([0xff, 0xfe, 1]),
++        });
++        expect(yield* reasonOf(files.read(binary))).toBe("notText");
++      }),
++    ),
++  );
++});
+diff --git a/apps/server/src/provider/SkillFiles.ts b/apps/server/src/provider/SkillFiles.ts
+new file mode 100644
+index 0000000000..3da0bae187
+--- /dev/null
++++ b/apps/server/src/provider/SkillFiles.ts
+@@ -0,0 +1,149 @@
++import {
++  SKILL_FILE_MAX_BYTES,
++  SkillFileError,
++  type ServerProvider,
++  type ServerProviderSkill,
++  type SkillFileWriteInput,
++  type SkillLocation,
++} from "@t3tools/contracts";
++import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
++import {
++  checkPersonalSkillFolder,
++  SKILL_FILE,
++  SYNCED_SKILLS_FOLDER,
++} from "@t3tools/shared/personalSkillFolder";
++import * as Digest from "effect/crypto/Digest";
++import * as Effect from "effect/Effect";
++import * as Hex from "effect/encoding/Hex";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++import * as Semaphore from "effect/Semaphore";
++
++import * as KnownWorkspaces from "../workspace/KnownWorkspaces.ts";
++import * as ProviderRegistry from "./ProviderRegistry.ts";
++
++const BOM = "\uFEFF";
++const PROJECT_SCOPES = new Set(["repo", "repository", "project", "workspace", "local"]);
++const PERSONAL_SCOPES = new Set(["user", "personal"]);
++const PLUGIN_PATH = /[\\/]\.(?:codex|agents)[\\/]plugins[\\/]/iu;
++const SYNCED_PATH = new RegExp(`[\\\\/]skills[\\\\/]${SYNCED_SKILLS_FOLDER}[\\\\/]`, "iu");
++
++// One save at a time, so two windows cannot both pass the version check.
++const saveLock = Semaphore.makeUnsafe(1);
++
++/** Matches the Skills page: Claude names a plugin's skill `plugin:skill`, Antigravity its title. */
++const isPluginSkill = (provider: ServerProvider, skill: ServerProviderSkill) =>
++  PLUGIN_PATH.test(skill.path) ||
++  (provider.driver === "claudeAgent" && skill.name.includes(":")) ||
++  (provider.driver === "antigravity" && skill.displayName?.endsWith(`:${skill.name}`) === true);
++
++/** Reads and saves the SKILL.md of personal and project skills. */
++export const make = Effect.gen(function* () {
++  const registry = yield* ProviderRegistry.ProviderRegistry;
++  const knownWorkspaces = yield* KnownWorkspaces.KnownWorkspaces;
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const digest = yield* Digest.Digest;
++  const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
++
++  const failed = (cause: unknown) => new SkillFileError({ reason: "failed", cause });
++  const refuse = (reason: SkillFileError["reason"]) => new SkillFileError({ reason });
++  const realPath = (value: string) =>
++    fileSystem.realPath(value).pipe(Effect.mapError(() => refuse("missing")));
++
++  const locate = Effect.fn("SkillFiles.locate")(function* (
++    requested: string,
++  ): Effect.fn.Return<SkillLocation, SkillFileError> {
++    const providers = yield* registry.getProviders;
++    const listed = providers.flatMap((provider) =>
++      [
++        ...provider.skills,
++        ...(provider.workspaceSnapshots ?? []).flatMap((snapshot) => snapshot.skills),
++      ]
++        .filter((skill) => skill.path === requested)
++        .map((skill) => ({
++          file: skill.path,
++          scope: skill.scope?.trim().toLowerCase() ?? "",
++          plugin: isPluginSkill(provider, skill),
++        })),
++    );
++    const file = listed[0]?.file;
++    const inScope = (scopes: ReadonlySet<string>) => listed.some(({ scope }) => scopes.has(scope));
++    if (
++      file === undefined ||
++      !path.isAbsolute(file) ||
++      path.basename(file) !== SKILL_FILE ||
++      SYNCED_PATH.test(file) ||
++      listed.some(
++        ({ plugin, scope }) => plugin || !(PROJECT_SCOPES.has(scope) || PERSONAL_SCOPES.has(scope)),
++      )
++    ) {
++      return yield* refuse("notAllowed");
++    }
++
++    const folder = path.dirname(file);
++    const personal = yield* checkPersonalSkillFolder(folder).pipe(
++      Effect.catch((error) =>
++        // A project's skill also fails here, for sitting outside the personal folders.
++        error.reason === "outside" ? Effect.succeed(null) : Effect.fail(refuse(error.reason)),
++      ),
++      Effect.provideContext(context),
++    );
++    if (personal !== null) return { kind: "personal", folder: personal };
++
++    // Managed skills are listed as personal, but sit outside the personal folders.
++    if (!inScope(PROJECT_SCOPES)) return yield* refuse("notAllowed");
++    const realFile = yield* realPath(file);
++    const skillsFolder = yield* realPath(path.dirname(folder));
++    if (realFile !== path.join(skillsFolder, path.basename(folder), SKILL_FILE)) {
++      return yield* refuse("linked");
++    }
++    if (SYNCED_PATH.test(realFile) || !(yield* knownWorkspaces.contains(realFile))) {
++      return yield* refuse("notAllowed");
++    }
++    return { kind: "project", folder };
++  });
++
++  const load = Effect.fn("SkillFiles.load")(function* (requested: string) {
++    const { folder } = yield* locate(requested);
++    const file = path.join(folder, SKILL_FILE);
++    const info = yield* fileSystem.stat(file).pipe(Effect.mapError(() => refuse("missing")));
++    if (info.type !== "File") return yield* refuse("missing");
++    if (info.size > SKILL_FILE_MAX_BYTES) return yield* refuse("tooLarge");
++    const bytes = yield* fileSystem.readFile(file).pipe(Effect.mapError(failed));
++    const text = yield* Effect.try({
++      try: () => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
++      catch: () => refuse("notText"),
++    });
++    return { file, text, version: yield* versionOf(bytes) };
++  });
++
++  const versionOf = (bytes: Uint8Array) =>
++    digest.digest(Digest.sha256, bytes).pipe(Effect.map(Hex.encode), Effect.mapError(failed));
++
++  const read = Effect.fn("SkillFiles.read")(function* (requested: string) {
++    const { text, version } = yield* load(requested);
++    return { contents: text.startsWith(BOM) ? text.slice(1) : text, version };
++  });
++
++  const write = Effect.fn("SkillFiles.write")(function* (input: SkillFileWriteInput) {
++    if (input.contents.trim() === "") return yield* refuse("empty");
++    const current = yield* load(input.path);
++    if (current.version !== input.version) return yield* refuse("changed");
++    // A text box only gives back \n, so a file that used \r\n throughout gets it again.
++    const lines = input.contents.replaceAll("\r\n", "\n");
++    const windowsLines = /\r\n/u.test(current.text) && !/(?<!\r)\n/u.test(current.text);
++    const contents =
++      (current.text.startsWith(BOM) ? BOM : "") +
++      (windowsLines ? lines.replaceAll("\n", "\r\n") : lines);
++    const bytes = new TextEncoder().encode(contents);
++    if (bytes.length > SKILL_FILE_MAX_BYTES) return yield* refuse("tooLarge");
++    yield* writeFileStringAtomically({ filePath: current.file, contents }).pipe(
++      Effect.mapError(failed),
++      Effect.provideContext(context),
++    );
++    return { version: yield* versionOf(bytes) };
++  }, saveLock.withPermit);
++
++  return { locate, read, write };
++});
 diff --git a/apps/server/src/provider/acp/AntigravityAcpSupport.ts b/apps/server/src/provider/acp/AntigravityAcpSupport.ts
 index 72a8f70d39..1ef682122e 100644
 --- a/apps/server/src/provider/acp/AntigravityAcpSupport.ts
@@ -3404,7 +4158,7 @@ index fda1e240e5..c2ceb4d197 100644
  
  export const layer = Layer.effect(AnalyticsService, make);
 diff --git a/apps/server/src/usage/WorkUsage.test.ts b/apps/server/src/usage/WorkUsage.test.ts
-index 0fce98254b..3436fe2ed9 100644
+index 0fce98254b..8ee7791076 100644
 --- a/apps/server/src/usage/WorkUsage.test.ts
 +++ b/apps/server/src/usage/WorkUsage.test.ts
 @@ -1,7 +1,22 @@
@@ -3440,7 +4194,34 @@ index 0fce98254b..3436fe2ed9 100644
      expect(model.totals).toEqual({
        uncachedInputTokens: 300_000,
        cachedInputTokens: 600_000,
-@@ -192,3 +209,283 @@ describe("aggregateWorkUsage", () => {
+@@ -118,6 +135,26 @@ describe("aggregateWorkUsage", () => {
+     expect(group?.models[0]).toMatchObject({ model: "gemini-9-future", costSource: "unpriced" });
+   });
+ 
++  it("prices effort and tiered names at their base model", () => {
++    const [group] = aggregateWorkUsage({
++      groupBy: "thread",
++      turns: ["gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen-high"].map((model) => ({
++        ...opusTurn("t1", "2026-12-01T10:00:00.000Z"),
++        usage: { ...opusTurn("t1", "").usage!, models: [model] },
++      })),
++      threads,
++      projects,
++      rates: parseRateTable({
++        "gemini-4-hydrogen": { input_cost_per_token: 1e-6, output_cost_per_token: 6e-6 },
++      }),
++      overrides: noOverrides,
++    });
++    expect(group?.models.map(({ costSource }) => costSource)).toEqual([
++      "modelPriced",
++      "modelPriced",
++    ]);
++  });
++
+   it("prices 1-hour cache writes higher and never applies a long-context tier to a sum", () => {
+     const tiered = parseRateTable({
+       "anthropic/claude-haiku-5-5": {
+@@ -192,3 +229,283 @@ describe("aggregateWorkUsage", () => {
      ]);
    });
  });
@@ -3725,7 +4506,7 @@ index 0fce98254b..3436fe2ed9 100644
 +  );
 +});
 diff --git a/apps/server/src/usage/WorkUsage.ts b/apps/server/src/usage/WorkUsage.ts
-index de33cb7b86..db4b7a1f43 100644
+index de33cb7b86..623b69b459 100644
 --- a/apps/server/src/usage/WorkUsage.ts
 +++ b/apps/server/src/usage/WorkUsage.ts
 @@ -1,4 +1,5 @@
@@ -3771,6 +4552,15 @@ index de33cb7b86..db4b7a1f43 100644
    readonly startedAt: string | null;
    readonly driver: string | null;
    readonly turnModel: string | null;
+@@ -40,7 +56,7 @@ export interface WorkUsageProject {
+   readonly title: string;
+ }
+ 
+-const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/;
++const EFFORT_SUFFIX = /(?:-tiered)?-(?:minimal|low|medium|high|xhigh|max|tiered)$/;
+ 
+ interface ModelAccumulator {
+   provider: string;
 @@ -54,12 +70,82 @@ interface GroupAccumulator {
    readonly id: string;
    readonly title: string;
@@ -3859,8 +4649,9 @@ index de33cb7b86..db4b7a1f43 100644
    rates: RateTable,
    overrides: RateTable,
 -): { costUsd: number; costSource: UsageCostSource } {
+-  // Antigravity names carry the effort level (`gemini-4-neon-high`); rate tables do not.
 +): { costUsd: number; costSource: UsageCostSource; cacheSavingsUsd: number } {
-   // Antigravity names carry the effort level (`gemini-4-neon-high`); rate tables do not.
++  // Antigravity names carry the effort level (`gemini-4-neon-high`, `gemini-4-hydrogen-tiered-high`); rate tables do not.
    const base = entry.model.replace(EFFORT_SUFFIX, "");
 -  const priced = priceUsage(
 +  const priced = priceUsageWithCacheSavings(
@@ -4490,6 +5281,81 @@ index de33cb7b86..db4b7a1f43 100644
 +  WorkUsage,
 +  UsageService.pipe(Effect.flatMap((usage) => make(usage.readPriceTables))),
 +);
+diff --git a/apps/server/src/usage/usagePricing.test.ts b/apps/server/src/usage/usagePricing.test.ts
+index 9c035abfab..01968e5b65 100644
+--- a/apps/server/src/usage/usagePricing.test.ts
++++ b/apps/server/src/usage/usagePricing.test.ts
+@@ -69,6 +69,23 @@ describe("usage pricing", () => {
+     });
+   });
+ 
++  it("prices a model the catalog lists only as an alias of another", () => {
++    const table = parseRateTable({
++      "gemini/new-name": { alias_of: "gemini/Middle-Name" },
++      "gemini/middle-name": { alias_of: "gemini/old-name" },
++      "gemini/old-name": rate(2e-6),
++      "gemini/own-price": { alias_of: "gemini/old-name", ...rate(1e-6) },
++      "gemini/loop-a": { alias_of: "gemini/loop-b" },
++      "gemini/loop-b": { alias_of: "gemini/loop-a" },
++      "gemini/lost": { alias_of: "gemini/not-listed" },
++    });
++    for (const name of ["new-name", "gemini/new-name", "middle-name", "old-name"]) {
++      expect(lookupRate(table, name)?.inputCostPerToken).toBe(2e-6);
++    }
++    expect(lookupRate(table, "own-price")?.inputCostPerToken).toBe(1e-6);
++    for (const name of ["loop-a", "loop-b", "lost"]) expect(lookupRate(table, name)).toBeNull();
++  });
++
+   it("splits cost by category and prices the speed premium", () => {
+     const table = parseRateTable({
+       "claude-opus-5-5": {
+diff --git a/apps/server/src/usage/usagePricing.ts b/apps/server/src/usage/usagePricing.ts
+index 837fbd35bb..65fcc98445 100644
+--- a/apps/server/src/usage/usagePricing.ts
++++ b/apps/server/src/usage/usagePricing.ts
+@@ -167,22 +167,39 @@ const FIRST_PARTY_PROVIDERS = new Set([
+ /** Drops models missing input or output rates to avoid understating cost. */
+ export function parseRateTable(document: unknown): RateTable {
+   const table = new Map<string, ModelRate>();
++  const catalogAliases = new Map<string, string>();
+   if (typeof document !== "object" || document === null) return table;
+ 
+   for (const [name, raw] of Object.entries(document as Record<string, unknown>)) {
+     if (typeof raw !== "object" || raw === null) continue;
+     const entry = raw as LiteLlmEntry;
+-    const standard = readTokenRates(entry, "");
+-    if (standard === null) continue;
+-
+     const key = normalizeRateKey(name);
+     if (key.length === 0) continue;
++    const standard = readTokenRates(entry, "");
++    if (standard === null) {
++      const target = entry["alias_of"];
++      if (typeof target === "string") catalogAliases.set(key, normalizeRateKey(target));
++      continue;
++    }
++
+     table.set(key, {
+       ...readSpeedRates(entry, standard),
+       contextTiers: readContextTiers(entry, standard),
+     });
+   }
+ 
++  // A renamed model can be listed as only `{"alias_of": "<old name>"}`, which carries no price itself.
++  for (const [key, first] of catalogAliases) {
++    const seen = new Set([key]);
++    let target: string | undefined = first;
++    while (target !== undefined && !table.has(target) && !seen.has(target)) {
++      seen.add(target);
++      target = catalogAliases.get(target);
++    }
++    const rate = target === undefined ? undefined : table.get(target);
++    if (rate !== undefined) table.set(key, rate);
++  }
++
+   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
+   for (const [key, rate] of table) {
+     const slash = key.indexOf("/");
 diff --git a/apps/server/src/usage/workTime.test.ts b/apps/server/src/usage/workTime.test.ts
 new file mode 100644
 index 0000000000..8b229f5ea4
@@ -5677,7 +6543,7 @@ index 95de3e729a..fd0efd8932 100644
  import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
  import { BrewOrchestratorError, type BrewOrchestratorHost } from "./brewOrchestrator.ts";
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 8d10855881..10bbbefb1e 100644
+index 8d10855881..31f2b36dd9 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -48,6 +48,7 @@ import {
@@ -5688,13 +6554,32 @@ index 8d10855881..10bbbefb1e 100644
    AuthTerminalOperateScope,
    AuthProvidersManageScope,
    AuthSettingsWriteScope,
-@@ -4375,7 +4376,8 @@ const layerWsRpc = (
+@@ -313,6 +314,7 @@ import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
+ import type { TelemetryOwner } from "./telemetry/Identify.ts";
+ import * as UsageService from "./usage/UsageService.ts";
+ import * as WorkUsage from "./usage/WorkUsage.ts";
++import * as SkillFiles from "./provider/SkillFiles.ts";
+ import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
+ import * as TriageService from "./triage/TriageService.ts";
+ import * as PullRequestService from "./pullRequest/PullRequestService.ts";
+@@ -3409,6 +3411,7 @@ const layerWsRpc = (
+               );
+         const usage = yield* UsageService.UsageService;
+         const workUsage = yield* WorkUsage.WorkUsage;
++        const skillFiles = yield* SkillFiles.make;
+         const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+         const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+         const repositoryIdentityResolver =
+@@ -4375,7 +4378,11 @@ const layerWsRpc = (
            [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
              processResourceMonitor.readHistory(input),
            [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
 -          [WS_METHODS.serverGetWorkUsage]: (input) => workUsage.read(input),
 +          [WS_METHODS.serverGetWorkUsage]: (input) =>
 +            workUsage.read(input, currentSession.scopes.includes(AuthOrchestrationReadScope)),
++          [WS_METHODS.serverLocateSkill]: (input) => skillFiles.locate(input.path),
++          [WS_METHODS.serverReadSkill]: (input) => skillFiles.read(input.path),
++          [WS_METHODS.serverWriteSkill]: (input) => skillFiles.write(input),
            [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
            [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
            [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
@@ -8747,20 +9632,290 @@ index caf7062b18..0176c24217 100644
        <SettingsSection id="token-telemetry" title={gt`Token telemetry`}>
          <SettingsRow
            {...setting("telemetry-bar")}
+diff --git a/apps/web/src/components/settings/SkillFileDialogs.tsx b/apps/web/src/components/settings/SkillFileDialogs.tsx
+new file mode 100644
+index 0000000000..ed42e1a56b
+--- /dev/null
++++ b/apps/web/src/components/settings/SkillFileDialogs.tsx
+@@ -0,0 +1,256 @@
++import {
++  SKILL_FILE_MAX_BYTES,
++  SkillFileError,
++  type EnvironmentId,
++  type RecycleSkillResult,
++  type SkillFileContents,
++} from "@t3tools/contracts";
++import * as Cause from "effect/Cause";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++import { T, useGT, useMessages } from "gt-react";
++import { useState } from "react";
++
++import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
++import { formatEnvironmentQueryError } from "../../state/query";
++import { serverEnvironment } from "../../state/server";
++import { useAtomCommand } from "../../state/use-atom-command";
++import {
++  AlertDialog,
++  AlertDialogClose,
++  AlertDialogDescription,
++  AlertDialogFooter,
++  AlertDialogHeader,
++  AlertDialogPopup,
++  AlertDialogTitle,
++} from "../ui/alert-dialog";
++import { Button } from "../ui/button";
++import {
++  Dialog,
++  DialogDescription,
++  DialogFooter,
++  DialogHeader,
++  DialogPanel,
++  DialogPopup,
++  DialogTitle,
++} from "../ui/dialog";
++import { Spinner } from "../ui/spinner";
++import { Textarea } from "../ui/textarea";
++import { toastManager } from "../ui/toast";
++
++const isSkillFileError = Schema.is(SkillFileError);
++
++export function useSkillFileProblem() {
++  const gt = useGT();
++  const m = useMessages();
++  return (cause: Cause.Cause<unknown>): { readonly changed: boolean; readonly text: string } => {
++    const error = Option.getOrNull(Cause.findErrorOption(cause));
++    if (!isSkillFileError(error)) {
++      return { changed: false, text: formatEnvironmentQueryError(cause, m) };
++    }
++    const text = {
++      notAllowed: gt`This skill can't be edited here.`,
++      linked: gt`This skill is a link to another folder, so it can't be edited here.`,
++      missing: gt`The file is no longer there. Rescan to update the list.`,
++      tooLarge: gt`The file is too large to edit here. The limit is ${{ size: `${SKILL_FILE_MAX_BYTES / 1_000_000} MB` }}.`,
++      notText: gt`The file is not plain UTF-8 text, so it can't be edited here.`,
++      empty: gt`An empty skill can't be saved.`,
++      changed: gt`The file changed on disk since you opened it. Your text was not saved. Copy it, then reload the file.`,
++      failed: gt`The file could not be read or saved. The file on disk was not changed.`,
++    }[error.reason];
++    return { changed: error.reason === "changed", text };
++  };
++}
++
++/** Edits one SKILL.md. The server refuses a save over a file that changed since it was opened. */
++export function SkillEditDialog(props: {
++  readonly open: boolean;
++  readonly onOpenChange: (open: boolean) => void;
++  readonly environmentId: EnvironmentId;
++  readonly title: string;
++  readonly path: string;
++  readonly file: SkillFileContents;
++  readonly onReload: () => void;
++  readonly onSaved: () => void;
++}) {
++  const gt = useGT();
++  const problemOf = useSkillFileProblem();
++  const writeSkill = useAtomCommand(serverEnvironment.writeSkill, { reportFailure: false });
++  // A text box turns every line break into \n; the server puts the file's own back.
++  const original = props.file.contents.replaceAll("\r\n", "\n");
++  const [text, setText] = useState(original);
++  const [saving, setSaving] = useState(false);
++  const [asking, setAsking] = useState(false);
++  const [problem, setProblem] = useState<ReturnType<typeof problemOf> | null>(null);
++  const { copyToClipboard, isCopied } = useCopyToClipboard();
++  const dirty = text !== original;
++
++  const close = () => {
++    setAsking(false);
++    setText(original);
++    setProblem(null);
++    props.onOpenChange(false);
++  };
++  const save = async () => {
++    setSaving(true);
++    const result = await writeSkill({
++      environmentId: props.environmentId,
++      input: { path: props.path, contents: text, version: props.file.version },
++    });
++    setSaving(false);
++    if (result._tag === "Failure") {
++      setProblem(problemOf(result.cause));
++      return;
++    }
++    toastManager.add({ type: "success", title: gt`Saved ${{ skill: props.title }}` });
++    props.onOpenChange(false);
++    props.onSaved();
++  };
++
++  return (
++    <>
++      <Dialog
++        open={props.open}
++        onOpenChange={(open) => {
++          if (open || saving) return;
++          if (dirty) setAsking(true);
++          else close();
++        }}
++      >
++        <DialogPopup className="max-w-3xl">
++          <DialogHeader>
++            <DialogTitle>{gt`Edit ${{ skill: props.title }}`}</DialogTitle>
++            <DialogDescription className="wrap-anywhere">{props.path}</DialogDescription>
++          </DialogHeader>
++          <DialogPanel>
++            <Textarea
++              aria-label={gt`Contents of ${{ file: "SKILL.md" }}`}
++              font="mono"
++              rows={24}
++              spellCheck={false}
++              value={text}
++              readOnly={saving}
++              onChange={(event) => setText(event.target.value)}
++            />
++          </DialogPanel>
++          {problem === null ? null : (
++            <p role="alert" className="px-6 pb-4 text-sm text-destructive-foreground">
++              {problem.text}
++            </p>
++          )}
++          <DialogFooter>
++            {problem?.changed ? (
++              <>
++                <Button variant="outline" onClick={() => copyToClipboard(text)}>
++                  {isCopied ? <T>Copied</T> : <T>Copy my text</T>}
++                </Button>
++                <Button variant="outline" onClick={props.onReload}>
++                  <T>Reload file</T>
++                </Button>
++              </>
++            ) : null}
++            <Button
++              disabled={!dirty || saving || problem?.changed === true || text.trim() === ""}
++              onClick={() => void save()}
++            >
++              {saving ? <Spinner size="sm" /> : null}
++              <T>Save</T>
++            </Button>
++          </DialogFooter>
++        </DialogPopup>
++      </Dialog>
++      <AlertDialog open={asking} onOpenChange={setAsking}>
++        <AlertDialogPopup>
++          <AlertDialogHeader>
++            <AlertDialogTitle>
++              <T>Close without saving?</T>
++            </AlertDialogTitle>
++            <AlertDialogDescription>
++              <T>Your changes to this skill will be lost.</T>
++            </AlertDialogDescription>
++          </AlertDialogHeader>
++          <AlertDialogFooter>
++            <AlertDialogClose render={<Button variant="outline" />}>
++              <T>Keep editing</T>
++            </AlertDialogClose>
++            <Button variant="destructive" onClick={close}>
++              <T>Close without saving</T>
++            </Button>
++          </AlertDialogFooter>
++        </AlertDialogPopup>
++      </AlertDialog>
++    </>
++  );
++}
++
++/** Names the exact folder before the desktop app moves it. */
++export function SkillRecycleDialog(props: {
++  readonly open: boolean;
++  readonly onOpenChange: (open: boolean) => void;
++  readonly title: string;
++  readonly folder: string;
++  readonly recycle: (folder: string) => Promise<RecycleSkillResult>;
++  readonly onRecycled: () => void;
++}) {
++  const gt = useGT();
++  const [busy, setBusy] = useState(false);
++  const [problem, setProblem] = useState<string | null>(null);
++  const confirm = async () => {
++    setBusy(true);
++    const result = await props.recycle(props.folder).catch(() => "unavailable" as const);
++    setBusy(false);
++    if (result === "recycled") {
++      toastManager.add({
++        type: "success",
++        title: gt`Moved ${{ skill: props.title }} to the Recycle Bin`,
++      });
++      props.onOpenChange(false);
++      props.onRecycled();
++      return;
++    }
++    setProblem(
++      result === "refused"
++        ? gt`This folder is not a plain personal skill folder on this computer. Nothing was moved or deleted.`
++        : gt`Windows could not move this folder to the Recycle Bin. Nothing was deleted.`,
++    );
++  };
++  return (
++    <AlertDialog
++      open={props.open}
++      onOpenChange={(open) => {
++        if (busy) return;
++        setProblem(null);
++        props.onOpenChange(open);
++      }}
++    >
++      <AlertDialogPopup>
++        <AlertDialogHeader>
++          <AlertDialogTitle>{gt`Move ${{ skill: props.title }} to the Recycle Bin?`}</AlertDialogTitle>
++          <AlertDialogDescription>
++            <T>
++              This moves the whole folder, with every file in it. Your agents stop using the skill.
++              You can restore it from the Recycle Bin.
++            </T>
++          </AlertDialogDescription>
++          <p className="rounded-md bg-muted/50 px-3 py-2 text-start font-mono text-xs [overflow-wrap:anywhere]">
++            {props.folder}
++          </p>
++          {problem === null ? null : (
++            <p role="alert" className="text-sm text-destructive-foreground">
++              {problem}
++            </p>
++          )}
++        </AlertDialogHeader>
++        <AlertDialogFooter>
++          <AlertDialogClose disabled={busy} render={<Button variant="outline" disabled={busy} />}>
++            <T>Cancel</T>
++          </AlertDialogClose>
++          <Button variant="destructive" disabled={busy} onClick={() => void confirm()}>
++            {busy ? <Spinner size="sm" /> : null}
++            <T>Move to Recycle Bin</T>
++          </Button>
++        </AlertDialogFooter>
++      </AlertDialogPopup>
++    </AlertDialog>
++  );
++}
 diff --git a/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx b/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx
 new file mode 100644
-index 0000000000..dcb5fa9d3b
+index 0000000000..b4db2b395b
 --- /dev/null
 +++ b/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,257 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
 +import { createMemoryHistory } from "@tanstack/react-router";
-+import { ProjectId, WS_METHODS, type ServerSettingsPatch } from "@t3tools/contracts";
++import {
++  ProjectId,
++  SkillFileError,
++  WS_METHODS,
++  type RecycleSkillResult,
++  type ServerSettingsPatch,
++  type SkillFileInput,
++  type SkillFileWriteInput,
++} from "@t3tools/contracts";
 +import { DEFAULT_CLIENT_SETTINGS, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 +import type * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
-+import { expect, it, vi } from "vite-plus/test";
-+import { page } from "vite-plus/test/browser";
++import { expect, it, onTestFinished, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
 +
 +import "~/index.css";
 +import { AppRoot } from "~/AppRoot";
@@ -8892,12 +10047,122 @@ index 0000000000..dcb5fa9d3b
 +  await page.getByRole("switch", { name: "Use pull-shot in Claude" }).click();
 +  await vi.waitFor(() => expect(patches).toEqual([{ disabledSkills: ["old-skill", "pull-shot"] }]));
 +});
++
++it("edits a skill, warns when the file changed, and recycles only what the server allows", async () => {
++  await page.viewport(1300, 1100);
++  // Not a skill of the test above, whose answers stay cached.
++  const OWN = "/home/barista/.claude/skills/grind-beans/SKILL.md";
++  const SYNCED = "/home/barista/.claude/skills/synced/account/latte-art/SKILL.md";
++  const PROJECT = "/workspace/render/.agents/skills/steam-milk/SKILL.md";
++  const thread = threadWithHistory("skill-files", 1);
++  using _environment = installFakeEnvironment([thread], {
++    providers: [
++      {
++        ...CLAUDE,
++        skills: [
++          skill("grind-beans", OWN, "user", "Grinds the beans."),
++          skill("latte-art", SYNCED, "user", "Pours a rosetta."),
++          skill("steam-milk", PROJECT, "project", "Steams milk."),
++        ],
++      },
++    ],
++  });
++  using _locate = answerRpc(WS_METHODS.serverLocateSkill, ({ path }: SkillFileInput) =>
++    path === SYNCED
++      ? Effect.fail(new SkillFileError({ reason: "notAllowed" }))
++      : Effect.succeed({
++          kind: path === PROJECT ? "project" : "personal",
++          folder: path.replace("/SKILL.md", ""),
++        }),
++  );
++  let disk = { contents: "Pull the shot.\r\n", version: "1" };
++  using _read = answerRpc(WS_METHODS.serverReadSkill, () => Effect.succeed(disk));
++  const writes: SkillFileWriteInput[] = [];
++  using _write = answerRpc(WS_METHODS.serverWriteSkill, (input: SkillFileWriteInput) => {
++    writes.push(input);
++    if (input.version !== disk.version) {
++      return Effect.fail(new SkillFileError({ reason: "changed" }));
++    }
++    disk = { contents: input.contents, version: "saved" };
++    return Effect.succeed({ version: "saved" });
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(createMemoryHistory({ initialEntries: ["/settings/tools"] }));
++  await router.load();
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++  const row = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
++  const edit = page.getByRole("button", { name: "Edit", exact: true });
++  const recycle = page.getByRole("button", { name: "Move to Recycle Bin" });
++
++  // A browser has no Recycle Bin to offer.
++  await row("grind-beans").click();
++  await expect.element(edit).toBeVisible();
++  await expect.element(recycle).not.toBeInTheDocument();
++
++  await edit.click();
++  const box = page.getByRole("textbox", { name: "Contents of SKILL.md" });
++  const save = page.getByRole("button", { name: "Save", exact: true });
++  await expect.element(box).toHaveValue("Pull the shot.\n");
++  await expect.element(save).toBeDisabled();
++  await box.fill("Pull it slowly.\n");
++  // Closing asks first, and keeps the text when the answer is no.
++  await userEvent.keyboard("{Escape}");
++  await page.getByRole("button", { name: "Keep editing" }).click();
++  await expect.element(box).toHaveValue("Pull it slowly.\n");
++
++  disk = { contents: "Changed elsewhere.\n", version: "2" };
++  await save.click();
++  await expect.element(page.getByText(/The file changed on disk/)).toBeVisible();
++  await expect.element(save).toBeDisabled();
++  expect(disk.contents).toBe("Changed elsewhere.\n");
++  await page.getByRole("button", { name: "Reload file" }).click();
++  await expect.element(box).toHaveValue("Changed elsewhere.\n");
++  await box.fill("Merged.\n");
++  await save.click();
++  await expect.element(box).not.toBeInTheDocument();
++  expect(writes.map(({ version }) => version)).toEqual(["1", "2"]);
++  expect(disk.contents).toBe("Merged.\n");
++
++  const recycled: string[] = [];
++  let answer: RecycleSkillResult = "unavailable";
++  vi.stubGlobal("desktopBridge", {
++    recycleSkillFolder: async (folder: string) => {
++      recycled.push(folder);
++      return answer;
++    },
++  });
++  onTestFinished(() => void vi.unstubAllGlobals());
++  await row("steam-milk").click();
++  await expect.element(edit).toBeVisible();
++  await expect.element(recycle).not.toBeInTheDocument();
++  await row("latte-art").click();
++  await expect.element(page.getByText(SYNCED)).toBeVisible();
++  await expect.element(edit).not.toBeInTheDocument();
++  await expect.element(recycle).not.toBeInTheDocument();
++
++  await row("grind-beans").click();
++  await recycle.click();
++  const dialog = page.getByRole("alertdialog");
++  await expect
++    .element(dialog.getByText("/home/barista/.claude/skills/grind-beans", { exact: true }))
++    .toBeVisible();
++  expect(recycled).toEqual([]);
++  await dialog.getByRole("button", { name: "Move to Recycle Bin" }).click();
++  await expect.element(dialog.getByText(/Nothing was deleted/)).toBeVisible();
++  answer = "recycled";
++  await dialog.getByRole("button", { name: "Move to Recycle Bin" }).click();
++  await expect.element(dialog).not.toBeInTheDocument();
++  expect(recycled).toEqual(Array(2).fill("/home/barista/.claude/skills/grind-beans"));
++});
 diff --git a/apps/web/src/components/settings/SkillsSettingsSection.tsx b/apps/web/src/components/settings/SkillsSettingsSection.tsx
 new file mode 100644
-index 0000000000..bbf93bde41
+index 0000000000..15a28b9751
 --- /dev/null
 +++ b/apps/web/src/components/settings/SkillsSettingsSection.tsx
-@@ -0,0 +1,550 @@
+@@ -0,0 +1,663 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import {
 +  AuthOrchestrationOperateScope,
@@ -8906,10 +10171,20 @@ index 0000000000..bbf93bde41
 +  type EnvironmentId,
 +  type ProjectId,
 +  type ServerProvider,
++  type SkillFileContents,
 +} from "@t3tools/contracts";
 +import { isSkillDisabled } from "@t3tools/shared/agentTools";
++import { AsyncResult } from "effect/reactivity";
 +import { T, useGT, useMessages, plural, part as gtPart } from "gt-react";
-+import { ChevronRightIcon, CopyIcon, FileTextIcon, FolderOpenIcon, SearchIcon } from "lucide-react";
++import {
++  ChevronRightIcon,
++  CopyIcon,
++  FileTextIcon,
++  FolderOpenIcon,
++  PencilIcon,
++  SearchIcon,
++  Trash2Icon,
++} from "lucide-react";
 +import { useDeferredValue, useId, useState } from "react";
 +
 +import { useComposerDraftStore } from "../../composerDraftStore";
@@ -8924,6 +10199,7 @@ index 0000000000..bbf93bde41
 +import { serverEnvironment } from "../../state/server";
 +import { useEnvironmentScope } from "../../state/session";
 +import { shellEnvironment } from "../../state/shell";
++import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 +import { useAtomCommand } from "../../state/use-atom-command";
 +import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 +import { useProviderWorkspaceSnapshotRefresh } from "../chat/useProviderWorkspaceSnapshotRefresh";
@@ -8935,6 +10211,7 @@ index 0000000000..bbf93bde41
 +import { Switch } from "../ui/switch";
 +import { toastManager } from "../ui/toast";
 +import { SettingsSection } from "./settingsLayout";
++import { SkillEditDialog, SkillRecycleDialog, useSkillFileProblem } from "./SkillFileDialogs";
 +import { useSettingsScope } from "./SettingsScopeContext";
 +import {
 +  filterSkillRows,
@@ -9026,7 +10303,7 @@ index 0000000000..bbf93bde41
 +    reportFailure: false,
 +  });
 +  const [rescanning, setRescanning] = useState(false);
-+  const rescan = async () => {
++  const rescan = async ({ quiet = false } = {}) => {
 +    setRescanning(true);
 +    const results = await Promise.all(
 +      providers.map(async (provider) => ({
@@ -9045,6 +10322,7 @@ index 0000000000..bbf93bde41
 +    const failed = results.flatMap(({ label, result }) =>
 +      result._tag === "Failure" ? [label] : [],
 +    );
++    if (quiet && failed.length === 0) return;
 +    toastManager.add(
 +      failed.length === 0
 +        ? { type: "success", title: gt`Skills rescanned` }
@@ -9210,6 +10488,8 @@ index 0000000000..bbf93bde41
 +                expanded={expanded === key}
 +                onToggle={() => setExpanded(expanded === key ? null : key)}
 +                onSwitch={(on) => void switchSkill(row, on)}
++                canChangeFiles={canWrite}
++                onFilesChanged={() => void rescan({ quiet: true })}
 +              />
 +            );
 +          })}
@@ -9282,6 +10562,8 @@ index 0000000000..bbf93bde41
 +  readonly expanded: boolean;
 +  readonly onToggle: () => void;
 +  readonly onSwitch: (on: boolean) => void;
++  readonly canChangeFiles: boolean;
++  readonly onFilesChanged: () => void;
 +}) {
 +  const gt = useGT();
 +  const { row } = props;
@@ -9381,7 +10663,16 @@ index 0000000000..bbf93bde41
 +              <p>{props.switchBlocked}</p>
 +            )}
 +          </div>
-+          <SkillFileActions environmentId={props.environmentId} path={row.path} />
++          <div className="flex flex-wrap gap-2">
++            <SkillFileActions environmentId={props.environmentId} path={row.path} />
++            {props.canChangeFiles && (row.scope === "personal" || row.scope === "project") ? (
++              <SkillChangeActions
++                environmentId={props.environmentId}
++                row={row}
++                onChanged={props.onFilesChanged}
++              />
++            ) : null}
++          </div>
 +        </div>
 +      ) : null}
 +    </li>
@@ -9415,7 +10706,7 @@ index 0000000000..bbf93bde41
 +    });
 +  };
 +  return (
-+    <div className="flex flex-wrap gap-2">
++    <>
 +      {local && editors.includes("file-manager") ? (
 +        <Button
 +          size="sm"
@@ -9445,7 +10736,94 @@ index 0000000000..bbf93bde41
 +        <CopyIcon aria-hidden />
 +        {isCopied ? <T>Copied</T> : <T>Copy path</T>}
 +      </Button>
-+    </div>
++    </>
++  );
++}
++
++/** Shown only for skills the server says may change: it leaves out synced and managed ones. */
++function SkillChangeActions(props: {
++  readonly environmentId: EnvironmentId;
++  readonly row: SkillRow;
++  readonly onChanged: () => void;
++}) {
++  const gt = useGT();
++  const { environmentId, row } = props;
++  const location = AsyncResult.getOrElse(
++    useAtomValue(serverEnvironment.skillLocation({ environmentId, input: { path: row.path } })),
++    () => null,
++  );
++  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
++  const recycle = window.desktopBridge?.recycleSkillFolder;
++  const [open, setOpen] = useState<"edit" | "recycle" | null>(null);
++  const readSkill = useAtomCommand(serverEnvironment.readSkill, { reportFailure: false });
++  const problemOf = useSkillFileProblem();
++  const [reading, setReading] = useState(false);
++  const [file, setFile] = useState<SkillFileContents | null>(null);
++  const read = async () => {
++    setReading(true);
++    const result = await readSkill({ environmentId, input: { path: row.path } });
++    setReading(false);
++    if (result._tag === "Success") return result.value;
++    toastManager.add({
++      type: "error",
++      title: gt`Couldn't open the skill`,
++      description: problemOf(result.cause).text,
++    });
++    return null;
++  };
++  const edit = async () => {
++    const next = await read();
++    if (next === null) return;
++    setFile(next);
++    setOpen("edit");
++  };
++  const onOpenChange = (next: boolean) => {
++    if (!next) setOpen(null);
++  };
++  if (location === null) return null;
++  return (
++    <>
++      <Button size="sm" variant="outline" disabled={reading} onClick={() => void edit()}>
++        {reading ? <Spinner size="sm" /> : <PencilIcon aria-hidden />}
++        <T>Edit</T>
++      </Button>
++      {location.kind === "personal" &&
++      recycle !== undefined &&
++      localEnvironmentId === environmentId ? (
++        <>
++          <Button size="sm" variant="destructive-outline" onClick={() => setOpen("recycle")}>
++            <Trash2Icon aria-hidden />
++            <T>Move to Recycle Bin</T>
++          </Button>
++          <SkillRecycleDialog
++            open={open === "recycle"}
++            onOpenChange={onOpenChange}
++            title={row.title}
++            folder={location.folder}
++            recycle={recycle}
++            onRecycled={props.onChanged}
++          />
++        </>
++      ) : null}
++      {file === null ? null : (
++        <SkillEditDialog
++          // Each opening, and each reload, starts from the file as just read.
++          key={file.version}
++          open={open === "edit"}
++          onOpenChange={onOpenChange}
++          environmentId={environmentId}
++          title={row.title}
++          path={row.path}
++          file={file}
++          onReload={() =>
++            void read().then((next) => {
++              if (next !== null) setFile(next);
++            })
++          }
++          onSaved={props.onChanged}
++        />
++      )}
++    </>
 +  );
 +}
 diff --git a/apps/web/src/components/settings/ToolsSettingsPanel.tsx b/apps/web/src/components/settings/ToolsSettingsPanel.tsx
@@ -10183,35 +11561,70 @@ index 05a229e5b0..6f021252d5 100644
 -    expect(button.element().className).toContain("text-destructive");
 -  });
  });
+diff --git a/apps/web/src/components/ui/textarea.tsx b/apps/web/src/components/ui/textarea.tsx
+index ebf462835c..5a7c56a408 100644
+--- a/apps/web/src/components/ui/textarea.tsx
++++ b/apps/web/src/components/ui/textarea.tsx
+@@ -7,12 +7,14 @@ import { cn } from "~/lib/utils";
+ type TextareaProps = React.ComponentProps<"textarea"> & {
+   size?: "sm" | "default" | "lg" | number;
+   unstyled?: boolean;
++  font?: "default" | "mono";
+ };
+ 
+ function Textarea({
+   className,
+   size = "default",
+   unstyled = false,
++  font = "default",
+   rows,
+   ...props
+ }: TextareaProps) {
+@@ -34,6 +36,7 @@ function Textarea({
+             className={cn(
+               "field-sizing-content max-h-64 w-full rounded-[inherit] px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] outline-none wrap-anywhere",
+               rows === undefined && "min-h-17.5 max-sm:min-h-20.5",
++              font === "mono" && "font-mono text-xs",
+               size === "sm" && "px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)-1px)]",
+               size === "sm" && rows === undefined && "min-h-16.5 max-sm:min-h-19.5",
+               size === "lg" && "py-[calc(--spacing(2)-1px)]",
 diff --git a/apps/web/src/components/usage/UsageExportMenu.tsx b/apps/web/src/components/usage/UsageExportMenu.tsx
 new file mode 100644
-index 0000000000..b553a696fc
+index 0000000000..fdb30c051f
 --- /dev/null
 +++ b/apps/web/src/components/usage/UsageExportMenu.tsx
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,238 @@
 +import type {
 +  EnvironmentId,
 +  WorkUsageInput,
 +  WorkUsagePeriod,
 +  WorkUsageReport,
 +} from "@t3tools/contracts";
-+import { useGT, useLocale, useMessages } from "gt-react";
-+import { DownloadIcon } from "lucide-react";
++import { T, useGT, useLocale, useMessages } from "gt-react";
++import { ChevronDownIcon, DownloadIcon } from "lucide-react";
 +import { useState } from "react";
 +
 +import { formatEnvironmentQueryError } from "../../state/query";
 +import { serverEnvironment } from "../../state/server";
 +import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 +import { Button } from "../ui/button";
-+import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
++import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 +import { Spinner } from "../ui/spinner";
 +import { toastManager } from "../ui/toast";
-+import { downloadFile, saveReportPdf } from "./usageReportFile";
++import { Toggle, ToggleGroup } from "../ui/toggle-group";
++import { downloadFile, savesPdfFiles, saveReportPdf } from "./usageReportFile";
 +import { usageReportHtml } from "./usageReportHtml";
 +import { workUsageCsv, workUsageFilename } from "./workUsageCsv";
 +import { workUsageXlsx } from "./workUsageXlsx";
 +
-+type ExportFormat = "csv" | "xlsx" | "pdf";
++export type UsageExportFormat = "csv" | "xlsx" | "pdf";
++
++/** Shared by every export form while Usage is open. */
++export interface UsageExportChoice {
++  readonly format: UsageExportFormat;
++  /** Null follows the breakdown's own split until the reader picks one. */
++  readonly period: WorkUsagePeriod | null;
++}
 +
 +/** Reads the chosen periods only when asked, then saves them as one file. */
 +export function UsageExportMenu(props: {
@@ -10224,6 +11637,11 @@ index 0000000000..b553a696fc
 +  readonly untilDay: string;
 +  /** Null exports every project. */
 +  readonly project: string | null;
++  readonly choice: UsageExportChoice;
++  readonly onChoiceChange: (choice: UsageExportChoice) => void;
++  readonly defaultPeriod: WorkUsagePeriod;
++  /** Says that a project search does not narrow the file. */
++  readonly ignoresSearch?: boolean;
 +}) {
 +  const gt = useGT();
 +  const m = useMessages();
@@ -10232,12 +11650,11 @@ index 0000000000..b553a696fc
 +    reportFailure: false,
 +    refresh: true,
 +  });
++  const [open, setOpen] = useState(false);
 +  const [exporting, setExporting] = useState(false);
-+  const write = async (
-+    format: ExportFormat,
-+    period: WorkUsagePeriod,
-+    reports: ReadonlyArray<WorkUsageReport>,
-+  ) => {
++  const { format } = props.choice;
++  const period = props.choice.period ?? props.defaultPeriod;
++  const write = async (reports: ReadonlyArray<WorkUsageReport>) => {
 +    const groups = reports.flatMap((report) => report.groups);
 +    const filename = workUsageFilename(groups, period, props.project, format);
 +    const options = {
@@ -10288,7 +11705,8 @@ index 0000000000..b553a696fc
 +      await saveReportPdf(filename, html);
 +    }
 +  };
-+  const save = async (format: ExportFormat, period: WorkUsagePeriod) => {
++  const save = async () => {
++    setOpen(false);
 +    setExporting(true);
 +    const results = await Promise.all(
 +      props.environmentIds.map((environmentId) =>
@@ -10309,7 +11727,7 @@ index 0000000000..b553a696fc
 +    else if (groups.length === 0) {
 +      toastManager.add({ type: "info", title: gt`No activity to export in this window` });
 +    } else {
-+      problem = await write(format, period, reports).then(
++      problem = await write(reports).then(
 +        () => null,
 +        () => gt`The file could not be made. Try again.`,
 +      );
@@ -10319,20 +11737,25 @@ index 0000000000..b553a696fc
 +      toastManager.add({ type: "error", title: gt`Couldn't export usage`, description: problem });
 +    }
 +  };
-+  const periods: ReadonlyArray<{ readonly value: WorkUsagePeriod; readonly label: string }> = [
-+    { value: "day", label: gt`By day` },
-+    { value: "week", label: gt`By week` },
-+    { value: "month", label: gt`By month` },
-+    { value: "year", label: gt`By year` },
++  const formats: ReadonlyArray<ExportOption<UsageExportFormat>> = [
++    { value: "csv", label: "CSV" },
++    { value: "xlsx", label: gt`Excel` },
++    { value: "pdf", label: "PDF" },
 +  ];
-+  const formats: ReadonlyArray<{ readonly value: ExportFormat; readonly label: string }> = [
-+    { value: "xlsx", label: gt`Excel workbook` },
-+    { value: "pdf", label: gt`PDF report` },
-+    { value: "csv", label: gt`CSV for spreadsheets` },
++  const periods: ReadonlyArray<ExportOption<WorkUsagePeriod>> = [
++    { value: "day", label: gt`Day` },
++    { value: "week", label: gt`Week` },
++    { value: "month", label: gt`Month` },
++    { value: "year", label: gt`Year` },
 +  ];
++  const actions: Record<UsageExportFormat, string> = {
++    csv: gt`Export CSV`,
++    xlsx: gt`Export Excel`,
++    pdf: savesPdfFiles() ? gt`Export PDF` : gt`Print PDF`,
++  };
 +  return (
-+    <Menu>
-+      <MenuTrigger
++    <Popover open={open} onOpenChange={setOpen}>
++      <PopoverTrigger
 +        render={
 +          <Button
 +            size="sm"
@@ -10344,24 +11767,69 @@ index 0000000000..b553a696fc
 +      >
 +        {exporting ? <Spinner size="sm" /> : <DownloadIcon aria-hidden />}
 +        {props.label}
-+      </MenuTrigger>
-+      <MenuPopup align="end">
-+        {formats.map((format) => (
-+          <MenuGroup key={format.value}>
-+            <MenuGroupLabel>{format.label}</MenuGroupLabel>
-+            {periods.map(({ value, label }) => (
-+              <MenuItem
-+                key={value}
-+                aria-label={`${format.label}: ${label}`}
-+                onClick={() => void save(format.value, value)}
-+              >
-+                {label}
-+              </MenuItem>
-+            ))}
-+          </MenuGroup>
++        <ChevronDownIcon aria-hidden className="-me-1 size-3.5 opacity-70" />
++      </PopoverTrigger>
++      <PopoverPopup align="end" width="sm" padding="compact" aria-label={props.label}>
++        <div className="flex flex-col gap-3 py-1">
++          <ExportOptions
++            label={gt`Format`}
++            value={format}
++            options={formats}
++            onChange={(value) => props.onChoiceChange({ ...props.choice, format: value })}
++          />
++          <ExportOptions
++            label={gt`Split by`}
++            value={period}
++            options={periods}
++            onChange={(value) => props.onChoiceChange({ ...props.choice, period: value })}
++          />
++          {props.ignoresSearch ? (
++            <p className="text-xs text-muted-foreground">
++              <T>Exports all projects, ignores search</T>
++            </p>
++          ) : null}
++          <Button size="sm" className="w-full" onClick={() => void save()}>
++            {actions[format]}
++          </Button>
++        </div>
++      </PopoverPopup>
++    </Popover>
++  );
++}
++
++interface ExportOption<Value extends string> {
++  readonly value: Value;
++  readonly label: string;
++}
++
++function ExportOptions<Value extends string>(props: {
++  readonly label: string;
++  readonly value: Value;
++  readonly options: ReadonlyArray<ExportOption<Value>>;
++  readonly onChange: (value: Value) => void;
++}) {
++  return (
++    <div className="flex flex-col gap-1.5">
++      <span aria-hidden className="text-xs font-medium text-muted-foreground">
++        {props.label}
++      </span>
++      <ToggleGroup
++        aria-label={props.label}
++        className="w-full"
++        data-quiet
++        value={[props.value]}
++        onValueChange={([next]) => {
++          const option = props.options.find(({ value }) => value === next);
++          if (option !== undefined) props.onChange(option.value);
++        }}
++      >
++        {props.options.map(({ value, label }) => (
++          <Toggle key={value} value={value} className="flex-1">
++            {label}
++          </Toggle>
 +        ))}
-+      </MenuPopup>
-+    </Menu>
++      </ToggleGroup>
++    </div>
 +  );
 +}
 diff --git a/apps/web/src/components/usage/UsageHistoryNote.tsx b/apps/web/src/components/usage/UsageHistoryNote.tsx
@@ -10411,18 +11879,20 @@ index 0000000000..b5398d2ef0
 +  ) : null;
 +}
 diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
-index c4f7e00dfe..91d96b8b58 100644
+index c4f7e00dfe..4c22706f7c 100644
 --- a/apps/web/src/components/usage/UsagePage.tsx
 +++ b/apps/web/src/components/usage/UsagePage.tsx
-@@ -49,6 +49,7 @@ import { shortcutLabelForCommand } from "../../keybindings";
+@@ -48,7 +48,9 @@ import { isModelPickerOpen } from "../../modelPickerVisibility";
+ import { shortcutLabelForCommand } from "../../keybindings";
  import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
  import { useUsage } from "../../state/usage";
++import type { UsageExportChoice } from "./UsageExportMenu";
  import { UsageProjectBreakdown, UsageWorkTimeMetrics } from "./UsageProjectBreakdown";
 +import { UsageTrends } from "./UsageTrends";
  import { useAtomCommand } from "../../state/use-atom-command";
  import {
    enumerateDays,
-@@ -118,13 +119,17 @@ import {
+@@ -118,13 +120,17 @@ import {
    type UsagePagePreferences,
  } from "./usagePagePreferences";
  import { useUsageViewRequest } from "../brew/brewRequests";
@@ -10441,7 +11911,19 @@ index c4f7e00dfe..91d96b8b58 100644
  }
  
  const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
-@@ -199,8 +204,9 @@ export function UsagePage() {
+@@ -189,6 +195,11 @@ function UsageModelDialogHost({
+ export function UsagePage() {
+   const [preferences, setPreferences] = useState(readUsagePagePreferences);
+   const [breakdown, setBreakdown] = useState<"model" | "time" | "project">("model");
++  // Kept here so every export form shares it until Usage closes.
++  const [exportChoice, setExportChoice] = useState<UsageExportChoice>({
++    format: "csv",
++    period: null,
++  });
+   useUsageViewRequest((view) => {
+     setPreferences(readUsagePagePreferences());
+     if (view === "project-costs") setBreakdown("project");
+@@ -199,8 +210,9 @@ export function UsagePage() {
    const locale = useLocale();
    const m = useMessages();
    const shortcutTitle = (
@@ -10452,7 +11934,7 @@ index c4f7e00dfe..91d96b8b58 100644
      const shortcut = shortcutLabelForCommand(keybindings, option.command, {
        context: { usagePageOpen: true },
      });
-@@ -379,7 +385,10 @@ export function UsagePage() {
+@@ -379,7 +391,10 @@ export function UsagePage() {
      if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
    }, [showingLimits, connectedLimitsEnvironments]);
  
@@ -10464,7 +11946,7 @@ index c4f7e00dfe..91d96b8b58 100644
    const hours =
      shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
        ? []
-@@ -396,7 +405,7 @@ export function UsagePage() {
+@@ -396,7 +411,7 @@ export function UsagePage() {
      shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
        ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
        : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
@@ -10473,7 +11955,7 @@ index c4f7e00dfe..91d96b8b58 100644
    const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
    const topbarContent = (
      <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-@@ -429,7 +438,8 @@ export function UsagePage() {
+@@ -429,7 +444,8 @@ export function UsagePage() {
            />
          </WorkspaceBreadcrumbItem>
        </WorkspaceBreadcrumb>
@@ -10483,7 +11965,7 @@ index c4f7e00dfe..91d96b8b58 100644
          <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
            {windowLabel}
          </span>
-@@ -447,7 +457,7 @@ export function UsagePage() {
+@@ -447,7 +463,7 @@ export function UsagePage() {
                if (value) selectWindow(Number(value));
              }}
            >
@@ -10492,7 +11974,7 @@ index c4f7e00dfe..91d96b8b58 100644
                <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
                  {m(option.label)}
                </Toggle>
-@@ -492,7 +502,7 @@ export function UsagePage() {
+@@ -492,7 +508,7 @@ export function UsagePage() {
                <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
              </SelectTrigger>
              <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -10501,7 +11983,34 @@ index c4f7e00dfe..91d96b8b58 100644
                  <SelectItem
                    key={option.days}
                    value={String(option.days)}
-@@ -696,6 +706,7 @@ function UsageOverview({
+@@ -591,6 +607,8 @@ export function UsagePage() {
+                 metric={metric === "tokens" ? "tokens" : "cost"}
+                 breakdown={breakdown}
+                 onBreakdownChange={setBreakdown}
++                exportChoice={exportChoice}
++                onExportChoiceChange={setExportChoice}
+                 selectedEnvironments={selectedEnvironments}
+                 hiddenProviders={hiddenProviders}
+                 refreshingUsage={refreshingUsage}
+@@ -641,6 +659,8 @@ function UsageOverview({
+   metric,
+   breakdown,
+   onBreakdownChange: setBreakdown,
++  exportChoice,
++  onExportChoiceChange,
+   selectedEnvironments,
+   hiddenProviders,
+   refreshingUsage,
+@@ -656,6 +676,8 @@ function UsageOverview({
+   readonly metric: "tokens" | "cost";
+   readonly breakdown: "model" | "time" | "project";
+   readonly onBreakdownChange: (breakdown: "model" | "time" | "project") => void;
++  readonly exportChoice: UsageExportChoice;
++  readonly onExportChoiceChange: (choice: UsageExportChoice) => void;
+   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
+   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
+   readonly refreshingUsage: boolean;
+@@ -696,6 +718,7 @@ function UsageOverview({
      environments: selectedEnvironments.filter((environment) => environment.canReadDiagnostics),
      sinceTime: shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString(),
      untilTime: shownWindow.untilTime,
@@ -10509,7 +12018,7 @@ index c4f7e00dfe..91d96b8b58 100644
      drivers:
        hiddenProviders.size === 0
          ? undefined
-@@ -871,6 +882,11 @@ function UsageOverview({
+@@ -871,6 +894,11 @@ function UsageOverview({
              timeZone={shownWindow.timeZone}
              hour12={hour12}
            />
@@ -10521,7 +12030,7 @@ index c4f7e00dfe..91d96b8b58 100644
          </div>
        </section>
  
-@@ -943,6 +959,12 @@ function UsageOverview({
+@@ -943,6 +971,12 @@ function UsageOverview({
          </section>
        ) : null}
  
@@ -10534,7 +12043,7 @@ index c4f7e00dfe..91d96b8b58 100644
        <section className="flex flex-col gap-3">
          <div className="flex items-center justify-between gap-3">
            <h2 className="text-sm font-medium text-foreground">
-@@ -972,7 +994,11 @@ function UsageOverview({
+@@ -972,7 +1006,13 @@ function UsageOverview({
          </div>
  
          {breakdown === "project" ? (
@@ -10543,16 +12052,18 @@ index c4f7e00dfe..91d96b8b58 100644
 +            {...workWindow}
 +            sinceDay={shownWindow.sinceDay}
 +            untilDay={shownWindow.untilDay}
++            exportChoice={exportChoice}
++            onExportChoiceChange={onExportChoiceChange}
 +          />
          ) : breakdown === "model" ? (
            <table className="w-full text-sm">
              <thead>
 diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx
 new file mode 100644
-index 0000000000..b596e4be40
+index 0000000000..c0ef1e4e1e
 --- /dev/null
 +++ b/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,385 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
 +import { createMemoryHistory } from "@tanstack/react-router";
 +import {
@@ -10689,6 +12200,19 @@ index 0000000000..b596e4be40
 +  return cleanup.move();
 +}
 +
++const form = page.getByRole("dialog", { name: /^Export / });
++
++async function expectChosen(format: string, period: string) {
++  for (const [group, name] of [
++    ["Format", format],
++    ["Split by", period],
++  ] as const) {
++    const chosen = form.getByRole("group", { name: group }).getByRole("button", { pressed: true });
++    await expect.element(chosen).toHaveLength(1);
++    await expect.element(chosen).toHaveTextContent(name);
++  }
++}
++
 +const row = (name: string) => page.getByRole("button", { name: new RegExp(`^${name}`) });
 +
 +it("shows agent runtime beside cost and sorts projects and their threads together", async () => {
@@ -10800,16 +12324,27 @@ index 0000000000..b596e4be40
 +    saved.push({ name: this.download, blob });
 +  });
 +  await page.getByRole("button", { name: "Export project" }).click();
-+  await page.getByRole("menuitem", { name: "CSV for spreadsheets: By month" }).click();
++  // The form starts on the split the breakdown shows.
++  await expectChosen("CSV", "Month");
++  await form.getByRole("button", { name: "Export CSV" }).click();
++  await expect.element(form).not.toBeInTheDocument();
 +  await vi.waitFor(() => expect(saved).toHaveLength(1));
 +  expect(saved[0]?.name).toBe("usage_mocha_by-month_2026-02-16_2026-03-17.csv");
 +  expect((await saved[0]!.blob.text()).split("\r\n")).toHaveLength(6);
 +
 +  await page.getByRole("button", { name: "Export project" }).click();
-+  await page.getByRole("menuitem", { name: "Excel workbook: By month" }).click();
++  await form.getByRole("button", { name: "Excel", exact: true }).click();
++  await form.getByRole("button", { name: "Export Excel" }).click();
 +  await vi.waitFor(() => expect(saved).toHaveLength(2));
 +  expect(saved[1]?.name).toBe("usage_mocha_by-month_2026-02-16_2026-03-17.xlsx");
 +  expect(new TextDecoder().decode((await saved[1]!.blob.arrayBuffer()).slice(0, 2))).toBe("PK");
++
++  // Without the desktop app a PDF goes through the print dialog.
++  await page.getByRole("button", { name: "Export project" }).click();
++  await form.getByRole("button", { name: "PDF", exact: true }).click();
++  await expect.element(form.getByRole("button", { name: "Print PDF" })).toBeVisible();
++  await userEvent.keyboard("{Escape}");
++  await expect.element(form).not.toBeInTheDocument();
 +
 +  let printed = "";
 +  vi.stubGlobal("desktopBridge", {
@@ -10819,7 +12354,7 @@ index 0000000000..b596e4be40
 +    },
 +  });
 +  await page.getByRole("button", { name: "Export project" }).click();
-+  await page.getByRole("menuitem", { name: "PDF report: By month" }).click();
++  await form.getByRole("button", { name: "Export PDF" }).click();
 +  await vi.waitFor(() => expect(saved).toHaveLength(3));
 +  vi.unstubAllGlobals();
 +  expect(saved[2]?.name).toBe("usage_mocha_by-month_2026-02-16_2026-03-17.pdf");
@@ -10827,6 +12362,46 @@ index 0000000000..b596e4be40
 +  const sinceTime = inputs[0]?.sinceTime;
 +  expect(sinceTime).toBeDefined();
 +  expect(inputs.every((input) => input.sinceTime === sinceTime)).toBe(true);
++});
++
++it("searches projects by name and shares the export choices between forms", async () => {
++  // Its own day also keeps the answers the tests above cached out of this one.
++  vi.setSystemTime("2026-03-16T12:00:00.000Z");
++  onTestFinished(() => void vi.useRealTimers());
++  await using _app = await openProjects(() => report(projects));
++  await expect.element(row("Mocha")).toBeVisible();
++  const search = page.getByRole("searchbox", { name: "Search projects" });
++  await search.fill(" moc ");
++  await expect.element(row("Mocha")).toBeVisible();
++  await expect.element(row("Latte")).not.toBeInTheDocument();
++  await search.fill("espresso");
++  await expect.element(page.getByText("No projects match.")).toBeVisible();
++
++  // Export all ignores the search: overlapping time only adds up over every project.
++  await page.getByRole("button", { name: "Export all" }).click();
++  await expect.element(form.getByText("Exports all projects, ignores search")).toBeVisible();
++  await expectChosen("CSV", "Day");
++  await form.getByRole("button", { name: "Excel", exact: true }).click();
++  await form.getByRole("button", { name: "Week", exact: true }).click();
++  // Pressing the chosen one again keeps it.
++  await form.getByRole("button", { name: "Week", exact: true }).click();
++  await expectChosen("Excel", "Week");
++  await userEvent.keyboard("{Escape}");
++  await expect.element(form).not.toBeInTheDocument();
++  await expect.element(search).toHaveValue("espresso");
++
++  // The first Escape clears the search, and only the next one leaves Usage.
++  await search.click();
++  await userEvent.keyboard("{Escape}");
++  await expect.element(search).toHaveValue("");
++  await expect.element(row("Latte")).toBeVisible();
++
++  await page.getByRole("button", { name: "Model", exact: true }).click();
++  await page.getByRole("button", { name: "Project", exact: true }).click();
++  await row("Latte").click();
++  await page.getByRole("button", { name: "Export project" }).click();
++  await expectChosen("Excel", "Week");
++  await expect.element(form.getByText(/ignores search/)).not.toBeInTheDocument();
 +});
 +
 +it("shows each period of the trend to the keyboard and follows the chosen metric", async () => {
@@ -10875,10 +12450,10 @@ index 0000000000..b596e4be40
 +  await expect.element(page.getByRole("combobox", { name: "Stack bars" })).not.toBeInTheDocument();
 +});
 diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
-index bff887ea02..0b291b2794 100644
+index bff887ea02..28f6c4f627 100644
 --- a/apps/web/src/components/usage/UsageProjectBreakdown.tsx
 +++ b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
-@@ -1,15 +1,33 @@
+@@ -1,15 +1,37 @@
  import { useAtomValue } from "@effect/atom-react";
 -import type { EnvironmentId, WorkUsageGroup } from "@t3tools/contracts";
 +import type {
@@ -10894,7 +12469,7 @@ index bff887ea02..0b291b2794 100644
 -import { useState } from "react";
 +import { AsyncResult, Atom } from "effect/reactivity";
 +import { T, useGT, useLocale, useMessages } from "gt-react";
-+import { ChevronRightIcon, InfoIcon } from "lucide-react";
++import { ChevronRightIcon, InfoIcon, SearchIcon } from "lucide-react";
 +import { type ReactNode, useState } from "react";
  
  import { cn } from "~/lib/utils";
@@ -10902,10 +12477,11 @@ index bff887ea02..0b291b2794 100644
  import { serverEnvironment } from "../../state/server";
 +import { formatDayAwareTimestamp } from "../../timestampFormat";
 +import { InlineButton } from "../ui/button";
++import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 +import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 +import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
  import { Skeleton } from "../ui/skeleton";
-+import { UsageExportMenu } from "./UsageExportMenu";
++import { type UsageExportChoice, UsageExportMenu } from "./UsageExportMenu";
 +import { UsageThreadQuestions } from "./UsageThreadQuestions";
 +import { formatWorkPeriod } from "./workPeriodFormat";
 +import { formatWorkTime } from "./workTimeFormat";
@@ -10914,10 +12490,13 @@ index bff887ea02..0b291b2794 100644
 +
 +/** What an opened project lists. */
 +type ProjectSplit = "thread" | WorkUsagePeriod;
++
++const exportPeriodFor = (split: ProjectSplit): WorkUsagePeriod =>
++  split === "thread" ? "day" : split;
  
  const groupTokens = (group: WorkUsageGroup) =>
    group.models.reduce((sum, model) => sum + workUsageTokens(model), 0);
-@@ -24,18 +42,55 @@ export function UsageProjectBreakdown(props: {
+@@ -24,18 +46,86 @@ export function UsageProjectBreakdown(props: {
      readonly label: string;
    }>;
    readonly sinceTime: string;
@@ -10927,13 +12506,36 @@ index bff887ea02..0b291b2794 100644
 +  readonly untilDay: string;
    /** Provider driver kinds to count. Absent counts every provider. */
    readonly drivers?: ReadonlyArray<string> | undefined;
++  readonly exportChoice: UsageExportChoice;
++  readonly onExportChoiceChange: (choice: UsageExportChoice) => void;
  }) {
 +  const gt = useGT();
++  const [query, setQuery] = useState("");
 +  const [sort, setSort] = useState<WorkUsageSort>(DEFAULT_WORK_USAGE_SORT);
 +  const [split, setSplit] = useState<ProjectSplit>("thread");
    return (
      <div className="flex flex-col gap-4">
 +      <div className="flex flex-wrap items-center justify-end gap-2">
++        <InputGroup className="min-w-48 flex-1 max-sm:basis-full">
++          <InputGroupAddon>
++            <SearchIcon aria-hidden />
++          </InputGroupAddon>
++          <InputGroupInput
++            type="search"
++            size="sm"
++            value={query}
++            placeholder={gt`Search projects`}
++            aria-label={gt`Search projects`}
++            onChange={(event) => setQuery(event.target.value)}
++            onKeyDown={(event) => {
++              if (event.key !== "Escape" || query === "") return;
++              // Only clears the search; a second Escape leaves the page as usual.
++              event.preventDefault();
++              event.stopPropagation();
++              setQuery("");
++            }}
++          />
++        </InputGroup>
 +        <OptionSelect
 +          label={gt`Split projects`}
 +          value={split}
@@ -10945,6 +12547,7 @@ index bff887ea02..0b291b2794 100644
 +            { value: "year", label: gt`By year` },
 +          ]}
 +          onChange={setSplit}
++          fitLabel
 +        />
 +        <SortSelect sort={sort} onSortChange={setSort} />
 +        <UsageExportMenu
@@ -10955,6 +12558,10 @@ index bff887ea02..0b291b2794 100644
 +          sinceDay={props.sinceDay}
 +          untilDay={props.untilDay}
 +          project={null}
++          choice={props.exportChoice}
++          onChoiceChange={props.onExportChoiceChange}
++          defaultPeriod={exportPeriodFor(split)}
++          ignoresSearch={query.trim() !== ""}
 +        />
 +      </div>
        {props.environments.map((environment) => (
@@ -10970,10 +12577,13 @@ index bff887ea02..0b291b2794 100644
            drivers={props.drivers}
 +          sort={sort}
 +          split={split}
++          query={query}
++          exportChoice={props.exportChoice}
++          onExportChoiceChange={props.onExportChoiceChange}
          />
        ))}
        <p className="text-xs text-muted-foreground">
-@@ -48,17 +103,193 @@ export function UsageProjectBreakdown(props: {
+@@ -48,21 +138,211 @@ export function UsageProjectBreakdown(props: {
    );
  }
  
@@ -10996,6 +12606,7 @@ index bff887ea02..0b291b2794 100644
 +      value={props.sort}
 +      options={options}
 +      onChange={props.onSortChange}
++      fitLabel
 +    />
 +  );
 +}
@@ -11005,6 +12616,8 @@ index bff887ea02..0b291b2794 100644
 +  readonly value: Value;
 +  readonly options: ReadonlyArray<{ readonly value: Value; readonly label: string }>;
 +  readonly onChange: (value: Value) => void;
++  /** On narrow screens, sizes to the label instead of sharing the row evenly. */
++  readonly fitLabel?: boolean;
 +}) {
 +  return (
 +    <Select
@@ -11015,7 +12628,10 @@ index bff887ea02..0b291b2794 100644
 +    >
 +      <SelectTrigger
 +        size="sm"
-+        className="w-44 max-sm:w-auto max-sm:flex-1"
++        className={cn(
++          "w-44 max-sm:w-auto",
++          props.fitLabel ? "max-sm:min-w-0 max-sm:flex-auto" : "max-sm:flex-1",
++        )}
 +        aria-label={props.label}
 +      >
 +        <SelectValue>{props.options.find(({ value }) => value === props.value)?.label}</SelectValue>
@@ -11157,6 +12773,9 @@ index bff887ea02..0b291b2794 100644
    readonly drivers?: ReadonlyArray<string> | undefined;
 +  readonly sort: WorkUsageSort;
 +  readonly split: ProjectSplit;
++  readonly query: string;
++  readonly exportChoice: UsageExportChoice;
++  readonly onExportChoiceChange: (choice: UsageExportChoice) => void;
  }) {
    const gt = useGT();
 +  const locale = useLocale();
@@ -11168,9 +12787,23 @@ index bff887ea02..0b291b2794 100644
      }),
    );
    const report = AsyncResult.getOrElse(result, () => null);
-@@ -81,33 +312,120 @@ function EnvironmentProjects(props: {
+   const [expanded, setExpanded] = useState<string | null>(null);
++  const titleOf = (project: WorkUsageGroup) => project.title || gt`Untitled project`;
++  const search = props.query.trim().toLocaleLowerCase(locale);
++  const shown = (report?.groups ?? []).filter((project) =>
++    titleOf(project).toLocaleLowerCase(locale).includes(search),
++  );
+   return (
+     <section className="flex flex-col gap-1">
+       {props.label === null ? null : (
+@@ -80,34 +360,128 @@ function EnvironmentProjects(props: {
+         <p className="py-6 text-center text-sm text-muted-foreground">
            <T>No activity in this window.</T>
          </p>
++      ) : shown.length === 0 ? (
++        <p className="py-6 text-center text-sm text-muted-foreground">
++          <T>No projects match.</T>
++        </p>
        ) : (
 -        <ul className="flex flex-col">
 -          {report.groups.map((project) => (
@@ -11190,12 +12823,12 @@ index bff887ea02..0b291b2794 100644
 +        <>
 +          <ColumnHeader />
 +          <ul className="flex flex-col">
-+            {sortWorkUsageGroups(report.groups, props.sort, locale).map((project) => (
++            {sortWorkUsageGroups(shown, props.sort, locale).map((project) => (
 +              <li key={project.id} className="border-b border-border/50">
 +                <GroupRow
 +                  group={project}
 +                  sort={props.sort}
-+                  title={project.title || gt`Untitled project`}
++                  title={titleOf(project)}
 +                  expanded={expanded === project.id}
 +                  onToggle={() => setExpanded(expanded === project.id ? null : project.id)}
                  />
@@ -11215,7 +12848,10 @@ index bff887ea02..0b291b2794 100644
 +                          timeZone={props.timeZone}
 +                          sinceDay={props.sinceDay}
 +                          untilDay={props.untilDay}
-+                          project={project.title || gt`Untitled project`}
++                          project={titleOf(project)}
++                          choice={props.exportChoice}
++                          onChoiceChange={props.onExportChoiceChange}
++                          defaultPeriod={exportPeriodFor(props.split)}
 +                        />
 +                      </div>
 +                      <WorkUsageModels group={project} />
@@ -11308,7 +12944,7 @@ index bff887ea02..0b291b2794 100644
    readonly title: string;
    readonly expanded: boolean;
    readonly nested?: boolean;
-@@ -124,7 +442,8 @@ function GroupRow(props: {
+@@ -124,7 +498,8 @@ function GroupRow(props: {
        aria-expanded={props.expanded}
        onClick={props.onToggle}
        className={cn(
@@ -11318,7 +12954,7 @@ index bff887ea02..0b291b2794 100644
          props.nested ? "ps-6" : "ps-2",
        )}
      >
-@@ -132,10 +451,25 @@ function GroupRow(props: {
+@@ -132,10 +507,25 @@ function GroupRow(props: {
          aria-hidden
          className={cn("size-3.5 shrink-0 text-muted-foreground", props.expanded && "rotate-90")}
        />
@@ -11345,7 +12981,7 @@ index bff887ea02..0b291b2794 100644
        <span className="w-20 shrink-0 text-right text-foreground">
          {formatUsd(props.group.costUsd, locale)}
          {atLeast ? "+" : null}
-@@ -147,50 +481,131 @@ function GroupRow(props: {
+@@ -147,50 +537,131 @@ function GroupRow(props: {
  function ProjectThreads(props: {
    readonly environmentId: EnvironmentId;
    readonly project: WorkUsageGroup;
@@ -12255,10 +13891,10 @@ index 1aeaefc43d..7bc2fa5c3e 100644
  export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
 diff --git a/apps/web/src/components/usage/usageReportFile.ts b/apps/web/src/components/usage/usageReportFile.ts
 new file mode 100644
-index 0000000000..1459cb222e
+index 0000000000..bb21238faa
 --- /dev/null
 +++ b/apps/web/src/components/usage/usageReportFile.ts
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,45 @@
 +export function downloadFile(filename: string, contents: Blob): void {
 +  const url = URL.createObjectURL(contents);
 +  const anchor = document.createElement("a");
@@ -12293,6 +13929,9 @@ index 0000000000..1459cb222e
 +    document.body.append(frame);
 +  });
 +}
++
++/** False where a PDF goes through the print dialog instead. */
++export const savesPdfFiles = () => window.desktopBridge?.printReportToPdf !== undefined;
 +
 +/** Saves a PDF in the desktop app; elsewhere, or in an older desktop app, it prints. */
 +export async function saveReportPdf(filename: string, html: string): Promise<void> {
@@ -15122,6 +16761,28 @@ index 0894dbe5e1..9119c4da38 100644
 +  "1bb0d3f7d7c21c65": "我们如何处理你的数据。Brew & Build 不会发送使用情况分析数据。",
 +  "3f11424ddcec455f": "Brew & Build"
  }
+diff --git a/apps/web/src/index.css b/apps/web/src/index.css
+index b6e931fece..0eace973e8 100644
+--- a/apps/web/src/index.css
++++ b/apps/web/src/index.css
+@@ -2033,11 +2033,16 @@ html[data-theme-id="draft-malt"] {
+     background-size: var(--surface-grain-size);
+   }
+ 
+-  & [data-slot="toggle-group"] [data-pressed] {
++  & [data-slot="toggle-group"]:not([data-quiet]) [data-pressed] {
+     background-color: var(--primary);
+     color: var(--primary-foreground);
+   }
+ 
++  /* Dark inputs sit too close to the popup for a selected pill to show. */
++  &.dark [data-slot="toggle-group"][data-quiet] [data-pressed] {
++    background-color: color-mix(in srgb, var(--foreground) 18%, transparent);
++  }
++
+   & body {
+     /* Half a pixel over the Appearance code size: 13.5px by default. */
+     --diffs-font-size: calc(var(--font-size-code, 13px) + 0.5px);
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
 index 2f3766b263..0ec46e39d9 100644
 --- a/apps/web/src/routes/__root.tsx
@@ -15203,6 +16864,31 @@ index b0ee446e94..ffe6d99c97 100644
  - A **+** after a cost means part of it is missing: turns from before T3 Code recorded token counts, turns the agent reported only partly, or a model with no known price. Set one in **Model prices**.
  
  ## Subscription quota in a thread
+diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
+index f1c5ac153b..963be798aa 100644
+--- a/packages/client-runtime/src/state/server.ts
++++ b/packages/client-runtime/src/state/server.ts
+@@ -1804,6 +1804,20 @@ export function createServerEnvironmentAtoms<R, E>(
+         );
+       }),
+     }),
++    // Which of a skill's file actions its server allows; the answer names the folder it found.
++    skillLocation: createEnvironmentRpcQueryAtomFamily(runtime, {
++      label: "environment-data:server:skill-location",
++      tag: WS_METHODS.serverLocateSkill,
++      staleTimeMs: 5_000,
++    }),
++    readSkill: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:read-skill",
++      tag: WS_METHODS.serverReadSkill,
++    }),
++    writeSkill: createEnvironmentRpcCommand(runtime, {
++      label: "environment-data:server:write-skill",
++      tag: WS_METHODS.serverWriteSkill,
++    }),
+     // Totals for one thread or project from T3's own turn records. They change only when a
+     // turn ends, so a slow refresh keeps an open thread current without rescanning often.
+     workUsage: createEnvironmentRpcQueryAtomFamily(runtime, {
 diff --git a/packages/client-runtime/src/textPaste.ts b/packages/client-runtime/src/textPaste.ts
 index 59a6182034..be27cb958d 100644
 --- a/packages/client-runtime/src/textPaste.ts
@@ -15213,11 +16899,41 @@ index 59a6182034..be27cb958d 100644
  
  const textEncoder = new TextEncoder();
  
+diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
+index f964261709..0c55d72369 100644
+--- a/packages/contracts/src/clientRpcPermissions.ts
++++ b/packages/contracts/src/clientRpcPermissions.ts
+@@ -58,6 +58,8 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+   // A tracker credential and a project's binding are settings, saved under the same grant.
+   [WS_METHODS.issueTrackersConnect]: AuthSettingsWriteScope,
+   [WS_METHODS.issueTrackersBindProject]: AuthSettingsWriteScope,
++  [WS_METHODS.serverReadSkill]: AuthSettingsWriteScope,
++  [WS_METHODS.serverWriteSkill]: AuthSettingsWriteScope,
+   // Writing a guide runs a model on this environment's providers, which reading one does not.
+   [WS_METHODS.pullRequestsGenerateReviewGuide]: AuthOrchestrationOperateScope,
+   [WS_METHODS.projectsCreateFromThread]: AuthOrchestrationOperateScope,
+diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
+index dc4eee5b6d..56c39122fd 100644
+--- a/packages/contracts/src/index.ts
++++ b/packages/contracts/src/index.ts
+@@ -67,6 +67,7 @@ export * from "./device.ts";
+ export * from "./preview.ts";
+ export * from "./previewAutomation.ts";
+ export * from "./previewCapture.ts";
++export * from "./skillFile.ts";
+ export * from "./usage.ts";
+ export * from "./scheduledTask.ts";
+ export * from "./homeWidget.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 7d4ec66479..b751794414 100644
+index 7d4ec66479..56c73d9abf 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
-@@ -302,34 +302,6 @@ export interface DesktopUpdateState {
+@@ -1,3 +1,4 @@
++import type { RecycleSkillResult } from "./skillFile.ts";
+ import * as Schema from "effect/Schema";
+ import type { DatabaseMigrationProgress } from "./server.ts";
+ import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
+@@ -302,34 +303,6 @@ export interface DesktopUpdateState {
    channelBlockedByPolicy?: true;
    /** The check failed only because this build's track differs from the saved `channel`. */
    trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
@@ -15252,7 +16968,7 @@ index 7d4ec66479..b751794414 100644
  }
  
  export interface DesktopUpdateReleaseNote {
-@@ -375,19 +347,6 @@ export const DesktopUpdateStateSchema = Schema.Struct({
+@@ -375,19 +348,6 @@ export const DesktopUpdateStateSchema = Schema.Struct({
    notAppliedVersion: Schema.optionalKey(Schema.String),
    channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
    trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
@@ -15272,7 +16988,7 @@ index 7d4ec66479..b751794414 100644
  });
  
  export const DesktopCliCommandStateSchema = Schema.Struct({
-@@ -702,6 +661,8 @@ export interface DesktopPreviewOpenLinkEvent {
+@@ -702,6 +662,8 @@ export interface DesktopPreviewOpenLinkEvent {
    tabId: string;
    url: string;
    background: boolean;
@@ -15281,15 +16997,153 @@ index 7d4ec66479..b751794414 100644
  }
  
  export interface DesktopPreviewFindResultEvent {
-@@ -1288,6 +1249,8 @@ export interface DesktopBridge {
+@@ -1288,6 +1250,13 @@ export interface DesktopBridge {
    readMedia: (url: string) => Promise<DesktopMediaRead | null>;
    /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
    writeClipboardPng: (png: Uint8Array) => Promise<void>;
 +  /** Prints a self-contained page in a hidden window with no scripts and no network. Absent in older apps. */
 +  printReportToPdf?: (html: string) => Promise<Uint8Array>;
++  /**
++   * Moves a personal skill folder on this computer to the Recycle Bin, and never deletes one for
++   * good. Absent in older apps.
++   */
++  recycleSkillFolder?: (folder: string) => Promise<RecycleSkillResult>;
    openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
    checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
    probeRemoteEditors: () => Promise<readonly EditorId[]>;
+diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
+index 02920c6fe0..c6b4da01e8 100644
+--- a/packages/contracts/src/rpc.ts
++++ b/packages/contracts/src/rpc.ts
+@@ -452,6 +452,14 @@ import {
+   WorkUsageInput,
+   WorkUsageReport,
+ } from "./usage.ts";
++import {
++  SkillFileContents,
++  SkillFileError,
++  SkillFileInput,
++  SkillFileWriteInput,
++  SkillFileWriteResult,
++  SkillLocation,
++} from "./skillFile.ts";
+ import {
+   StorageCleanupReport,
+   DatabaseReclaimError,
+@@ -711,6 +719,9 @@ export const WS_METHODS = {
+   serverGetUsageSummary: "server.getUsageSummary",
+   serverRefreshUsageRates: "server.refreshUsageRates",
+   serverGetWorkUsage: "server.getWorkUsage",
++  serverLocateSkill: "server.locateSkill",
++  serverReadSkill: "server.readSkill",
++  serverWriteSkill: "server.writeSkill",
+ 
+   workflowsSubscribe: "workflows.subscribe",
+   workflowsCounts: "workflows.counts",
+@@ -1365,6 +1376,26 @@ const WsServerGetWorkUsageRpc = Rpc.make(WS_METHODS.serverGetWorkUsage, {
+   error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
+ });
+ 
++const skillFileErrors = Schema.Union([EnvironmentAuthorizationError, SkillFileError]);
++
++const WsServerLocateSkillRpc = Rpc.make(WS_METHODS.serverLocateSkill, {
++  payload: SkillFileInput,
++  success: SkillLocation,
++  error: skillFileErrors,
++});
++
++const WsServerReadSkillRpc = Rpc.make(WS_METHODS.serverReadSkill, {
++  payload: SkillFileInput,
++  success: SkillFileContents,
++  error: skillFileErrors,
++});
++
++const WsServerWriteSkillRpc = Rpc.make(WS_METHODS.serverWriteSkill, {
++  payload: SkillFileWriteInput,
++  success: SkillFileWriteResult,
++  error: skillFileErrors,
++});
++
+ const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
+   payload: Schema.Struct({}),
+   success: UsagePricing,
+@@ -2881,6 +2912,9 @@ export const WsRpcGroup = RpcGroup.make(
+   WsServerPrepareTriageRpc,
+   WsServerGetUsageSummaryRpc,
+   WsServerGetWorkUsageRpc,
++  WsServerLocateSkillRpc,
++  WsServerReadSkillRpc,
++  WsServerWriteSkillRpc,
+   WsServerRefreshUsageRatesRpc,
+   WsServerSignalProcessRpc,
+   WsWorkflowsSubscribeRpc,
+diff --git a/packages/contracts/src/skillFile.ts b/packages/contracts/src/skillFile.ts
+new file mode 100644
+index 0000000000..f5ac2b5543
+--- /dev/null
++++ b/packages/contracts/src/skillFile.ts
+@@ -0,0 +1,61 @@
++import * as Schema from "effect/Schema";
++
++import { TrimmedNonEmptyString } from "./baseSchemas.ts";
++
++/** Far above any real SKILL.md, and small enough for one message and one text box. */
++export const SKILL_FILE_MAX_BYTES = 1_000_000;
++
++/** `path` only picks an entry from the server's own list of skills; it is never opened as sent. */
++export const SkillFileInput = Schema.Struct({ path: TrimmedNonEmptyString });
++export type SkillFileInput = typeof SkillFileInput.Type;
++
++export const SkillLocation = Schema.Struct({
++  /** Only a personal skill can move to the Recycle Bin. */
++  kind: Schema.Literals(["personal", "project"]),
++  folder: TrimmedNonEmptyString,
++});
++export type SkillLocation = typeof SkillLocation.Type;
++
++export const SkillFileContents = Schema.Struct({
++  contents: Schema.String,
++  /** Names the bytes on disk, so a save can tell whether they changed since. */
++  version: TrimmedNonEmptyString,
++});
++export type SkillFileContents = typeof SkillFileContents.Type;
++
++export const SkillFileWriteInput = Schema.Struct({
++  path: TrimmedNonEmptyString,
++  contents: Schema.String.check(Schema.isMaxLength(SKILL_FILE_MAX_BYTES)),
++  /** The version the editor opened. */
++  version: TrimmedNonEmptyString,
++});
++export type SkillFileWriteInput = typeof SkillFileWriteInput.Type;
++
++export const SkillFileWriteResult = Schema.Struct({ version: TrimmedNonEmptyString });
++export type SkillFileWriteResult = typeof SkillFileWriteResult.Type;
++
++export const SkillFileErrorReason = Schema.Literals([
++  /** Built in, a plugin's, synced, managed, or not in the server's list. */
++  "notAllowed",
++  "linked",
++  "missing",
++  "tooLarge",
++  "notText",
++  "empty",
++  "changed",
++  "failed",
++]);
++export type SkillFileErrorReason = typeof SkillFileErrorReason.Type;
++
++export class SkillFileError extends Schema.TaggedError<SkillFileError>()("SkillFileError", {
++  reason: SkillFileErrorReason,
++  cause: Schema.optional(Schema.Defect()),
++}) {
++  override get message(): string {
++    return `The skill file could not be used (${this.reason}).`;
++  }
++}
++
++/** `refused`: not a personal skill folder. `unavailable`: no Recycle Bin took it, so it stayed. */
++export const RecycleSkillResult = Schema.Literals(["recycled", "refused", "unavailable"]);
++export type RecycleSkillResult = typeof RecycleSkillResult.Type;
 diff --git a/packages/contracts/src/usage.ts b/packages/contracts/src/usage.ts
 index a1c3c0ba47..81795f4c40 100644
 --- a/packages/contracts/src/usage.ts
@@ -15393,10 +17247,21 @@ index a1c3c0ba47..81795f4c40 100644
  export type WorkUsageReport = typeof WorkUsageReport.Type;
  
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index f442f9fc05..91446de508 100644
+index f442f9fc05..b2f830b6de 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -550,6 +550,10 @@
+@@ -338,6 +338,10 @@
+       "types": "./src/connectAuth.ts",
+       "import": "./src/connectAuth.ts"
+     },
++    "./personalSkillFolder": {
++      "types": "./src/personalSkillFolder.ts",
++      "import": "./src/personalSkillFolder.ts"
++    },
+     "./symlink": {
+       "types": "./src/symlink.ts",
+       "import": "./src/symlink.ts"
+@@ -550,6 +554,10 @@
        "types": "./src/claudeCompaction.ts",
        "import": "./src/claudeCompaction.ts"
      },
@@ -15471,6 +17336,185 @@ index 41a31a14b6..18f064ed9c 100644
  
  export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
  
+diff --git a/packages/shared/src/personalSkillFolder.test.ts b/packages/shared/src/personalSkillFolder.test.ts
+new file mode 100644
+index 0000000000..2040465a25
+--- /dev/null
++++ b/packages/shared/src/personalSkillFolder.test.ts
+@@ -0,0 +1,89 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { describe, expect, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++
++import * as HostProcess from "./HostProcess.ts";
++import { checkPersonalSkillFolder } from "./personalSkillFolder.ts";
++import { linkDirectory } from "./testing/symlinks.ts";
++
++const inHome = <A, E>(
++  run: (home: string) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
++) =>
++  Effect.gen(function* () {
++    const fileSystem = yield* FileSystem.FileSystem;
++    const home = yield* fileSystem.realPath(
++      yield* fileSystem.makeTempDirectoryScoped({ prefix: "skill-home-" }),
++    );
++    return yield* run(home).pipe(Effect.provideService(HostProcess.HomeDirectory, home));
++  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
++
++const addSkill = Effect.fn(function* (folder: string) {
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  yield* fileSystem.makeDirectory(folder, { recursive: true });
++  yield* fileSystem.writeFileString(path.join(folder, "SKILL.md"), "---\nname: test\n---\n");
++  return folder;
++});
++
++const verdict = (folder: string) =>
++  checkPersonalSkillFolder(folder).pipe(
++    Effect.as("ok"),
++    Effect.catch((error) => Effect.succeed(error.reason)),
++  );
++
++describe("checkPersonalSkillFolder", () => {
++  it.effect("passes only a real skill folder directly in a personal skills folder", () =>
++    inHome((home) =>
++      Effect.gen(function* () {
++        const { join, dirname } = yield* Path.Path;
++        const fileSystem = yield* FileSystem.FileSystem;
++        const skills = join(home, ".claude", "skills");
++        const own = yield* addSkill(join(skills, "own"));
++        expect(yield* verdict(own)).toBe("ok");
++        expect(yield* verdict(yield* addSkill(join(home, ".codex", "skills", "own")))).toBe("ok");
++
++        for (const folder of [
++          skills,
++          home,
++          dirname(home),
++          yield* addSkill(join(skills, "synced", "account", "cloud")),
++          yield* addSkill(join(skills, "synced")),
++          yield* addSkill(join(skills, ".system")),
++          yield* addSkill(join(own, "nested")),
++          yield* addSkill(join(home, "work", ".claude", "skills", "project")),
++          `${skills}/../../work/.claude/skills/project`,
++          "own",
++          "",
++          "//server/share/.claude/skills/own",
++          `${own}:stream`,
++        ]) {
++          expect([folder, yield* verdict(folder)]).toEqual([folder, "outside"]);
++        }
++        expect(yield* verdict(join(skills, "gone"))).toBe("missing");
++        yield* fileSystem.makeDirectory(join(skills, "empty"));
++        expect(yield* verdict(join(skills, "empty"))).toBe("missing");
++        yield* fileSystem.makeDirectory(join(skills, "odd", "SKILL.md"), { recursive: true });
++        expect(yield* verdict(join(skills, "odd"))).toBe("missing");
++      }),
++    ),
++  );
++
++  it.effect("refuses a linked skill folder and a linked skills folder", () =>
++    inHome((home) =>
++      Effect.gen(function* () {
++        const { join } = yield* Path.Path;
++        const target = yield* addSkill(join(home, "elsewhere", "target"));
++        const own = yield* addSkill(join(home, ".claude", "skills", "own"));
++        yield* linkDirectory(target, join(home, ".claude", "skills", "linked"));
++        expect(yield* verdict(join(home, ".claude", "skills", "linked"))).toBe("linked");
++
++        yield* (yield* FileSystem.FileSystem).makeDirectory(join(home, ".agents"));
++        yield* linkDirectory(join(home, "elsewhere"), join(home, ".agents", "skills"));
++        expect(yield* verdict(join(home, ".agents", "skills", "target"))).toBe("linked");
++        expect(yield* verdict(own)).toBe("ok");
++      }),
++    ),
++  );
++});
+diff --git a/packages/shared/src/personalSkillFolder.ts b/packages/shared/src/personalSkillFolder.ts
+new file mode 100644
+index 0000000000..573b56d656
+--- /dev/null
++++ b/packages/shared/src/personalSkillFolder.ts
+@@ -0,0 +1,78 @@
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++import * as Schema from "effect/Schema";
++
++import * as HostProcess from "./HostProcess.ts";
++import { isNetworkPath } from "./path.ts";
++
++export const SKILL_FILE = "SKILL.md";
++
++/** Where agents keep a person's own skills, below their home folder. */
++const PERSONAL_SKILL_ROOTS = [
++  [".claude", "skills"],
++  [".agents", "skills"],
++  [".codex", "skills"],
++  [".cursor", "skills"],
++  [".gemini", "config", "skills"],
++  [".gemini", "antigravity-cli", "skills"],
++  [".config", "opencode", "skills"],
++] as const;
++
++/** Claude keeps the skills of the signed-in account in `skills/synced`, and changes there are lost. */
++export const SYNCED_SKILLS_FOLDER = "synced";
++
++export class SkillFolderRefusedError extends Schema.TaggedError<SkillFolderRefusedError>()(
++  "SkillFolderRefusedError",
++  { folder: Schema.String, reason: Schema.Literals(["outside", "linked", "missing"]) },
++) {
++  override get message(): string {
++    return `'${this.folder}' is not a personal skill folder (${this.reason}).`;
++  }
++}
++
++/**
++ * Passes only a real folder with a real SKILL.md that sits directly in one of the home folder's
++ * skills folders, and returns its path. The desktop app repeats this right before it recycles.
++ */
++export const checkPersonalSkillFolder = Effect.fn("checkPersonalSkillFolder")(function* (
++  folder: string,
++) {
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const home = yield* HostProcess.HomeDirectory;
++  const platform = yield* HostProcess.Platform;
++  const refuse = (reason: SkillFolderRefusedError["reason"]) =>
++    new SkillFolderRefusedError({ folder, reason });
++  const same = (left: string, right: string) =>
++    platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
++  const realPath = (value: string) =>
++    fileSystem.realPath(value).pipe(Effect.mapError(() => refuse("missing")));
++
++  const resolved = path.resolve(folder);
++  const name = path.basename(resolved);
++  const root = PERSONAL_SKILL_ROOTS.find((segments) =>
++    same(path.dirname(resolved), path.join(home, ...segments)),
++  );
++  if (
++    root === undefined ||
++    !path.isAbsolute(folder) ||
++    isNetworkPath(folder) ||
++    name.startsWith(".") ||
++    // Windows drops a trailing dot or space, and a colon names a stream.
++    /[. ]$|:/u.test(name) ||
++    name.toLowerCase() === SYNCED_SKILLS_FOLDER
++  ) {
++    return yield* refuse("outside");
++  }
++  // A link or junction anywhere below the home folder makes the real path differ.
++  const realFolder = yield* realPath(resolved);
++  if (!same(realFolder, path.join(yield* realPath(home), ...root, name))) {
++    return yield* refuse("linked");
++  }
++  const file = path.join(realFolder, SKILL_FILE);
++  if (!same(yield* realPath(file), file)) return yield* refuse("linked");
++  const info = yield* fileSystem.stat(file).pipe(Effect.mapError(() => refuse("missing")));
++  if (info.type !== "File") return yield* refuse("missing");
++  return resolved;
++});
 diff --git a/packages/shared/src/promptLinks.test.ts b/packages/shared/src/promptLinks.test.ts
 index 93f6e471ab..cec22bb4c7 100644
 --- a/packages/shared/src/promptLinks.test.ts
@@ -15570,6 +17614,27 @@ index 69439feddf..ff959c5daf 100644
  const SUPPORTED_REMOTE_BACKEND_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
  
  export const readHashParams = (url: URL): URLSearchParams =>
+diff --git a/packages/shared/src/testing/symlinks.ts b/packages/shared/src/testing/symlinks.ts
+index c3eab99146..a57a093390 100644
+--- a/packages/shared/src/testing/symlinks.ts
++++ b/packages/shared/src/testing/symlinks.ts
+@@ -3,6 +3,8 @@ import * as NodeFS from "node:fs";
+ import * as NodeOS from "node:os";
+ import * as NodePath from "node:path";
+ 
++import * as Effect from "effect/Effect";
++
+ /** Skip symlink fixtures when unsupported; Windows requires Developer Mode or elevation. */
+ export const symlinksSupported: boolean = (() => {
+   let directory: string | undefined;
+@@ -19,3 +21,7 @@ export const symlinksSupported: boolean = (() => {
+     } catch {}
+   }
+ })();
++
++/** Links a folder. Windows makes a junction, which needs no Developer Mode. */
++export const linkDirectory = (target: string, link: string) =>
++  Effect.sync(() => NodeFS.symlinkSync(target, link, "junction"));
 diff --git a/packages/shared/src/threadLinks.test.ts b/packages/shared/src/threadLinks.test.ts
 index 539cb848ea..b7232045ab 100644
 --- a/packages/shared/src/threadLinks.test.ts

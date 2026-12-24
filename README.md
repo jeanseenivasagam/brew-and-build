@@ -82,7 +82,7 @@ Pauses background work that no person started once the context or turn limit is 
 </p>
 
 ### Costs and quota
-What each project, thread and question cost, and how long your agents worked. **Trends** shows how that changes by day, week, month or year, and you can export it to Excel, PDF or CSV. The quota window shows where your Claude or Antigravity limit stands, when it resets, and whether you are using it too fast. [Costs →](docs/features.md#cost-by-project) · [Trends →](docs/features.md#trends) · [Quota →](docs/features.md#subscription-quota)
+What each project, thread and question cost, and how long your agents worked. **Trends** shows how that changes by day, week, month or year, and you can search your projects and export them to Excel, PDF or CSV. The quota window shows where your Claude or Antigravity limit stands, when it resets, and whether you are using it too fast. [Costs →](docs/features.md#cost-by-project) · [Trends →](docs/features.md#trends) · [Quota →](docs/features.md#subscription-quota)
 
 <br>
 
@@ -119,7 +119,7 @@ Also included:
 - [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
-- [Skills](docs/features.md#skills): see every skill your agents can find, and switch off the ones you do not need.
+- [Skills](docs/features.md#skills): see every skill your agents can find, edit your own, and switch off or remove the ones you do not need.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.
 - [Connect your phone](docs/features.md#connect-your-phone) over your own Wi-Fi or Tailscale.
 

@@ -4,6 +4,20 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.8.0 (2026-12-24)
+
+### Added
+- **Edit a skill in the app.** In **Settings > Tools > Skills**, open one of your own skills or a project's skill and choose **Edit** to change its `SKILL.md`. If the file changed on disk after you opened it, the app warns you and does not overwrite it.
+- **Move a skill to the Recycle Bin.** In the desktop app, you can remove a skill you keep in one of the standard skill folders in your Windows user folder. The app shows the exact folder and asks first. If the Recycle Bin is not available, nothing is deleted. Project, linked, built-in, plugin and synced skills cannot be removed here, and neither can skills in extra account folders.
+- **Search projects.** Find a project by name in **Usage > Breakdown > Project**. `Escape` clears the search first.
+
+### Changed
+- **A clearer export window.** **Export all** and **Export project** now open a small form. Pick a **Format** (CSV, Excel or PDF) and what to **Split by** (day, week, month or year), then press one button that says what you get, such as **Export Excel**. In a web browser or on a phone, the PDF button says **Print PDF**. Your choices stay until you close Usage.
+- **Export all still saves every project** while you search, so time spent on several projects at once is counted correctly. A note in the form says so.
+
+### Fixed
+- **Missing prices for some Gemini models.** Models with `-tiered` in their name, and models that the price list knows under another name, now show a cost. This includes past work, so your totals may go up.
+
 ## 1.7.0 (2026-12-24)
 
 ### Added

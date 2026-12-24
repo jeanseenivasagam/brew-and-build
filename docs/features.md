@@ -166,7 +166,7 @@ In the model picker, **Antigravity Orchestrator** is marked **High usage**, beca
 
 ## Cost by project
 
-Open **Usage**, choose **Cost** or **Tokens**, then set **Breakdown** to **Project**. It shows tokens, agent runtime and estimated cost for each project, then each thread and model inside it, and follows the time range and provider filters. Sort projects and threads by cost, date or name, in either direction.
+Open **Usage**, choose **Cost** or **Tokens**, then set **Breakdown** to **Project**. It shows tokens, agent runtime and estimated cost for each project, then each thread and model inside it, and follows the time range and provider filters. Sort projects and threads by cost, date or name, in either direction. **Search projects** finds one by name, and `Escape` clears the search before it closes Usage.
 
 <img src="images/usage-projects.png" alt="Projects with tokens, agent runtime and cost, one opened to show its threads" width="640">
 
@@ -205,11 +205,19 @@ Trends needs a range of 7 days or longer. It counts work run in Brew & Build thr
 
 ### Export to Excel, PDF or CSV
 
-**Export all** saves every project. **Export project**, inside an opened project, saves that one. Pick a file type, then day, week, month or year. Exports follow the time range and provider filters.
+**Export all** saves every project. **Export project**, inside an opened project, saves that one. Both open the same small form:
 
-- **Excel workbook** has three sheets: **Summary**, **Cost & Tokens by Model** and **Time Worked**. Dates, money and hours are real values, so sorting, filters and sums work.
-- **PDF report** has the totals, a cost chart and tables. The desktop app saves the file. In a web browser or on a phone, the print window opens instead: choose **Save as PDF** there.
-- **CSV for spreadsheets** is one plain table for other apps. The `row_type` column keeps sums right: `model` rows hold tokens and cost, and one `time` row per project and period holds active time and agent runtime.
+1. **Format:** CSV, Excel or PDF. It starts on CSV.
+2. **Split by:** day, week, month or year. It starts on the period the Project list shows, or on day.
+3. Press the button. It names what you get: **Export CSV**, **Export Excel** or **Export PDF**. In a web browser or on a phone, the last one is **Print PDF**.
+
+<img src="images/usage-export.png" alt="The export form open under Export all, with Excel and Week chosen and a search active" width="640">
+
+Both choices stay until you close Usage. Exports follow the time range and provider filters, but not the search: **Export all** always saves every project, because time spent on several projects at once only adds up correctly over all of them. While a search is active, the form says so.
+
+- **Excel** has three sheets: **Summary**, **Cost & Tokens by Model** and **Time Worked**. Dates, money and hours are real values, so sorting, filters and sums work.
+- **PDF** has the totals, a cost chart and tables. The desktop app saves the file. In a web browser or on a phone, the print window opens instead: choose **Save as PDF** there.
+- **CSV** is one plain table for other apps. The `row_type` column keeps sums right: `model` rows hold tokens and cost, and one `time` row per project and period holds active time and agent runtime.
 
 The cost cell is empty when a model has no known price.
 
@@ -267,7 +275,30 @@ You can use models from OpenRouter, DeepSeek or Google AI Studio with your own k
 - The switch turns a skill off for Claude, Codex and OpenCode, in every project. It covers every skill with that name.
 - **Always on** marks skills that cannot be switched off here, such as Antigravity skills and Claude plugin skills.
 - A skill you switch off can still show in the `$` picker, and a running thread may keep it until you start a new one.
-- Nothing is deleted from this page.
+
+### Edit a skill
+
+Open a skill and choose **Edit** to change its `SKILL.md`. No other file is touched. It works for skills in the standard personal folders in your Windows user folder, such as `.claude\skills`, and for skills inside a project.
+
+If the file changed on disk after you opened it, the app warns you and does not overwrite it. You can copy your text, then reload the file.
+
+<img src="images/skill-edit.png" alt="Editing the SKILL.md of a skill named photo-resize" width="560">
+
+### Move a skill to the Recycle Bin
+
+**Move to Recycle Bin** removes the skill's whole folder. The app shows the exact folder and asks first. You can restore it from the Windows Recycle Bin.
+
+<img src="images/skill-recycle.png" alt="The question before a skill's folder is moved to the Recycle Bin" width="420">
+
+If the Recycle Bin is not available, the app says so and keeps the files. It never deletes them for good.
+
+| Skill | Edit | Move to Recycle Bin |
+| --- | --- | --- |
+| Personal, in a standard folder | Yes | Yes, in the desktop app |
+| In a project | Yes | No |
+| Linked from another folder | No | No |
+| Built-in, plugin or synced | No | No |
+| In an extra account's own folder | No | No |
 
 ## Connect your phone
 
