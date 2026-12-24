@@ -3,8 +3,8 @@
 Brew & Build updates itself. You download the installer once.
 
 1. It checks this repository's latest GitHub release shortly after it starts, then every hour.
-2. A new version downloads in the background. Each update is the whole app, about 325 MB.
-3. When it is ready you see **Update ready**. Choose **Restart now**, or carry on: it installs when you close the app.
+2. A new version downloads in the background. Updates are normally small, usually a few MB. The full package, about 325 MB, is downloaded only when you come from an older version or skipped a release.
+3. When it is ready you see **Update ready**. Choose **Restart now**, or carry on: it installs when you close the app. After **Restart now** the window closes, and Brew & Build opens again by itself, usually within 30 seconds.
 
 The download is checked against the checksum published with the release. That catches a broken download. It is **not** a signature: it trusts whoever can publish releases to this repository.
 

@@ -4,6 +4,17 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.7.0 (2026-12-24)
+
+### Added
+- **Trends in Usage.** A new chart shows how cost, tokens, active time and agent runtime change by day, week, month or year. Bars are stacked by your top five projects. Cost and tokens can also be stacked by provider. Point at a bar, or use the arrow keys, to read its numbers.
+- **Four quick answers above the chart.** Your top project, how much of your input came from the cache, about how much the cache saved you, and your active time.
+- **Excel export.** Save one project or all of them as an `.xlsx` workbook with three sheets: a summary, cost and tokens by model, and time worked. Dates, money and hours are real values, so you can sort and add them up.
+- **PDF export.** Save a report with totals, a cost chart and tables, ready to print or send. In a web browser or on a phone, the print window opens instead, where you can save it as a PDF.
+
+### Changed
+- **A clearer restart message.** After **Restart now**, the app says that the window will close and that Brew & Build opens again by itself, usually within 30 seconds. The message stays up long enough to read. It replaces a bar that always said 10%.
+
 ## 1.6.0 (2026-12-24)
 
 ### Added

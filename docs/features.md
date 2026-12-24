@@ -189,11 +189,31 @@ Change **By thread** to **By day**, **By week**, **By month** or **By year**, th
 
 The Project list keeps everything recorded in Brew & Build threads. The totals and chart at the top come from your agents' own logs, which are read up to 92 days back, so on long ranges the two can differ.
 
-### Export to a spreadsheet
+### Trends
 
-**Export all** saves every project. **Export project**, inside an opened project, saves that one. Pick day, week, month or year, and you get a CSV file for Excel or another spreadsheet app. It follows the time range and provider filters.
+**Trends** sits above **Breakdown** in **Usage**, on **Cost** and **Tokens**. It shows how your work changes over time.
 
-The `row_type` column keeps sums right: `model` rows hold tokens and cost, and one `time` row per project and period holds active time and agent runtime. The cost cell is empty when a model has no known price.
+<img src="images/usage-trends.png" alt="The Trends chart: cost per week stacked by project, with the numbers for one week" width="640">
+
+- Choose **Cost**, **Tokens**, **Active time** or **Agent runtime**, and a period: day, week, month or year. The periods on offer depend on the time range.
+- Bars are stacked by your top five projects, and the rest is **Other**. Cost and tokens can be stacked by provider instead. Time cannot, because a turn does not record how its time splits.
+- Point at a bar to see its numbers. With the keyboard, press `Tab` to reach the chart, then use the arrow keys.
+- **Saved by cache** estimates what the same work would have cost extra without the prompt cache.
+- When projects run at the same time, the time bars add both, and the total counts that time once.
+
+Trends needs a range of 7 days or longer. It counts work run in Brew & Build threads only, so it can show less than the chart at the top of the page.
+
+### Export to Excel, PDF or CSV
+
+**Export all** saves every project. **Export project**, inside an opened project, saves that one. Pick a file type, then day, week, month or year. Exports follow the time range and provider filters.
+
+- **Excel workbook** has three sheets: **Summary**, **Cost & Tokens by Model** and **Time Worked**. Dates, money and hours are real values, so sorting, filters and sums work.
+- **PDF report** has the totals, a cost chart and tables. The desktop app saves the file. In a web browser or on a phone, the print window opens instead: choose **Save as PDF** there.
+- **CSV for spreadsheets** is one plain table for other apps. The `row_type` column keeps sums right: `model` rows hold tokens and cost, and one `time` row per project and period holds active time and agent runtime.
+
+The cost cell is empty when a model has no known price.
+
+<img src="images/usage-report.png" alt="The first page of a PDF usage report with totals, a cost chart and a project table" width="420">
 
 ## More accounts and models
 
@@ -276,4 +296,4 @@ A warm light and dark theme. Choose **Draft & Malt** in **Settings → Appearanc
 
 ## Updates in the app
 
-Brew & Build updates itself. A new version downloads in the background and installs when you close the app, or right away with **Restart now**. **Settings → About** shows your version and the T3 Code release it is built from. See [Updates](updates.md).
+Brew & Build updates itself. A new version downloads in the background and installs when you close the app, or right away with **Restart now**. The app closes and opens again by itself, usually within 30 seconds. **Settings → About** shows your version and the T3 Code release it is built from. See [Updates](updates.md).

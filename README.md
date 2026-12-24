@@ -78,11 +78,11 @@ Pauses background work that no person started once the context or turn limit is 
 <br>
 
 <p align="center">
-  <img src="docs/promo/feature-costs-quota.png" alt="Cost by project, and the subscription quota popover with the pace in words" width="100%">
+  <img src="docs/promo/feature-costs-quota.png" alt="The Trends chart with cost by project per week, and the subscription quota popover with the pace in words" width="100%">
 </p>
 
 ### Costs and quota
-What each project, thread and question cost, and how long your agents worked. Split it by day, week, month or year, and export it as CSV. The quota window shows where your Claude or Antigravity limit stands, when it resets, and whether you are using it too fast. [Costs →](docs/features.md#cost-by-project) · [Quota →](docs/features.md#subscription-quota)
+What each project, thread and question cost, and how long your agents worked. **Trends** shows how that changes by day, week, month or year, and you can export it to Excel, PDF or CSV. The quota window shows where your Claude or Antigravity limit stands, when it resets, and whether you are using it too fast. [Costs →](docs/features.md#cost-by-project) · [Trends →](docs/features.md#trends) · [Quota →](docs/features.md#subscription-quota)
 
 <br>
 

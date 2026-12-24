@@ -884,6 +884,142 @@ index 0000000000..bf17f9a04f
 +});
 +
 +export const layer = Layer.succeed(ElectronUpdater.ElectronUpdater, make);
+diff --git a/apps/desktop/src/ipc/DesktopIpcHandlers.ts b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+index b702470851..7fe94788f9 100644
+--- a/apps/desktop/src/ipc/DesktopIpcHandlers.ts
++++ b/apps/desktop/src/ipc/DesktopIpcHandlers.ts
+@@ -7,6 +7,7 @@ import {
+   appleSpeechPrepare,
+   appleSpeechTranscribe,
+ } from "./methods/appleSpeech.ts";
++import { printReportToPdf } from "./methods/usageReport.ts";
+ import * as DesktopIpc from "./DesktopIpc.ts";
+ import { installNotificationBadge } from "./methods/notificationBadge.ts";
+ import { getClientSettings, setClientSettings } from "./methods/clientSettings.ts";
+@@ -176,6 +177,7 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
+   yield* ipc.handle(openExternal);
+   yield* ipc.handle(readMedia);
+   yield* ipc.handle(writeClipboardPng);
++  yield* ipc.handle(printReportToPdf);
+   yield* ipc.handle(receiveProviderAuthCallback);
+   yield* ipc.handle(cancelProviderAuthCallback);
+   yield* ipc.handle(openSystemSettings);
+diff --git a/apps/desktop/src/ipc/channels.ts b/apps/desktop/src/ipc/channels.ts
+index 159cd1af2f..4b342b85cc 100644
+--- a/apps/desktop/src/ipc/channels.ts
++++ b/apps/desktop/src/ipc/channels.ts
+@@ -8,6 +8,7 @@ export const CONTEXT_MENU_CHANNEL = "desktop:context-menu";
+ export const OPEN_EXTERNAL_CHANNEL = "desktop:open-external";
+ export const READ_MEDIA_CHANNEL = "desktop:read-media";
+ export const WRITE_CLIPBOARD_PNG_CHANNEL = "desktop:write-clipboard-png";
++export const PRINT_REPORT_TO_PDF_CHANNEL = "desktop:print-report-to-pdf";
+ export const OPEN_SYSTEM_SETTINGS_CHANNEL = "desktop:open-system-settings";
+ export const PROBE_REMOTE_EDITORS_CHANNEL = "desktop:probe-remote-editors";
+ export const MENU_ACTION_CHANNEL = "desktop:menu-action";
+diff --git a/apps/desktop/src/ipc/methods/usageReport.ts b/apps/desktop/src/ipc/methods/usageReport.ts
+new file mode 100644
+index 0000000000..01132a3543
+--- /dev/null
++++ b/apps/desktop/src/ipc/methods/usageReport.ts
+@@ -0,0 +1,98 @@
++import * as Effect from "effect/Effect";
++import * as Schema from "effect/Schema";
++import * as Electron from "electron";
++
++import * as ElectronWindow from "../../electron/ElectronWindow.ts";
++import * as IpcChannels from "../channels.ts";
++import * as DesktopIpc from "../DesktopIpc.ts";
++
++/** Far above any real report; stops a runaway page from filling memory. */
++const MAX_HTML_LENGTH = 20_000_000;
++const ORIGIN = "https://usage-report.invalid";
++const pages = new Map<string, string>();
++let printed = 0;
++let reportSession: Electron.Session | undefined;
++
++class UsageReportPrintError extends Schema.TaggedError<UsageReportPrintError>()(
++  "UsageReportPrintError",
++  { cause: Schema.Defect() },
++) {
++  override get message(): string {
++    return "The usage report could not be printed to PDF.";
++  }
++}
++
++/** A session with no disk, no permissions and no network: it serves report pages from memory. */
++function getReportSession(): Electron.Session {
++  if (reportSession !== undefined) return reportSession;
++  const session = Electron.session.fromPartition("usage-report", { cache: false });
++  session.setPermissionRequestHandler((_contents, _permission, allow) => allow(false));
++  session.setPermissionCheckHandler(() => false);
++  session.webRequest.onBeforeRequest((details, respond) =>
++    respond({ cancel: !pages.has(details.url) }),
++  );
++  session.protocol.handle("https", (request) => {
++    const html = pages.get(request.url);
++    return html === undefined
++      ? new Response(null, { status: 404 })
++      : new Response(html, {
++          headers: {
++            "content-type": "text/html; charset=utf-8",
++            "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
++          },
++        });
++  });
++  reportSession = session;
++  return session;
++}
++
++export const printReportToPdf = DesktopIpc.makeIpcMethod({
++  channel: IpcChannels.PRINT_REPORT_TO_PDF_CHANNEL,
++  payload: Schema.String.check(Schema.isMaxLength(MAX_HTML_LENGTH)),
++  result: Schema.Uint8Array,
++  handler: Effect.fn("desktop.ipc.usageReport.printReportToPdf")(function* (html) {
++    const electronWindow = yield* ElectronWindow.ElectronWindow;
++    const url = `${ORIGIN}/${++printed}`;
++    return yield* Effect.acquireUseRelease(
++      Effect.suspend(() => {
++        const session = getReportSession();
++        return electronWindow.create(
++          {
++            show: false,
++            skipTaskbar: true,
++            webPreferences: {
++              session,
++              sandbox: true,
++              contextIsolation: true,
++              nodeIntegration: false,
++              webviewTag: false,
++              javascript: false,
++            },
++          },
++          { auxiliary: true },
++        );
++      }),
++      (window) =>
++        Effect.tryPromise({
++          try: async () => {
++            window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
++            window.webContents.on("will-navigate", (event) => event.preventDefault());
++            pages.set(url, html);
++            await window.loadURL(url);
++            const pdf = await window.webContents.printToPDF({
++              preferCSSPageSize: true,
++              printBackground: true,
++              generateTaggedPDF: true,
++            });
++            return new Uint8Array(pdf);
++          },
++          catch: (cause) => new UsageReportPrintError({ cause }),
++        }).pipe(Effect.timeout("60 seconds")),
++      (window) =>
++        Effect.sync(() => {
++          pages.delete(url);
++          if (!window.isDestroyed()) window.destroy();
++        }),
++    );
++  }),
++});
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
 index 2b21823d7b..5214d22dd6 100644
 --- a/apps/desktop/src/main.ts
@@ -999,6 +1135,19 @@ index 0000000000..a0bd397652
 +    return false;
 +  };
 +}
+diff --git a/apps/desktop/src/preload.ts b/apps/desktop/src/preload.ts
+index 8b11918b68..76f8e566f5 100644
+--- a/apps/desktop/src/preload.ts
++++ b/apps/desktop/src/preload.ts
+@@ -290,6 +290,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
+   readMedia: (url: string) => ipcRenderer.invoke(IpcChannels.READ_MEDIA_CHANNEL, url),
+   writeClipboardPng: (png: Uint8Array) =>
+     ipcRenderer.invoke(IpcChannels.WRITE_CLIPBOARD_PNG_CHANNEL, png),
++  printReportToPdf: (html: string) =>
++    ipcRenderer.invoke(IpcChannels.PRINT_REPORT_TO_PDF_CHANNEL, html),
+   checkSystemPermission: (pane: string) =>
+     ipcRenderer.invoke(IpcChannels.CHECK_SYSTEM_PERMISSION_CHANNEL, pane),
+   appleSpeech: {
 diff --git a/apps/desktop/src/preview/Manager.test.ts b/apps/desktop/src/preview/Manager.test.ts
 index 7ebb59e169..45991d4f4f 100644
 --- a/apps/desktop/src/preview/Manager.test.ts
@@ -3255,10 +3404,10 @@ index fda1e240e5..c2ceb4d197 100644
  
  export const layer = Layer.effect(AnalyticsService, make);
 diff --git a/apps/server/src/usage/WorkUsage.test.ts b/apps/server/src/usage/WorkUsage.test.ts
-index 0fce98254b..aa01301b2c 100644
+index 0fce98254b..3436fe2ed9 100644
 --- a/apps/server/src/usage/WorkUsage.test.ts
 +++ b/apps/server/src/usage/WorkUsage.test.ts
-@@ -1,7 +1,20 @@
+@@ -1,7 +1,22 @@
  import { describe, expect, it } from "@effect/vitest";
 +import type { WorkUsageInput } from "@t3tools/contracts";
 +import * as Effect from "effect/Effect";
@@ -3272,7 +3421,9 @@ index 0fce98254b..aa01301b2c 100644
 +  aggregateWorkUsage,
 +  buildWorkTime,
 +  make,
++  makePeriods,
 +  periodAround,
++  periodTimes,
 +  promptPreview,
 +  WorkUsage,
 +  type WorkUsageTurn,
@@ -3280,7 +3431,16 @@ index 0fce98254b..aa01301b2c 100644
  
  const rates = parseRateTable({
    "anthropic/claude-opus-5-5": {
-@@ -192,3 +205,264 @@ describe("aggregateWorkUsage", () => {
+@@ -59,6 +74,8 @@ describe("aggregateWorkUsage", () => {
+     expect(group?.projectId).toBe("p1");
+     expect(group?.models).toHaveLength(1);
+     const model = group!.models[0]!;
++    // 600k cache reads at $0.50 instead of $5 per million.
++    expect(model.cacheSavingsUsd).toBeCloseTo(2.7, 6);
+     expect(model.totals).toEqual({
+       uncachedInputTokens: 300_000,
+       cachedInputTokens: 600_000,
+@@ -192,3 +209,283 @@ describe("aggregateWorkUsage", () => {
      ]);
    });
  });
@@ -3374,6 +3534,25 @@ index 0fce98254b..aa01301b2c 100644
 +    periodStart: "2026-01-01",
 +    periodEnd: "2026-12-24",
 +  });
++});
++
++it("counts work on two projects at once once per period", () => {
++  const at = (time: string) => Date.parse(`2026-12-01T${time}:00Z`);
++  const both = new Map<string, Array<readonly [number, number]>>([
++    ["p1", [[at("09:00"), at("10:00")]]],
++    ["p2", [[at("09:30"), at("10:30")]]],
++  ]);
++  const periods = makePeriods({
++    period: "day",
++    timeZone: "UTC",
++    window: [at("00:00"), at("23:00")],
++  });
++  expect(periodTimes({ active: both, agent: both, span: both }, periods)).toEqual([
++    {
++      periodStart: "2026-12-01",
++      time: { activeSeconds: 5400, agentRuntimeSeconds: 5400, spanSeconds: 5400 },
++    },
++  ]);
 +});
 +
 +it("previews a message on one line and never cuts an emoji in half", () => {
@@ -3546,7 +3725,7 @@ index 0fce98254b..aa01301b2c 100644
 +  );
 +});
 diff --git a/apps/server/src/usage/WorkUsage.ts b/apps/server/src/usage/WorkUsage.ts
-index de33cb7b86..b52faa9358 100644
+index de33cb7b86..db4b7a1f43 100644
 --- a/apps/server/src/usage/WorkUsage.ts
 +++ b/apps/server/src/usage/WorkUsage.ts
 @@ -1,4 +1,5 @@
@@ -3555,11 +3734,12 @@ index de33cb7b86..b52faa9358 100644
    type TurnTokenUsage,
    type UsageCostSource,
    UsageReadError,
-@@ -6,8 +7,13 @@ import {
+@@ -6,8 +7,14 @@ import {
    type WorkUsageGroup,
    type WorkUsageInput,
    type WorkUsageModel,
 +  type WorkUsagePeriod,
++  type WorkUsagePeriodTime,
    type WorkUsageReport,
 +  type WorkTimeTotals,
 +  UsageDay,
@@ -3569,14 +3749,18 @@ index de33cb7b86..b52faa9358 100644
  import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
  import * as Context from "effect/Context";
  import * as DateTime from "effect/DateTime";
-@@ -17,9 +23,17 @@ import * as SqlClient from "effect/sql/SqlClient";
+@@ -15,11 +22,20 @@ import * as Effect from "effect/Effect";
+ import * as Layer from "effect/Layer";
+ import * as SqlClient from "effect/sql/SqlClient";
  
- import { lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
+-import { lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
++import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
  import { UsageService } from "./UsageService.ts";
 +import {
 +  computeWorkTime,
 +  makeLocalDays,
 +  secondsByLocalDay,
++  unionIntervals,
 +  WORK_TIME_LOOKBACK_MS,
 +  type Interval,
 +} from "./workTime.ts";
@@ -3587,7 +3771,7 @@ index de33cb7b86..b52faa9358 100644
    readonly startedAt: string | null;
    readonly driver: string | null;
    readonly turnModel: string | null;
-@@ -54,12 +68,82 @@ interface GroupAccumulator {
+@@ -54,12 +70,82 @@ interface GroupAccumulator {
    readonly id: string;
    readonly title: string;
    readonly projectId: string | undefined;
@@ -3670,7 +3854,33 @@ index de33cb7b86..b52faa9358 100644
  function totalsFromInput(input: {
    inputTokens: number;
    cachedInputTokens: number;
-@@ -114,36 +198,41 @@ export function aggregateWorkUsage(args: {
+@@ -82,10 +168,10 @@ function priceModel(
+   entry: ModelAccumulator,
+   rates: RateTable,
+   overrides: RateTable,
+-): { costUsd: number; costSource: UsageCostSource } {
++): { costUsd: number; costSource: UsageCostSource; cacheSavingsUsd: number } {
+   // Antigravity names carry the effort level (`gemini-4-neon-high`); rate tables do not.
+   const base = entry.model.replace(EFFORT_SUFFIX, "");
+-  const priced = priceUsage(
++  const priced = priceUsageWithCacheSavings(
+     rates,
+     {
+       model: entry.model,
+@@ -102,7 +188,11 @@ function priceModel(
+     },
+     overrides,
+   );
+-  return { costUsd: priced.costUsd, costSource: priced.costSource };
++  return {
++    costUsd: priced.costUsd,
++    costSource: priced.costSource,
++    cacheSavingsUsd: priced.cacheSavingsUsd,
++  };
+ }
+ 
+ export function aggregateWorkUsage(args: {
+@@ -114,36 +204,41 @@ export function aggregateWorkUsage(args: {
    readonly overrides: RateTable;
    readonly aliases?: ReadonlyMap<string, string>;
    readonly drivers?: ReadonlyArray<string> | undefined;
@@ -3738,7 +3948,7 @@ index de33cb7b86..b52faa9358 100644
      }
      return group;
    };
-@@ -186,7 +275,7 @@ export function aggregateWorkUsage(args: {
+@@ -186,7 +281,7 @@ export function aggregateWorkUsage(args: {
  
    for (const turn of args.turns) {
      if (args.drivers !== undefined && !args.drivers.includes(turn.driver ?? "unknown")) continue;
@@ -3747,7 +3957,7 @@ index de33cb7b86..b52faa9358 100644
      if (group === null) continue;
      touch(group, turn.startedAt);
      if (turn.status === "running" || turn.status === "pending") continue;
-@@ -234,6 +323,7 @@ export function aggregateWorkUsage(args: {
+@@ -234,6 +329,7 @@ export function aggregateWorkUsage(args: {
          id: group.id,
          title: group.title,
          ...(group.projectId === undefined ? {} : { projectId: group.projectId }),
@@ -3755,7 +3965,7 @@ index de33cb7b86..b52faa9358 100644
          lastActivityAt: group.lastActivityAt,
          models,
          costUsd: models.reduce((sum, model) => sum + model.costUsd, 0),
-@@ -247,6 +337,199 @@ export function aggregateWorkUsage(args: {
+@@ -247,6 +343,221 @@ export function aggregateWorkUsage(args: {
      );
  }
  
@@ -3846,6 +4056,28 @@ index de33cb7b86..b52faa9358 100644
 +      b.costUsd - a.costUsd ||
 +      a.id.localeCompare(b.id),
 +  );
++}
++
++/** Time per period over every group; work on several groups at once counts once. */
++export function periodTimes(
++  time: Pick<ReturnType<typeof buildWorkTime>, "active" | "agent" | "span">,
++  periods: Periods,
++): WorkUsagePeriodTime[] {
++  const secondsOf = (kind: "active" | "agent" | "span") =>
++    periods.seconds(unionIntervals([...time[kind].values()].flat()));
++  const active = secondsOf("active");
++  const agent = secondsOf("agent");
++  const span = secondsOf("span");
++  return [...new Set([...active.keys(), ...agent.keys(), ...span.keys()])]
++    .toSorted((a, b) => b.localeCompare(a))
++    .map((periodStart) => ({
++      periodStart,
++      time: {
++        activeSeconds: Math.round(active.get(periodStart) ?? 0),
++        agentRuntimeSeconds: Math.round(agent.get(periodStart) ?? 0),
++        spanSeconds: Math.round(span.get(periodStart) ?? 0),
++      },
++    }));
 +}
 +
 +const PROMPT_PREVIEW_LENGTH = 200;
@@ -3955,7 +4187,7 @@ index de33cb7b86..b52faa9358 100644
  function parseJson<T>(value: string | null): T | null {
    if (value === null) return null;
    try {
-@@ -259,21 +542,96 @@ function parseJson<T>(value: string | null): T | null {
+@@ -259,21 +570,96 @@ function parseJson<T>(value: string | null): T | null {
  export class WorkUsage extends Context.Service<
    WorkUsage,
    {
@@ -4056,7 +4288,7 @@ index de33cb7b86..b52faa9358 100644
  
      const threadRows = yield* sql<{
        readonly thread_id: string;
-@@ -296,6 +654,7 @@ const make = Effect.gen(function* () {
+@@ -296,6 +682,7 @@ const make = Effect.gen(function* () {
  
      const turnRows = yield* sql<{
        readonly thread_id: string;
@@ -4064,7 +4296,7 @@ index de33cb7b86..b52faa9358 100644
        readonly started_at: string | null;
        readonly driver: string | null;
        readonly turn_model: string | null;
-@@ -303,7 +662,7 @@ const make = Effect.gen(function* () {
+@@ -303,7 +690,7 @@ const make = Effect.gen(function* () {
        readonly selected_model: string | null;
        readonly status: string | null;
      }>`
@@ -4073,7 +4305,7 @@ index de33cb7b86..b52faa9358 100644
          json_extract(turn.payload_json, '$.status') AS status,
          json_extract(turn.payload_json, '$.nativeTurnRef.driver') AS driver,
          json_extract(turn.payload_json, '$.model') AS turn_model,
-@@ -321,6 +680,7 @@ const make = Effect.gen(function* () {
+@@ -321,6 +708,7 @@ const make = Effect.gen(function* () {
        WHERE (${threadId} IS NULL OR turn.thread_id = ${threadId})
          AND (${projectId} IS NULL OR thread.project_id = ${projectId})
          AND (${since} IS NULL OR turn.started_at >= ${since})
@@ -4081,7 +4313,7 @@ index de33cb7b86..b52faa9358 100644
      `.pipe(NodeSqliteClient.readOnly, Effect.mapError(scanFailed("Turns could not be read.")));
  
      const threads = new Map(
-@@ -332,11 +692,88 @@ const make = Effect.gen(function* () {
+@@ -332,11 +720,88 @@ const make = Effect.gen(function* () {
      const projects = new Map(
        projectRows.map((row) => [row.project_id, { id: row.project_id, title: row.title ?? "" }]),
      );
@@ -4171,7 +4403,7 @@ index de33cb7b86..b52faa9358 100644
          startedAt: row.started_at,
          driver: row.driver,
          turnModel: row.turn_model,
-@@ -350,15 +787,82 @@ const make = Effect.gen(function* () {
+@@ -350,15 +815,83 @@ const make = Effect.gen(function* () {
        overrides: tables.overrides,
        aliases: tables.aliases,
        drivers: input.drivers,
@@ -4223,6 +4455,7 @@ index de33cb7b86..b52faa9358 100644
 +      return {
 +        ...report,
 +        groups: addPeriodTime({ groups, time, periods, titleOf }),
++        periodTimes: periodTimes(time, periods),
 +      } satisfies WorkUsageReport;
 +    }
 +    const timed = groups.map((group) => ({
@@ -5948,10 +6181,10 @@ index faa597f3e3..b632e98562 100644
    return new InputRule({
 diff --git a/apps/web/src/components/UpdatingOverlay.browser.test.tsx b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
 new file mode 100644
-index 0000000000..ec59a509c1
+index 0000000000..9306e01cfb
 --- /dev/null
 +++ b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,35 @@
 +import type { DesktopUpdateActionResult } from "@t3tools/contracts";
 +import { describe, expect, it } from "vite-plus/test";
 +import { page } from "vite-plus/test/browser";
@@ -5969,24 +6202,30 @@ index 0000000000..ec59a509c1
 +      onUpdateState: () => () => {},
 +    });
 +
-+    await expect.element(page.getByRole("progressbar")).toBeInTheDocument();
-+    await expect.element(page.getByText("Updating Brew & Build...")).toBeVisible();
++    await expect.element(page.getByRole("status")).toBeInTheDocument();
++    await expect.element(page.getByText("Restarting to finish the update.")).toBeVisible();
++    await expect
++      .element(page.getByText(/Brew & Build opens again by itself, usually within 30 seconds/))
++      .toBeVisible();
 +
 +    await expect.poll(() => document.querySelectorAll(".brewing-bubble").length).toBe(5);
++    // A bar, but no claimed percentage.
++    expect(document.querySelector(".sidebar-update-indeterminate")).not.toBeNull();
++    await expect.element(page.getByRole("status")).not.toMatchTextContent("%");
 +    // The card is up before the desktop is asked to install.
 +    expect(answer).toBeUndefined();
-+    await expect.poll(() => answer).toBeDefined();
++    await expect.poll(() => answer, { timeout: 5000 }).toBeDefined();
 +    answer!({ accepted: false, completed: false } as DesktopUpdateActionResult);
 +    await install;
-+    await expect.element(page.getByRole("progressbar")).not.toBeInTheDocument();
++    await expect.element(page.getByRole("status")).not.toBeInTheDocument();
 +  });
 +});
 diff --git a/apps/web/src/components/UpdatingOverlay.tsx b/apps/web/src/components/UpdatingOverlay.tsx
 new file mode 100644
-index 0000000000..d2512cb638
+index 0000000000..423a26603c
 --- /dev/null
 +++ b/apps/web/src/components/UpdatingOverlay.tsx
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,32 @@
 +import { T } from "gt-react";
 +import { useSyncExternalStore } from "react";
 +
@@ -6003,23 +6242,17 @@ index 0000000000..d2512cb638
 +        <div className="flex items-center gap-3">
 +          <BrewingMug />
 +          <p className="text-sm font-medium">
-+            <T>Updating Brew & Build...</T>
++            <T>Restarting to finish the update.</T>
 +          </p>
 +        </div>
-+        <div
-+          role="progressbar"
-+          aria-valuemin={0}
-+          aria-valuemax={100}
-+          aria-valuenow={10}
-+          className="mt-4 h-1.5 overflow-hidden rounded-full bg-muted-foreground/20"
-+        >
-+          <div className="h-full w-[10%] rounded-full bg-primary transition-[width] duration-700 starting:w-0" />
-+        </div>
-+        <div className="mt-2 flex justify-between gap-3 text-xs text-muted-foreground tabular-nums">
-+          <span>
-+            <T>Step 1 of 3: Closing current session...</T>
-+          </span>
-+          <span>{"10%"}</span>
++        <p className="mt-3 text-sm text-muted-foreground">
++          <T>
++            This window will close. Brew & Build opens again by itself, usually within 30 seconds.
++          </T>
++        </p>
++        {/* Moves without a percentage: the app cannot see how far the updater gets. */}
++        <div aria-hidden className="mt-4 h-1 overflow-hidden rounded-full bg-brew/20">
++          <div className="sidebar-update-indeterminate h-full rounded-full bg-brew" />
 +        </div>
 +      </div>
 +    </div>
@@ -7754,7 +7987,7 @@ index fdb655ed50..b9d30fc34a 100644
      expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
    });
 diff --git a/apps/web/src/components/desktopUpdate.logic.test.ts b/apps/web/src/components/desktopUpdate.logic.test.ts
-index f7a47a4788..3688d60365 100644
+index f7a47a4788..5ee3369095 100644
 --- a/apps/web/src/components/desktopUpdate.logic.test.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.test.ts
 @@ -2,15 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
@@ -7773,6 +8006,17 @@ index f7a47a4788..3688d60365 100644
  } from "./desktopUpdate.logic";
  
  const baseState: DesktopUpdateState = {
+@@ -88,8 +84,8 @@ describe("desktop update button state", () => {
+     void install.then(() => {
+       settled = true;
+     });
+-    // Past the beat that lets the progress card paint.
+-    await vi.advanceTimersByTimeAsync(500);
++    // Past the time the update card stays readable.
++    await vi.advanceTimersByTimeAsync(3000);
+     expect(settled).toBe(false);
+     emit(failed);
+     const result = await install;
 @@ -109,185 +105,20 @@ describe("desktop update button state", () => {
    });
  });
@@ -7973,6 +8217,30 @@ index f7a47a4788..3688d60365 100644
    });
 +  expect(resolveDesktopUpdateProgress({ ...baseState, status: "up-to-date" })).toBeNull();
  });
+diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
+index ded9971ec7..59f3a1c118 100644
+--- a/apps/web/src/components/desktopUpdate.logic.ts
++++ b/apps/web/src/components/desktopUpdate.logic.ts
+@@ -299,6 +299,8 @@ export const updateInstalling = {
+   },
+ };
+ 
++const UPDATE_CARD_MS = 3000;
++
+ /**
+  * macOS can refuse the restart after installUpdate resolves; the desktop then reports it as a
+  * later state with errorContext "install". Success quits the app, so this never resolves then.
+@@ -317,8 +319,8 @@ export async function installDesktopUpdate(
+   });
+   setInstalling(true);
+   try {
+-    // Long enough to read the progress card before the desktop starts shutting things down.
+-    await new Promise((resolve) => setTimeout(resolve, 500));
++    // Long enough to read the card before the desktop starts shutting things down.
++    await new Promise((resolve) => setTimeout(resolve, UPDATE_CARD_MS));
+     const result = await bridge.installUpdate(expectedVersion);
+     if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
+       return result;
 diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
 index 31277046d7..3bf607a264 100644
 --- a/apps/web/src/components/onboarding/WelcomePage.tsx
@@ -9917,12 +10185,17 @@ index 05a229e5b0..6f021252d5 100644
  });
 diff --git a/apps/web/src/components/usage/UsageExportMenu.tsx b/apps/web/src/components/usage/UsageExportMenu.tsx
 new file mode 100644
-index 0000000000..9a27571f97
+index 0000000000..b553a696fc
 --- /dev/null
 +++ b/apps/web/src/components/usage/UsageExportMenu.tsx
-@@ -0,0 +1,115 @@
-+import type { EnvironmentId, WorkUsageInput, WorkUsagePeriod } from "@t3tools/contracts";
-+import { useGT, useMessages } from "gt-react";
+@@ -0,0 +1,175 @@
++import type {
++  EnvironmentId,
++  WorkUsageInput,
++  WorkUsagePeriod,
++  WorkUsageReport,
++} from "@t3tools/contracts";
++import { useGT, useLocale, useMessages } from "gt-react";
 +import { DownloadIcon } from "lucide-react";
 +import { useState } from "react";
 +
@@ -9933,35 +10206,89 @@ index 0000000000..9a27571f97
 +import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 +import { Spinner } from "../ui/spinner";
 +import { toastManager } from "../ui/toast";
-+import { workUsageCsv, workUsageCsvFilename } from "./workUsageCsv";
++import { downloadFile, saveReportPdf } from "./usageReportFile";
++import { usageReportHtml } from "./usageReportHtml";
++import { workUsageCsv, workUsageFilename } from "./workUsageCsv";
++import { workUsageXlsx } from "./workUsageXlsx";
 +
-+function downloadCsv(filename: string, contents: string): void {
-+  const url = URL.createObjectURL(new Blob([contents], { type: "text/csv;charset=utf-8" }));
-+  const anchor = document.createElement("a");
-+  anchor.href = url;
-+  anchor.download = filename;
-+  anchor.click();
-+  // Delay revocation so browsers can open the download stream.
-+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
-+}
++type ExportFormat = "csv" | "xlsx" | "pdf";
 +
-+/** Reads the chosen periods only when asked, then saves them as one CSV file. */
++/** Reads the chosen periods only when asked, then saves them as one file. */
 +export function UsageExportMenu(props: {
 +  readonly label: string;
 +  readonly environmentIds: ReadonlyArray<EnvironmentId>;
 +  readonly input: WorkUsageInput;
 +  readonly timeZone: string;
++  /** The window's local days, for the report's chart and dates. */
++  readonly sinceDay: string;
++  readonly untilDay: string;
 +  /** Null exports every project. */
 +  readonly project: string | null;
 +}) {
 +  const gt = useGT();
 +  const m = useMessages();
++  const locale = useLocale();
 +  const readWorkUsage = useAtomQueryRunner(serverEnvironment.workUsage, {
 +    reportFailure: false,
 +    refresh: true,
 +  });
 +  const [exporting, setExporting] = useState(false);
-+  const save = async (period: WorkUsagePeriod) => {
++  const write = async (
++    format: ExportFormat,
++    period: WorkUsagePeriod,
++    reports: ReadonlyArray<WorkUsageReport>,
++  ) => {
++    const groups = reports.flatMap((report) => report.groups);
++    const filename = workUsageFilename(groups, period, props.project, format);
++    const options = {
++      period,
++      timeZone: props.timeZone,
++      sinceDay: props.sinceDay,
++      untilDay: props.untilDay,
++      project: props.project,
++      untitledProject: gt`Untitled project`,
++    };
++    if (format === "csv") {
++      const csv = workUsageCsv(groups, options);
++      downloadFile(filename, new Blob([csv], { type: "text/csv;charset=utf-8" }));
++    } else if (format === "xlsx") {
++      downloadFile(filename, await workUsageXlsx(reports, options));
++    } else {
++      const html = usageReportHtml({
++        ...options,
++        reports,
++        locale,
++        fileName: filename.replace(/\.pdf$/u, ""),
++        labels: {
++          title: gt`Usage report`,
++          allProjects: gt`All projects`,
++          untitled: gt`Untitled project`,
++          other: gt`Other`,
++          timeZone: gt`Time zone:`,
++          cost: gt`Cost`,
++          costNote: gt`Costs are estimates at API prices.`,
++          tokens: gt`Tokens`,
++          cacheSavings: gt`Saved by cache`,
++          activeTime: gt`Active time`,
++          agentRuntime: gt`Agent runtime`,
++          costTrend: gt`Cost trend`,
++          projects: gt`Projects`,
++          project: gt`Project`,
++          models: gt`Models`,
++          model: gt`Model`,
++          periods: gt`Periods`,
++          period: gt`Period`,
++          share: gt`Share`,
++          total: gt`Total`,
++          unpriced: gt`Unpriced`,
++          scope: gt`Counts only work run in T3 Code threads. Time on several projects at once counts once in totals.`,
++          incomplete: gt`The real cost is higher: some work has no token counts or no known price.`,
++        },
++      });
++      await saveReportPdf(filename, html);
++    }
++  };
++  const save = async (format: ExportFormat, period: WorkUsagePeriod) => {
 +    setExporting(true);
 +    const results = await Promise.all(
 +      props.environmentIds.map((environmentId) =>
@@ -9971,42 +10298,37 @@ index 0000000000..9a27571f97
 +        }),
 +      ),
 +    );
-+    setExporting(false);
 +    const failure = results.find((result) => result._tag === "Failure");
-+    const groups = results.flatMap((result) =>
-+      result._tag === "Success" ? result.value.groups : [],
-+    );
++    const reports = results.flatMap((result) => (result._tag === "Success" ? [result.value] : []));
++    const groups = reports.flatMap((report) => report.groups);
 +    // A file that silently misses a computer would read as a lower total.
 +    const outdated = groups.some((group) => group.periodStart === undefined);
-+    if (failure !== undefined || outdated) {
-+      toastManager.add({
-+        type: "error",
-+        title: gt`Couldn't export usage`,
-+        description:
-+          failure === undefined
-+            ? gt`Update T3 Code on this environment first.`
-+            : formatEnvironmentQueryError(failure.cause, m),
-+      });
-+      return;
-+    }
-+    if (groups.length === 0) {
++    let problem: string | null = null;
++    if (failure !== undefined) problem = formatEnvironmentQueryError(failure.cause, m);
++    else if (outdated) problem = gt`Update T3 Code on this environment first.`;
++    else if (groups.length === 0) {
 +      toastManager.add({ type: "info", title: gt`No activity to export in this window` });
-+      return;
++    } else {
++      problem = await write(format, period, reports).then(
++        () => null,
++        () => gt`The file could not be made. Try again.`,
++      );
 +    }
-+    downloadCsv(
-+      workUsageCsvFilename(groups, period, props.project),
-+      workUsageCsv(groups, {
-+        period,
-+        timeZone: props.timeZone,
-+        untitledProject: gt`Untitled project`,
-+      }),
-+    );
++    setExporting(false);
++    if (problem !== null) {
++      toastManager.add({ type: "error", title: gt`Couldn't export usage`, description: problem });
++    }
 +  };
 +  const periods: ReadonlyArray<{ readonly value: WorkUsagePeriod; readonly label: string }> = [
 +    { value: "day", label: gt`By day` },
 +    { value: "week", label: gt`By week` },
 +    { value: "month", label: gt`By month` },
 +    { value: "year", label: gt`By year` },
++  ];
++  const formats: ReadonlyArray<{ readonly value: ExportFormat; readonly label: string }> = [
++    { value: "xlsx", label: gt`Excel workbook` },
++    { value: "pdf", label: gt`PDF report` },
++    { value: "csv", label: gt`CSV for spreadsheets` },
 +  ];
 +  return (
 +    <Menu>
@@ -10024,14 +10346,20 @@ index 0000000000..9a27571f97
 +        {props.label}
 +      </MenuTrigger>
 +      <MenuPopup align="end">
-+        <MenuGroup>
-+          <MenuGroupLabel>{gt`CSV for spreadsheets`}</MenuGroupLabel>
-+          {periods.map(({ value, label }) => (
-+            <MenuItem key={value} onClick={() => void save(value)}>
-+              {label}
-+            </MenuItem>
-+          ))}
-+        </MenuGroup>
++        {formats.map((format) => (
++          <MenuGroup key={format.value}>
++            <MenuGroupLabel>{format.label}</MenuGroupLabel>
++            {periods.map(({ value, label }) => (
++              <MenuItem
++                key={value}
++                aria-label={`${format.label}: ${label}`}
++                onClick={() => void save(format.value, value)}
++              >
++                {label}
++              </MenuItem>
++            ))}
++          </MenuGroup>
++        ))}
 +      </MenuPopup>
 +    </Menu>
 +  );
@@ -10083,10 +10411,18 @@ index 0000000000..b5398d2ef0
 +  ) : null;
 +}
 diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
-index c4f7e00dfe..42e13fff67 100644
+index c4f7e00dfe..91d96b8b58 100644
 --- a/apps/web/src/components/usage/UsagePage.tsx
 +++ b/apps/web/src/components/usage/UsagePage.tsx
-@@ -118,13 +118,17 @@ import {
+@@ -49,6 +49,7 @@ import { shortcutLabelForCommand } from "../../keybindings";
+ import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
+ import { useUsage } from "../../state/usage";
+ import { UsageProjectBreakdown, UsageWorkTimeMetrics } from "./UsageProjectBreakdown";
++import { UsageTrends } from "./UsageTrends";
+ import { useAtomCommand } from "../../state/use-atom-command";
+ import {
+   enumerateDays,
+@@ -118,13 +119,17 @@ import {
    type UsagePagePreferences,
  } from "./usagePagePreferences";
  import { useUsageViewRequest } from "../brew/brewRequests";
@@ -10105,7 +10441,7 @@ index c4f7e00dfe..42e13fff67 100644
  }
  
  const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
-@@ -199,8 +203,9 @@ export function UsagePage() {
+@@ -199,8 +204,9 @@ export function UsagePage() {
    const locale = useLocale();
    const m = useMessages();
    const shortcutTitle = (
@@ -10116,7 +10452,7 @@ index c4f7e00dfe..42e13fff67 100644
      const shortcut = shortcutLabelForCommand(keybindings, option.command, {
        context: { usagePageOpen: true },
      });
-@@ -379,7 +384,10 @@ export function UsagePage() {
+@@ -379,7 +385,10 @@ export function UsagePage() {
      if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
    }, [showingLimits, connectedLimitsEnvironments]);
  
@@ -10128,7 +10464,7 @@ index c4f7e00dfe..42e13fff67 100644
    const hours =
      shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
        ? []
-@@ -396,7 +404,7 @@ export function UsagePage() {
+@@ -396,7 +405,7 @@ export function UsagePage() {
      shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
        ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
        : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
@@ -10137,7 +10473,7 @@ index c4f7e00dfe..42e13fff67 100644
    const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
    const topbarContent = (
      <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-@@ -429,7 +437,8 @@ export function UsagePage() {
+@@ -429,7 +438,8 @@ export function UsagePage() {
            />
          </WorkspaceBreadcrumbItem>
        </WorkspaceBreadcrumb>
@@ -10147,7 +10483,7 @@ index c4f7e00dfe..42e13fff67 100644
          <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
            {windowLabel}
          </span>
-@@ -447,7 +456,7 @@ export function UsagePage() {
+@@ -447,7 +457,7 @@ export function UsagePage() {
                if (value) selectWindow(Number(value));
              }}
            >
@@ -10156,7 +10492,7 @@ index c4f7e00dfe..42e13fff67 100644
                <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
                  {m(option.label)}
                </Toggle>
-@@ -492,7 +501,7 @@ export function UsagePage() {
+@@ -492,7 +502,7 @@ export function UsagePage() {
                <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
              </SelectTrigger>
              <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -10165,7 +10501,7 @@ index c4f7e00dfe..42e13fff67 100644
                  <SelectItem
                    key={option.days}
                    value={String(option.days)}
-@@ -696,6 +705,7 @@ function UsageOverview({
+@@ -696,6 +706,7 @@ function UsageOverview({
      environments: selectedEnvironments.filter((environment) => environment.canReadDiagnostics),
      sinceTime: shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString(),
      untilTime: shownWindow.untilTime,
@@ -10173,7 +10509,7 @@ index c4f7e00dfe..42e13fff67 100644
      drivers:
        hiddenProviders.size === 0
          ? undefined
-@@ -871,6 +881,11 @@ function UsageOverview({
+@@ -871,6 +882,11 @@ function UsageOverview({
              timeZone={shownWindow.timeZone}
              hour12={hour12}
            />
@@ -10185,12 +10521,38 @@ index c4f7e00dfe..42e13fff67 100644
          </div>
        </section>
  
+@@ -943,6 +959,12 @@ function UsageOverview({
+         </section>
+       ) : null}
+ 
++      <UsageTrends
++        {...workWindow}
++        sinceDay={shownWindow.sinceDay}
++        untilDay={shownWindow.untilDay}
++      />
++
+       <section className="flex flex-col gap-3">
+         <div className="flex items-center justify-between gap-3">
+           <h2 className="text-sm font-medium text-foreground">
+@@ -972,7 +994,11 @@ function UsageOverview({
+         </div>
+ 
+         {breakdown === "project" ? (
+-          <UsageProjectBreakdown {...workWindow} />
++          <UsageProjectBreakdown
++            {...workWindow}
++            sinceDay={shownWindow.sinceDay}
++            untilDay={shownWindow.untilDay}
++          />
+         ) : breakdown === "model" ? (
+           <table className="w-full text-sm">
+             <thead>
 diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx
 new file mode 100644
-index 0000000000..434193c59c
+index 0000000000..b596e4be40
 --- /dev/null
 +++ b/apps/web/src/components/usage/UsageProjectBreakdown.browser.test.tsx
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,321 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
 +import { createMemoryHistory } from "@tanstack/react-router";
 +import {
@@ -10206,8 +10568,8 @@ index 0000000000..434193c59c
 +import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 +import type * as Context from "effect/Context";
 +import * as Effect from "effect/Effect";
-+import { expect, it, vi } from "vite-plus/test";
-+import { page } from "vite-plus/test/browser";
++import { expect, it, onTestFinished, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
 +
 +import "~/index.css";
 +import { AppRoot } from "~/AppRoot";
@@ -10279,6 +10641,11 @@ index 0000000000..434193c59c
 +  groups,
 +  pricing,
 +  time: { activeSeconds: 900, agentRuntimeSeconds: 9360, spanSeconds: 36_000 },
++});
++const inPeriod = (entry: WorkUsageGroup, start: string, end: string): WorkUsageGroup => ({
++  ...entry,
++  periodStart: UsageDay.make(start),
++  periodEnd: UsageDay.make(end),
 +});
 +
 +/** Opens Usage on the Project breakdown, with `answer` as the server's work usage. */
@@ -10386,14 +10753,12 @@ index 0000000000..434193c59c
 +    ...(index === 2 ? { models: [], costUsd: 0, unrecordedTurns: 1 } : {}),
 +  }));
 +  const months = [
-+    { ...group("Mocha", [15], readAt, 60), periodStart: "2026-03-01", periodEnd: "2026-03-17" },
-+    { ...group("Mocha", [9], readAt, 35), periodStart: "2026-02-16", periodEnd: "2026-02-28" },
-+  ].map((entry) => ({
-+    ...entry,
-+    periodStart: UsageDay.make(entry.periodStart),
-+    periodEnd: UsageDay.make(entry.periodEnd),
-+  }));
++    inPeriod(group("Mocha", [15], readAt, 60), "2026-03-01", "2026-03-17"),
++    inPeriod(group("Mocha", [9], readAt, 35), "2026-02-16", "2026-02-28"),
++  ];
 +  await using _app = await openProjects((input) => {
++    // Trends reads the whole window by period as soon as the page opens.
++    if (input.period !== undefined && input.projectId === undefined) return report([]);
 +    inputs.push(input);
 +    if (input.period !== undefined) return report(months);
 +    if (input.groupBy === "question") {
@@ -10435,16 +10800,82 @@ index 0000000000..434193c59c
 +    saved.push({ name: this.download, blob });
 +  });
 +  await page.getByRole("button", { name: "Export project" }).click();
-+  await page.getByRole("menuitem", { name: "By month" }).click();
++  await page.getByRole("menuitem", { name: "CSV for spreadsheets: By month" }).click();
 +  await vi.waitFor(() => expect(saved).toHaveLength(1));
 +  expect(saved[0]?.name).toBe("usage_mocha_by-month_2026-02-16_2026-03-17.csv");
 +  expect((await saved[0]!.blob.text()).split("\r\n")).toHaveLength(6);
++
++  await page.getByRole("button", { name: "Export project" }).click();
++  await page.getByRole("menuitem", { name: "Excel workbook: By month" }).click();
++  await vi.waitFor(() => expect(saved).toHaveLength(2));
++  expect(saved[1]?.name).toBe("usage_mocha_by-month_2026-02-16_2026-03-17.xlsx");
++  expect(new TextDecoder().decode((await saved[1]!.blob.arrayBuffer()).slice(0, 2))).toBe("PK");
++
++  let printed = "";
++  vi.stubGlobal("desktopBridge", {
++    printReportToPdf: async (html: string) => {
++      printed = html;
++      return new TextEncoder().encode("%PDF");
++    },
++  });
++  await page.getByRole("button", { name: "Export project" }).click();
++  await page.getByRole("menuitem", { name: "PDF report: By month" }).click();
++  await vi.waitFor(() => expect(saved).toHaveLength(3));
++  vi.unstubAllGlobals();
++  expect(saved[2]?.name).toBe("usage_mocha_by-month_2026-02-16_2026-03-17.pdf");
++  expect(printed).toContain("Usage report: Mocha");
 +  const sinceTime = inputs[0]?.sinceTime;
 +  expect(sinceTime).toBeDefined();
 +  expect(inputs.every((input) => input.sinceTime === sinceTime)).toBe(true);
 +});
++
++it("shows each period of the trend to the keyboard and follows the chosen metric", async () => {
++  // Its own day also keeps the answers the tests above cached out of this one.
++  vi.setSystemTime("2026-03-17T12:00:00.000Z");
++  onTestFinished(() => void vi.useRealTimers());
++  const days = [
++    inPeriod(group("Mocha", [15], readAt, 60), "2026-03-16", "2026-03-16"),
++    inPeriod(group("Latte", [5], readAt, 30), "2026-03-16", "2026-03-16"),
++    inPeriod(group("Mocha", [4], readAt, 90), "2026-03-17", "2026-03-17"),
++  ];
++  await using _app = await openProjects((input) => {
++    if (input.period === undefined) return report(projects);
++    return {
++      ...report(days),
++      periodTimes: [
++        {
++          periodStart: UsageDay.make("2026-03-16"),
++          time: { activeSeconds: 300, agentRuntimeSeconds: 3600, spanSeconds: 3600 },
++        },
++      ],
++    };
++  });
++  const chart = page.getByRole("group", { name: "Trend: Cost" });
++  const bar = chart.getByRole("button", { name: /Mar 16, 2026: / });
++  await expect
++    .element(bar)
++    .toHaveAttribute(
++      "aria-label",
++      expect.stringMatching(/: \$20\.00, Mocha \$15\.00, Latte \$5\.00$/),
++    );
++  // The Tab key stops at the newest bar; an arrow key moves to the one before it.
++  const newest = chart.getByRole("button", { name: /Mar 17, 2026: / });
++  (newest.element() as HTMLElement).focus();
++  await userEvent.keyboard("{ArrowLeft}");
++  await expect.element(bar).toHaveFocus();
++  await expect.element(chart.getByText("75%")).toBeVisible();
++  await userEvent.keyboard("{Escape}");
++  await expect.element(chart.getByText("75%")).not.toBeInTheDocument();
++
++  await page.getByRole("button", { name: "Agent runtime", exact: true }).click();
++  // Mocha and Latte overlapped: 1h 30m of bars is 1h of time.
++  await expect
++    .element(page.getByRole("button", { name: /Mar 16, 2026: / }))
++    .toHaveAttribute("aria-label", expect.stringMatching(/: 1h, Mocha 1h, Latte 30m$/));
++  await expect.element(page.getByRole("combobox", { name: "Stack bars" })).not.toBeInTheDocument();
++});
 diff --git a/apps/web/src/components/usage/UsageProjectBreakdown.tsx b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
-index bff887ea02..20638a2779 100644
+index bff887ea02..0b291b2794 100644
 --- a/apps/web/src/components/usage/UsageProjectBreakdown.tsx
 +++ b/apps/web/src/components/usage/UsageProjectBreakdown.tsx
 @@ -1,15 +1,33 @@
@@ -10486,12 +10917,14 @@ index bff887ea02..20638a2779 100644
  
  const groupTokens = (group: WorkUsageGroup) =>
    group.models.reduce((sum, model) => sum + workUsageTokens(model), 0);
-@@ -24,18 +42,49 @@ export function UsageProjectBreakdown(props: {
+@@ -24,18 +42,55 @@ export function UsageProjectBreakdown(props: {
      readonly label: string;
    }>;
    readonly sinceTime: string;
 +  readonly untilTime?: string | undefined;
 +  readonly timeZone: string;
++  readonly sinceDay: string;
++  readonly untilDay: string;
    /** Provider driver kinds to count. Absent counts every provider. */
    readonly drivers?: ReadonlyArray<string> | undefined;
  }) {
@@ -10519,6 +10952,8 @@ index bff887ea02..20638a2779 100644
 +          environmentIds={props.environments.map(({ environmentId }) => environmentId)}
 +          input={projectInput(props)}
 +          timeZone={props.timeZone}
++          sinceDay={props.sinceDay}
++          untilDay={props.untilDay}
 +          project={null}
 +        />
 +      </div>
@@ -10530,13 +10965,15 @@ index bff887ea02..20638a2779 100644
            sinceTime={props.sinceTime}
 +          untilTime={props.untilTime}
 +          timeZone={props.timeZone}
++          sinceDay={props.sinceDay}
++          untilDay={props.untilDay}
            drivers={props.drivers}
 +          sort={sort}
 +          split={split}
          />
        ))}
        <p className="text-xs text-muted-foreground">
-@@ -48,17 +97,191 @@ export function UsageProjectBreakdown(props: {
+@@ -48,17 +103,193 @@ export function UsageProjectBreakdown(props: {
    );
  }
  
@@ -10563,7 +11000,7 @@ index bff887ea02..20638a2779 100644
 +  );
 +}
 +
-+function OptionSelect<Value extends string>(props: {
++export function OptionSelect<Value extends string>(props: {
 +  readonly label: string;
 +  readonly value: Value;
 +  readonly options: ReadonlyArray<{ readonly value: Value; readonly label: string }>;
@@ -10594,7 +11031,7 @@ index bff887ea02..20638a2779 100644
 +  );
 +}
 +
-+function projectInput(props: {
++export function projectInput(props: {
 +  readonly sinceTime: string;
 +  readonly untilTime?: string | undefined;
 +  readonly drivers?: ReadonlyArray<string> | undefined;
@@ -10715,6 +11152,8 @@ index bff887ea02..20638a2779 100644
    readonly sinceTime: string;
 +  readonly untilTime?: string | undefined;
 +  readonly timeZone: string;
++  readonly sinceDay: string;
++  readonly untilDay: string;
    readonly drivers?: ReadonlyArray<string> | undefined;
 +  readonly sort: WorkUsageSort;
 +  readonly split: ProjectSplit;
@@ -10729,7 +11168,7 @@ index bff887ea02..20638a2779 100644
      }),
    );
    const report = AsyncResult.getOrElse(result, () => null);
-@@ -81,33 +304,118 @@ function EnvironmentProjects(props: {
+@@ -81,33 +312,120 @@ function EnvironmentProjects(props: {
            <T>No activity in this window.</T>
          </p>
        ) : (
@@ -10774,6 +11213,8 @@ index bff887ea02..20638a2779 100644
 +                          environmentIds={[props.environmentId]}
 +                          input={{ ...projectInput(props), projectId: project.id }}
 +                          timeZone={props.timeZone}
++                          sinceDay={props.sinceDay}
++                          untilDay={props.untilDay}
 +                          project={project.title || gt`Untitled project`}
 +                        />
 +                      </div>
@@ -10867,7 +11308,7 @@ index bff887ea02..20638a2779 100644
    readonly title: string;
    readonly expanded: boolean;
    readonly nested?: boolean;
-@@ -124,7 +432,8 @@ function GroupRow(props: {
+@@ -124,7 +442,8 @@ function GroupRow(props: {
        aria-expanded={props.expanded}
        onClick={props.onToggle}
        className={cn(
@@ -10877,7 +11318,7 @@ index bff887ea02..20638a2779 100644
          props.nested ? "ps-6" : "ps-2",
        )}
      >
-@@ -132,10 +441,25 @@ function GroupRow(props: {
+@@ -132,10 +451,25 @@ function GroupRow(props: {
          aria-hidden
          className={cn("size-3.5 shrink-0 text-muted-foreground", props.expanded && "rotate-90")}
        />
@@ -10904,7 +11345,7 @@ index bff887ea02..20638a2779 100644
        <span className="w-20 shrink-0 text-right text-foreground">
          {formatUsd(props.group.costUsd, locale)}
          {atLeast ? "+" : null}
-@@ -147,50 +471,131 @@ function GroupRow(props: {
+@@ -147,50 +481,131 @@ function GroupRow(props: {
  function ProjectThreads(props: {
    readonly environmentId: EnvironmentId;
    readonly project: WorkUsageGroup;
@@ -11049,6 +11490,19 @@ index bff887ea02..20638a2779 100644
 +    </dl>
    );
  }
+diff --git a/apps/web/src/components/usage/UsageProviderChart.tsx b/apps/web/src/components/usage/UsageProviderChart.tsx
+index b6fd1c3142..de07214b07 100644
+--- a/apps/web/src/components/usage/UsageProviderChart.tsx
++++ b/apps/web/src/components/usage/UsageProviderChart.tsx
+@@ -156,7 +156,7 @@ function areaPath(line: string) {
+   return line === "" ? "" : `${line} L${VIEW_WIDTH},${VIEW_HEIGHT} L0,${VIEW_HEIGHT} Z`;
+ }
+ 
+-function niceScale(
++export function niceScale(
+   peak: number,
+   count: number,
+   minStep: number,
 diff --git a/apps/web/src/components/usage/UsageThreadQuestions.tsx b/apps/web/src/components/usage/UsageThreadQuestions.tsx
 new file mode 100644
 index 0000000000..e85a3208f8
@@ -11230,6 +11684,514 @@ index 0000000000..e85a3208f8
 +    </li>
 +  );
 +}
+diff --git a/apps/web/src/components/usage/UsageTrends.tsx b/apps/web/src/components/usage/UsageTrends.tsx
+new file mode 100644
+index 0000000000..68ecbbf6d8
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageTrends.tsx
+@@ -0,0 +1,269 @@
++import { useAtomValue } from "@effect/atom-react";
++import type { EnvironmentId, WorkUsageInput, WorkUsagePeriod } from "@t3tools/contracts";
++import { formatPercent, formatUsd } from "@t3tools/shared/usageFormat";
++import { AsyncResult, Atom } from "effect/reactivity";
++import { T, useGT, useLocale } from "gt-react";
++import { type ReactNode, useState } from "react";
++
++import { serverEnvironment } from "../../state/server";
++import { Skeleton } from "../ui/skeleton";
++import { Toggle, ToggleGroup } from "../ui/toggle-group";
++import { OptionSelect, projectInput } from "./UsageProjectBreakdown";
++import { UsageTrendsChart } from "./UsageTrendsChart";
++import {
++  buildTrend,
++  isTimeMetric,
++  trendInsights,
++  type TrendInsights,
++  type TrendMetric,
++  trendPeriods,
++  type TrendStack,
++} from "./workTrends";
++import { formatWorkTime } from "./workTimeFormat";
++
++const periodReportsAtom = Atom.family((key: string) =>
++  Atom.make((get) => {
++    const { environmentIds, input } = JSON.parse(key) as {
++      readonly environmentIds: readonly EnvironmentId[];
++      readonly input: WorkUsageInput;
++    };
++    const results = environmentIds.map((environmentId) =>
++      get(serverEnvironment.workUsage({ environmentId, input })),
++    );
++    const reports = results.flatMap((result) => {
++      const report = AsyncResult.getOrElse(result, () => null);
++      return report === null ? [] : [report];
++    });
++    return {
++      reports,
++      failed: results.some((result) => result._tag === "Failure"),
++      pending: reports.length < results.length,
++    };
++  }),
++);
++
++/**
++ * How cost, tokens and time moved over the window, from the same turn records as the project
++ * breakdown. The chart at the top of the page reads agents' logs instead and can show more.
++ */
++export function UsageTrends(props: {
++  readonly environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>;
++  readonly sinceTime: string;
++  readonly untilTime?: string | undefined;
++  readonly sinceDay: string;
++  readonly untilDay: string;
++  readonly timeZone: string;
++  readonly drivers?: ReadonlyArray<string> | undefined;
++}) {
++  const gt = useGT();
++  const [metric, setMetric] = useState<TrendMetric>("cost");
++  const [stack, setStack] = useState<TrendStack>("project");
++  const [picked, setPicked] = useState<WorkUsagePeriod | null>(null);
++  const windowDays =
++    Math.round((Date.parse(props.untilDay) - Date.parse(props.sinceDay)) / 86_400_000) + 1;
++  const periods = trendPeriods(windowDays);
++  const period = periods.find((value) => value === picked) ?? periods[0] ?? "day";
++  const metrics: ReadonlyArray<{ readonly value: TrendMetric; readonly label: string }> = [
++    { value: "cost", label: gt`Cost` },
++    { value: "tokens", label: gt`Tokens` },
++    { value: "active", label: gt`Active time` },
++    { value: "agent", label: gt`Agent runtime` },
++  ];
++  const periodLabels: Readonly<Record<WorkUsagePeriod, string>> = {
++    day: gt`By day`,
++    week: gt`By week`,
++    month: gt`By month`,
++    year: gt`By year`,
++  };
++  // The past 24 hours touch two days, which says nothing about a trend.
++  const tooShort = windowDays <= 2;
++  return (
++    <section aria-labelledby="usage-trends" className="flex flex-col gap-4">
++      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
++        <h2 id="usage-trends" className="text-sm font-medium text-foreground">
++          <T>Trends</T>
++        </h2>
++        {tooShort ? null : (
++          <div className="flex min-w-0 flex-wrap items-center gap-2 max-sm:w-full">
++            <ToggleGroup
++              aria-label={gt`Trend metric`}
++              value={[metric]}
++              onValueChange={(next) => {
++                const value = metrics.find((option) => option.value === next[0])?.value;
++                if (value) setMetric(value);
++              }}
++            >
++              {metrics.map(({ value, label }) => (
++                <Toggle key={value} value={value}>
++                  {label}
++                </Toggle>
++              ))}
++            </ToggleGroup>
++            {isTimeMetric(metric) ? null : (
++              <OptionSelect
++                label={gt`Stack bars`}
++                value={stack}
++                options={[
++                  { value: "project", label: gt`Top projects` },
++                  { value: "provider", label: gt`Providers` },
++                ]}
++                onChange={setStack}
++              />
++            )}
++            <OptionSelect
++              label={gt`Trend period`}
++              value={period}
++              options={periods.map((value) => ({ value, label: periodLabels[value] }))}
++              onChange={setPicked}
++            />
++          </div>
++        )}
++      </div>
++      {tooShort ? (
++        <p className="text-sm text-muted-foreground">
++          <T>Pick 7 days or longer to see trends.</T>
++        </p>
++      ) : (
++        <TrendsBody
++          queryKey={JSON.stringify({
++            environmentIds: props.environments.map(({ environmentId }) => environmentId),
++            input: { ...projectInput(props), period, timeZone: props.timeZone },
++          })}
++          metric={metric}
++          metricLabel={metrics.find(({ value }) => value === metric)?.label ?? ""}
++          stack={stack}
++          period={period}
++          sinceDay={props.sinceDay}
++          untilDay={props.untilDay}
++        />
++      )}
++    </section>
++  );
++}
++
++function TrendsBody(props: {
++  readonly queryKey: string;
++  readonly metric: TrendMetric;
++  readonly metricLabel: string;
++  readonly stack: TrendStack;
++  readonly period: WorkUsagePeriod;
++  readonly sinceDay: string;
++  readonly untilDay: string;
++}) {
++  const gt = useGT();
++  const { reports, failed, pending } = useAtomValue(periodReportsAtom(props.queryKey));
++  // Older servers ignore the period; a chart without them would read as a lower total.
++  const outdated = reports.some(
++    (report) =>
++      report.periodTimes === undefined && report.groups.some(({ periodStart }) => !periodStart),
++  );
++  if (failed || outdated) {
++    return (
++      <p className="text-sm text-muted-foreground">
++        <T>Trends could not be read.</T>
++      </p>
++    );
++  }
++  if (pending) return <Skeleton className="h-72 w-full" />;
++  const trend = buildTrend({
++    reports,
++    metric: props.metric,
++    stack: props.stack,
++    period: props.period,
++    sinceDay: props.sinceDay,
++    untilDay: props.untilDay,
++    labels: { untitled: gt`Untitled project`, other: gt`Other` },
++  });
++  if (reports.every((report) => report.groups.length === 0)) {
++    return (
++      <p className="py-6 text-center text-sm text-muted-foreground">
++        <T>No activity in this window.</T>
++      </p>
++    );
++  }
++  return (
++    <>
++      <Insights insights={trendInsights(reports, trend.columns)} />
++      {trend.series.length === 0 ? (
++        <p className="py-6 text-center text-sm text-muted-foreground">
++          <T>Nothing recorded for this metric.</T>
++        </p>
++      ) : (
++        <UsageTrendsChart trend={trend} label={gt`Trend: ${{ metric: props.metricLabel }}`} />
++      )}
++      <p className="text-xs text-muted-foreground">
++        {isTimeMetric(props.metric) ? (
++          <T>
++            Counts only work run in T3 Code threads. When projects run at the same time, bars add
++            both, and the total counts that time once.
++          </T>
++        ) : (
++          <T>
++            Counts only work run in T3 Code threads, so it can show less than the chart at the top.
++          </T>
++        )}
++      </p>
++    </>
++  );
++}
++
++function Insights({ insights }: { readonly insights: TrendInsights }) {
++  const gt = useGT();
++  const locale = useLocale();
++  const { top, cacheHitRate, cacheSavingsUsd, savings, activeSeconds, agentRuntimeSeconds } =
++    insights;
++  const peak = Math.max(0, ...savings);
++  return (
++    <dl className="grid grid-cols-2 gap-x-6 gap-y-4 md:grid-cols-4">
++      <Insight
++        label={gt`Top project`}
++        value={top === null ? "-" : formatPercent(top.share, 0, locale)}
++        detail={top === null ? null : top.title || gt`Untitled project`}
++      />
++      <Insight
++        label={gt`Cache hit rate`}
++        value={cacheHitRate === null ? "-" : formatPercent(cacheHitRate, 0, locale)}
++        detail={gt`of input came from cache`}
++      />
++      <Insight
++        label={gt`Saved by cache`}
++        value={cacheSavingsUsd === null ? "-" : formatUsd(cacheSavingsUsd, locale)}
++        detail={
++          peak > 0 && savings.length > 1 ? (
++            <span aria-hidden className="flex h-4 max-w-32 items-end gap-px">
++              {savings.map((value, index) => (
++                <span
++                  // oxlint-disable-next-line react/no-array-index-key -- periods never reorder
++                  key={index}
++                  className="min-w-0 flex-1 rounded-t-xs bg-muted-foreground/60 last:bg-primary"
++                  style={{ height: `${(Math.max(0, value) / peak) * 100}%` }}
++                />
++              ))}
++            </span>
++          ) : null
++        }
++      />
++      <Insight
++        label={gt`Active time`}
++        value={formatWorkTime(activeSeconds, locale)}
++        detail={gt`${{ time: formatWorkTime(agentRuntimeSeconds, locale) }} agent runtime`}
++      />
++    </dl>
++  );
++}
++
++function Insight(props: {
++  readonly label: string;
++  readonly value: string;
++  readonly detail: ReactNode;
++}) {
++  return (
++    <div className="flex min-w-0 flex-col gap-0.5">
++      <dt className="text-xs text-muted-foreground">{props.label}</dt>
++      <dd className="flex min-w-0 flex-col gap-0.5">
++        <span className="text-base font-medium text-foreground tabular-nums">{props.value}</span>
++        <span className="truncate text-xs text-muted-foreground">{props.detail}</span>
++      </dd>
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/usage/UsageTrendsChart.tsx b/apps/web/src/components/usage/UsageTrendsChart.tsx
+new file mode 100644
+index 0000000000..73bdc1a854
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageTrendsChart.tsx
+@@ -0,0 +1,227 @@
++import { T, useGT, useLocale } from "gt-react";
++import { type KeyboardEvent, useRef, useState } from "react";
++
++import { cn } from "~/lib/utils";
++import {
++  formatTrendValue,
++  isTimeMetric,
++  type Trend,
++  type TrendColumn,
++  type TrendSeries,
++  trendScale,
++} from "./workTrends";
++import { formatPercent } from "@t3tools/shared/usageFormat";
++import { formatWorkPeriod } from "./workPeriodFormat";
++
++const cssColor = ({ color }: TrendSeries) =>
++  typeof color === "string" ? color : `light-dark(${color.light}, ${color.dark})`;
++
++/** Stacked bars. Point at a bar, or focus the chart and use the arrow keys, to read one period. */
++export function UsageTrendsChart({
++  trend,
++  label,
++}: {
++  readonly trend: Trend;
++  readonly label: string;
++}) {
++  const gt = useGT();
++  const locale = useLocale();
++  const plotRef = useRef<HTMLDivElement | null>(null);
++  const [shown, setShown] = useState<number | null>(null);
++  // The one bar the Tab key stops at; the newest until the reader moves.
++  const [stop, setStop] = useState<number | null>(null);
++  const { columns, series, metric } = trend;
++  const last = columns.length - 1;
++  const tabStop = Math.min(stop ?? last, last);
++  const scale = trendScale(trend);
++  const format = (value: number) => formatTrendValue(metric, value, locale);
++  const nameOf = (column: TrendColumn) =>
++    formatWorkPeriod(trend.period, column.start, column.end, locale);
++  const heightOf = (value: number) => (scale.max === 0 ? 0 : (value / scale.max) * 100);
++  const summary = (column: TrendColumn) =>
++    [
++      gt`${{ period: nameOf(column) }}: ${{ total: format(column.total) }}`,
++      ...series.flatMap((entry, index) => {
++        const value = column.values[index] ?? 0;
++        return value > 0 ? [`${entry.label} ${format(value)}`] : [];
++      }),
++    ].join(", ");
++
++  const move = (event: KeyboardEvent, index: number) => {
++    const target = {
++      ArrowLeft: Math.max(0, index - 1),
++      ArrowRight: Math.min(last, index + 1),
++      Home: 0,
++      End: last,
++    }[event.key];
++    if (event.key === "Escape" && shown !== null) {
++      // Only closes the tooltip; a second Escape leaves the page as usual.
++      event.preventDefault();
++      event.stopPropagation();
++      setShown(null);
++    }
++    if (target === undefined) return;
++    event.preventDefault();
++    plotRef.current?.querySelectorAll<HTMLButtonElement>("button")[target]?.focus();
++  };
++  const active = shown === null ? undefined : columns[shown];
++  const middle = Math.floor(last / 2);
++
++  return (
++    <div className="flex flex-col gap-3 pt-2">
++      <div className="flex flex-col gap-1">
++        <div className="flex gap-2">
++          <div aria-hidden className="relative h-52 w-14 shrink-0">
++            {scale.ticks.map((tick) => (
++              <span
++                key={tick}
++                className="absolute right-0 translate-y-1/2 text-3xs text-muted-foreground tabular-nums"
++                style={{ bottom: `${heightOf(tick)}%` }}
++              >
++                {tick === 0 ? "0" : format(tick)}
++              </span>
++            ))}
++          </div>
++          <div
++            ref={plotRef}
++            role="group"
++            aria-label={label}
++            className="relative flex h-52 min-w-0 flex-1"
++            onPointerLeave={() => setShown(null)}
++          >
++            {scale.ticks.map((tick) => (
++              <div
++                key={tick}
++                aria-hidden
++                className="absolute inset-x-0 border-t border-border"
++                style={{ bottom: `${heightOf(tick)}%` }}
++              />
++            ))}
++            {columns.map((column, index) => (
++              <button
++                key={column.start}
++                type="button"
++                tabIndex={index === tabStop ? 0 : -1}
++                aria-label={summary(column)}
++                onPointerEnter={() => setShown(index)}
++                onFocus={() => {
++                  setStop(index);
++                  setShown(index);
++                }}
++                onBlur={() => setShown(null)}
++                onKeyDown={(event) => move(event, index)}
++                className={cn(
++                  "relative flex h-full min-w-0 flex-1 items-end justify-center rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
++                  shown === index && "bg-foreground/6",
++                )}
++              >
++                <span
++                  className={cn(
++                    "flex w-full max-w-6 flex-col-reverse overflow-hidden rounded-t-sm",
++                    columns.length > 40 ? "mx-px gap-px" : "mx-0.5 gap-0.5",
++                  )}
++                  style={{ height: `${heightOf(column.stacked)}%` }}
++                >
++                  {series.map((entry, position) => {
++                    const value = column.values[position] ?? 0;
++                    return value > 0 ? (
++                      <span
++                        key={entry.id}
++                        className="min-h-px w-full basis-0"
++                        style={{ flexGrow: value, backgroundColor: cssColor(entry) }}
++                      />
++                    ) : null;
++                  })}
++                </span>
++              </button>
++            ))}
++            {active === undefined || shown === null ? null : (
++              <TrendTooltip
++                trend={trend}
++                column={active}
++                name={nameOf(active)}
++                format={format}
++                // Beside the bar, on the side with more room, and never past the plot's edge.
++                left={
++                  shown <= last / 2
++                    ? `clamp(0px, calc(${((shown + 1) / columns.length) * 100}% + 0.25rem), calc(100% - 14rem))`
++                    : `clamp(0px, calc(${(shown / columns.length) * 100}% - 14.25rem), calc(100% - 14rem))`
++                }
++              />
++            )}
++          </div>
++        </div>
++        <div
++          aria-hidden
++          className="flex justify-between gap-2 ps-16 text-3xs text-muted-foreground uppercase"
++        >
++          {[...new Set([0, middle, last])].map((index) => {
++            const column = columns[index];
++            return column === undefined ? null : <span key={index}>{nameOf(column)}</span>;
++          })}
++        </div>
++      </div>
++      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
++        {series.map((entry) => (
++          <li key={entry.id} className="flex min-w-0 items-center gap-1.5">
++            <span
++              aria-hidden
++              className="size-2.5 shrink-0 rounded-xs"
++              style={{ backgroundColor: cssColor(entry) }}
++            />
++            <span className="max-w-48 truncate">{entry.label}</span>
++            <span className="text-foreground tabular-nums">{format(entry.total)}</span>
++          </li>
++        ))}
++      </ul>
++    </div>
++  );
++}
++
++function TrendTooltip(props: {
++  readonly trend: Trend;
++  readonly column: TrendColumn;
++  readonly name: string;
++  readonly format: (value: number) => string;
++  readonly left: string;
++}) {
++  const locale = useLocale();
++  const { trend, column, format } = props;
++  const rows = trend.series.flatMap((entry, index) => {
++    const value = column.values[index] ?? 0;
++    return value > 0 ? [{ entry, value }] : [];
++  });
++  return (
++    <div
++      aria-hidden
++      className="surface-glass pointer-events-none absolute top-0 z-10 w-56 rounded-xl border border-border/50 px-2.5 py-2 text-xs shadow-lg"
++      style={{ left: props.left }}
++    >
++      <div className="mb-1 text-muted-foreground">{props.name}</div>
++      {/* Top of the bar first. */}
++      {rows.toReversed().map(({ entry, value }) => (
++        <div key={entry.id} className="flex items-center gap-1.5">
++          <span
++            className="h-0.5 w-2.5 shrink-0 rounded-full"
++            style={{ backgroundColor: cssColor(entry) }}
++          />
++          <span className="min-w-0 flex-1 truncate text-muted-foreground">{entry.label}</span>
++          <span className="font-medium text-foreground tabular-nums">{format(value)}</span>
++          <span className="w-9 shrink-0 text-right text-muted-foreground tabular-nums">
++            {formatPercent(value / column.stacked, 0, locale)}
++          </span>
++        </div>
++      ))}
++      <div className="mt-1 flex items-center justify-between gap-3 border-t border-border pt-1">
++        <span className="text-muted-foreground">
++          {isTimeMetric(trend.metric) && column.total < column.stacked ? (
++            <T>Total, overlaps once</T>
++          ) : (
++            <T>Total</T>
++          )}
++        </span>
++        <span className="font-medium text-foreground tabular-nums">{format(column.total)}</span>
++      </div>
++    </div>
++  );
++}
 diff --git a/apps/web/src/components/usage/WorkUsageModels.tsx b/apps/web/src/components/usage/WorkUsageModels.tsx
 index 6e21e42ea4..1b4c7a714d 100644
 --- a/apps/web/src/components/usage/WorkUsageModels.tsx
@@ -11291,6 +12253,377 @@ index 1aeaefc43d..7bc2fa5c3e 100644
    hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
  });
  export type UsagePagePreferences = typeof UsagePagePreferencesSchema.Type;
+diff --git a/apps/web/src/components/usage/usageReportFile.ts b/apps/web/src/components/usage/usageReportFile.ts
+new file mode 100644
+index 0000000000..1459cb222e
+--- /dev/null
++++ b/apps/web/src/components/usage/usageReportFile.ts
+@@ -0,0 +1,42 @@
++export function downloadFile(filename: string, contents: Blob): void {
++  const url = URL.createObjectURL(contents);
++  const anchor = document.createElement("a");
++  anchor.href = url;
++  anchor.download = filename;
++  anchor.click();
++  // Delay revocation so browsers can open the download stream.
++  setTimeout(() => URL.revokeObjectURL(url), 30_000);
++}
++
++/** Opens the browser's print dialog, where the reader can save a PDF. The page runs no scripts. */
++function printPage(html: string): Promise<void> {
++  const frame = document.createElement("iframe");
++  frame.setAttribute("sandbox", "allow-same-origin allow-modals");
++  frame.setAttribute("aria-hidden", "true");
++  frame.tabIndex = -1;
++  frame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden";
++  return new Promise((resolve, reject) => {
++    frame.addEventListener("load", () => {
++      const page = frame.contentWindow;
++      if (page === null) {
++        frame.remove();
++        reject(new Error("The print page did not open."));
++        return;
++      }
++      page.addEventListener("afterprint", () => setTimeout(() => frame.remove(), 1000));
++      page.focus();
++      page.print();
++      resolve();
++    });
++    frame.srcdoc = html;
++    document.body.append(frame);
++  });
++}
++
++/** Saves a PDF in the desktop app; elsewhere, or in an older desktop app, it prints. */
++export async function saveReportPdf(filename: string, html: string): Promise<void> {
++  const toPdf = window.desktopBridge?.printReportToPdf;
++  if (toPdf === undefined) return printPage(html);
++  const pdf = await toPdf(html);
++  downloadFile(filename, new Blob([new Uint8Array(pdf)], { type: "application/pdf" }));
++}
+diff --git a/apps/web/src/components/usage/usageReportHtml.ts b/apps/web/src/components/usage/usageReportHtml.ts
+new file mode 100644
+index 0000000000..3e42e634cb
+--- /dev/null
++++ b/apps/web/src/components/usage/usageReportHtml.ts
+@@ -0,0 +1,317 @@
++import {
++  PROVIDER_DISPLAY_NAMES,
++  ProviderDriverKind,
++  type WorkUsagePeriod,
++  type WorkUsageReport,
++} from "@t3tools/contracts";
++import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
++
++import { formatWorkPeriod } from "./workPeriodFormat";
++import { formatWorkTime } from "./workTimeFormat";
++import {
++  buildTrend,
++  formatTrendValue,
++  type Trend,
++  type TrendSeries,
++  trendScale,
++} from "./workTrends";
++import { workUsageTokens } from "./WorkUsageModels";
++
++export interface UsageReportLabels {
++  readonly title: string;
++  readonly allProjects: string;
++  readonly untitled: string;
++  readonly other: string;
++  readonly timeZone: string;
++  readonly cost: string;
++  readonly costNote: string;
++  readonly tokens: string;
++  readonly cacheSavings: string;
++  readonly activeTime: string;
++  readonly agentRuntime: string;
++  readonly costTrend: string;
++  readonly projects: string;
++  readonly project: string;
++  readonly models: string;
++  readonly model: string;
++  readonly periods: string;
++  readonly period: string;
++  readonly share: string;
++  readonly total: string;
++  readonly unpriced: string;
++  readonly scope: string;
++  readonly incomplete: string;
++}
++
++const escape = (value: string) =>
++  value
++    .replaceAll("&", "&amp;")
++    .replaceAll("<", "&lt;")
++    .replaceAll(">", "&gt;")
++    .replaceAll('"', "&quot;");
++
++/** Colours on paper: always the light ones, with the app's own variables filled in. */
++const paperColor = ({ color }: TrendSeries) =>
++  typeof color === "string"
++    ? color
++        .replaceAll("var(--contrast-foreground)", "#1f1e1c")
++        .replaceAll("var(--background)", "#fff")
++    : color.light;
++
++const WIDTH = 680;
++const HEIGHT = 210;
++const LEFT = 52;
++const TOP = 8;
++const BOTTOM = 20;
++
++/** The Trends chart as vector shapes. */
++function chartSvg(trend: Trend, title: string, locale: string): string {
++  const scale = trendScale(trend);
++  const plot = HEIGHT - TOP - BOTTOM;
++  const heightOf = (value: number) => (scale.max === 0 ? 0 : (value / scale.max) * plot);
++  const base = TOP + plot;
++  const slot = (WIDTH - LEFT) / trend.columns.length;
++  const bar = Math.min(24, slot * (slot > 6 ? 0.76 : 0.9));
++  const gap = slot > 6 ? 1.2 : 0.4;
++  const grid = scale.ticks.map((tick) => {
++    const y = (base - heightOf(tick)).toFixed(1);
++    const text = tick === 0 ? "0" : formatTrendValue(trend.metric, tick, locale);
++    return `<line x1="${LEFT}" x2="${WIDTH}" y1="${y}" y2="${y}" stroke="${tick === 0 ? "#b8b0a0" : "#e6e0d3"}" stroke-width="0.7"/><text x="${LEFT - 6}" y="${y}" dy="3" text-anchor="end">${escape(text)}</text>`;
++  });
++  const bars = trend.columns.flatMap((column, index) => {
++    const x = LEFT + slot * index + (slot - bar) / 2;
++    let y = base;
++    return trend.series.flatMap((series, position) => {
++      const height = heightOf(column.values[position] ?? 0);
++      if (height <= 0) return [];
++      y -= height;
++      const drawn = Math.max(0.4, height - gap);
++      return `<rect x="${x.toFixed(2)}" y="${(y + height - drawn).toFixed(2)}" width="${bar.toFixed(2)}" height="${drawn.toFixed(2)}" fill="${escape(paperColor(series))}"/>`;
++    });
++  });
++  const last = trend.columns.length - 1;
++  const names = [...new Set([0, Math.floor(last / 2), last])].flatMap((index) => {
++    const column = trend.columns[index];
++    if (column === undefined) return [];
++    const anchor =
++      last === 0 ? "middle" : index === 0 ? "start" : index === last ? "end" : "middle";
++    const x = anchor === "start" ? LEFT : anchor === "end" ? WIDTH : LEFT + slot * (index + 0.5);
++    const name = formatWorkPeriod(trend.period, column.start, column.end, locale);
++    return `<text x="${x.toFixed(1)}" y="${HEIGHT - 5}" text-anchor="${anchor}">${escape(name)}</text>`;
++  });
++  return `<svg viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${escape(title)}">${grid.join("")}${bars.join("")}${names.join("")}</svg>`;
++}
++
++const STYLE = `
++@page { size: A4; margin: 15mm 14mm 17mm; @bottom-left { content: "T3 Code"; font: 8pt "Segoe UI", system-ui, sans-serif; color: #5c5850; } @bottom-right { content: counter(page) " / " counter(pages); font: 8pt "Segoe UI", system-ui, sans-serif; color: #5c5850; } }
++* { box-sizing: border-box; }
++html { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
++body { margin: 0; background: #fff; color: #1f1e1c; font: 9.5pt/1.45 "Segoe UI", system-ui, sans-serif; }
++header { border-top: 4px solid #d97706; padding-top: 12px; }
++.brand { color: #954708; font-size: 8.5pt; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
++h1 { margin: 4px 0 2px; font-size: 21pt; line-height: 1.15; overflow-wrap: anywhere; }
++h2 { margin: 22px 0 8px; font-size: 12pt; break-after: avoid; }
++p { margin: 0; color: #5c5850; }
++.tiles { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 16px; }
++.tiles div { border-radius: 8px; background: #f6f4ef; border: 1px solid #d9d3c6; padding: 9px 10px; }
++.tiles span { display: block; color: #5c5850; font-size: 8pt; }
++.tiles b { display: block; margin-top: 2px; font-size: 13.5pt; font-weight: 600; }
++.chart { break-inside: avoid; }
++svg { display: block; width: 100%; }
++svg text { fill: #5c5850; font-size: 8.5px; }
++.legend { display: flex; flex-wrap: wrap; gap: 3px 16px; margin: 8px 0 0 ${((LEFT / WIDTH) * 100).toFixed(1)}%; padding: 0; list-style: none; font-size: 8.5pt; color: #5c5850; }
++.legend i { display: inline-block; width: 9px; height: 9px; margin-inline-end: 5px; border-radius: 2px; }
++.legend b { margin-inline-start: 4px; color: #1f1e1c; font-weight: 600; }
++table { width: 100%; border-collapse: collapse; font-size: 9pt; font-variant-numeric: tabular-nums; }
++thead { display: table-header-group; }
++th { padding: 5px 8px; background: #f6f4ef; border-bottom: 1.5px solid #d97706; color: #5c5850; font-size: 8pt; font-weight: 600; text-align: right; white-space: nowrap; }
++td { padding: 5px 8px; border-bottom: 1px solid #ece8df; text-align: right; white-space: nowrap; }
++th:first-child, td:first-child { text-align: left; white-space: normal; overflow-wrap: anywhere; }
++td small { color: #5c5850; }
++tr { break-inside: avoid; }
++tr.total td { border-bottom: 0; font-weight: 600; }
++.note { margin-top: 16px; font-size: 8pt; }
++`;
++
++function table(
++  head: ReadonlyArray<string>,
++  rows: ReadonlyArray<ReadonlyArray<string>>,
++  total?: ReadonlyArray<string>,
++) {
++  const cells = (row: ReadonlyArray<string>) => row.map((cell) => `<td>${cell}</td>`).join("");
++  return `<table><thead><tr>${head.map((name) => `<th scope="col">${escape(name)}</th>`).join("")}</tr></thead><tbody>${rows
++    .map((row) => `<tr>${cells(row)}</tr>`)
++    .join(
++      "",
++    )}${total === undefined ? "" : `<tr class="total">${cells(total)}</tr>`}</tbody></table>`;
++}
++
++/** A printable page in one light style. Everything is inline, and it runs no scripts. */
++export function usageReportHtml(args: {
++  readonly reports: ReadonlyArray<WorkUsageReport>;
++  readonly period: WorkUsagePeriod;
++  readonly timeZone: string;
++  readonly sinceDay: string;
++  readonly untilDay: string;
++  /** Null reports every project. */
++  readonly project: string | null;
++  readonly locale: string;
++  readonly labels: UsageReportLabels;
++  readonly fileName: string;
++}): string {
++  const { reports, period, locale, labels, project } = args;
++  const shared = {
++    reports,
++    period,
++    sinceDay: args.sinceDay,
++    untilDay: args.untilDay,
++    labels: { untitled: labels.untitled, other: labels.other },
++  };
++  const stack = project === null ? "project" : "provider";
++  const cost = buildTrend({ ...shared, metric: "cost", stack });
++  const tokens = buildTrend({ ...shared, metric: "tokens", stack });
++  const active = buildTrend({ ...shared, metric: "active", stack });
++  const agent = buildTrend({ ...shared, metric: "agent", stack });
++
++  const groups = reports.flatMap((report) => report.groups);
++  const sum = <T>(items: ReadonlyArray<T>, value: (item: T) => number) =>
++    items.reduce((total, item) => total + value(item), 0);
++  const totalCost = sum(groups, (group) => group.costUsd);
++  const totalTokens = sum(tokens.columns, (column) => column.total);
++  const totalActive = sum(reports, (report) => report.time?.activeSeconds ?? 0);
++  const totalAgent = sum(reports, (report) => report.time?.agentRuntimeSeconds ?? 0);
++  const savings = sum(
++    groups.flatMap((group) => group.models),
++    (model) => model.cacheSavingsUsd ?? 0,
++  );
++  const usd = (value: number) => escape(formatUsd(value, locale));
++  const tokenText = (value: number) => escape(formatTokens(value, locale));
++  const time = (seconds: number) => escape(formatWorkTime(seconds, locale));
++  const share = (value: number) =>
++    escape(formatPercent(totalCost === 0 ? 0 : value / totalCost, 1, locale));
++
++  const rows = new Map<
++    string,
++    { name: string; cost: number; tokens: number; active: number; agent: number; priced: boolean }
++  >();
++  for (const [index, report] of reports.entries()) {
++    for (const group of report.groups) {
++      const parts =
++        project === null
++          ? [
++              {
++                key: `${index}\0${group.id}`,
++                name: escape(group.title || labels.untitled),
++                group,
++                models: group.models,
++              },
++            ]
++          : group.models.map((model) => ({
++              key: `${model.provider}\0${model.model}`,
++              name: `${escape(model.model)} <small>${escape(PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(model.provider)] ?? model.provider)}</small>`,
++              group: null,
++              models: [model],
++            }));
++      for (const part of parts) {
++        const row = rows.get(part.key) ?? {
++          name: part.name,
++          cost: 0,
++          tokens: 0,
++          active: 0,
++          agent: 0,
++          priced: false,
++        };
++        row.cost += sum(part.models, (model) => model.costUsd);
++        row.tokens += sum(part.models, workUsageTokens);
++        row.active += part.group?.time?.activeSeconds ?? 0;
++        row.agent += part.group?.time?.agentRuntimeSeconds ?? 0;
++        row.priced ||=
++          part.models.length === 0 || part.models.some((model) => model.costSource !== "unpriced");
++        rows.set(part.key, row);
++      }
++    }
++  }
++  const ranked = [...rows.values()].toSorted((a, b) => b.cost - a.cost || b.tokens - a.tokens);
++  const costText = (row: { readonly cost: number; readonly priced: boolean }) =>
++    row.priced ? usd(row.cost) : `<small>${escape(labels.unpriced)}</small>`;
++  const breakdown =
++    project === null
++      ? `<h2>${escape(labels.projects)}</h2>${table(
++          [
++            labels.project,
++            labels.tokens,
++            labels.activeTime,
++            labels.agentRuntime,
++            labels.share,
++            labels.cost,
++          ],
++          ranked.map((row) => [
++            row.name,
++            tokenText(row.tokens),
++            time(row.active),
++            time(row.agent),
++            share(row.cost),
++            costText(row),
++          ]),
++          [
++            escape(labels.total),
++            tokenText(totalTokens),
++            time(totalActive),
++            time(totalAgent),
++            "",
++            usd(totalCost),
++          ],
++        )}`
++      : `<h2>${escape(labels.models)}</h2>${table(
++          [labels.model, labels.tokens, labels.share, labels.cost],
++          ranked.map((row) => [row.name, tokenText(row.tokens), share(row.cost), costText(row)]),
++          [escape(labels.total), tokenText(totalTokens), "", usd(totalCost)],
++        )}`;
++
++  const periods = cost.columns.flatMap((column, index) => {
++    const values = [tokens, active, agent].map((trend) => trend.columns[index]?.total ?? 0);
++    if (column.total === 0 && values.every((value) => value === 0)) return [];
++    const [tokenCount = 0, activeSeconds = 0, agentSeconds = 0] = values;
++    return [
++      [
++        escape(formatWorkPeriod(period, column.start, column.end, locale)),
++        tokenText(tokenCount),
++        time(activeSeconds),
++        time(agentSeconds),
++        usd(column.total),
++      ],
++    ];
++  });
++  // The first period can start before the window; "All time" starts long before any work.
++  const [firstDay = args.sinceDay] = [args.sinceDay, cost.columns[0]?.start ?? ""]
++    .toSorted()
++    .toReversed();
++  const days = formatWorkPeriod("week", firstDay, args.untilDay, locale);
++  const incomplete = groups.some(
++    (group) =>
++      group.partialTurns > 0 ||
++      group.unrecordedTurns > 0 ||
++      group.models.some((model) => model.costSource === "unpriced"),
++  );
++  const tiles = [
++    [labels.cost, usd(totalCost)],
++    [labels.tokens, tokenText(totalTokens)],
++    [labels.cacheSavings, usd(savings)],
++    [labels.activeTime, time(totalActive)],
++    [labels.agentRuntime, time(totalAgent)],
++  ];
++  const legend = cost.series.map(
++    (series) =>
++      `<li><i style="background:${escape(paperColor(series))}"></i>${escape(series.label)}<b>${usd(series.total)}</b></li>`,
++  );
++  // oxlint-disable-next-line t3code/no-untranslated-copy -- every label comes in translated
++  return `<!DOCTYPE html>
++<html lang="${escape(locale)}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><title>${escape(args.fileName)}</title><style>${STYLE}</style></head><body>
++<header><div class="brand">T3 Code</div><h1>${escape(labels.title)}: ${escape(project ?? labels.allProjects)}</h1><p>${escape(days)} · ${escape(labels.timeZone)} ${escape(args.timeZone)}</p></header>
++<div class="tiles">${tiles.map(([name = "", value = ""]) => `<div><span>${escape(name)}</span><b>${value}</b></div>`).join("")}</div>
++${cost.series.length === 0 ? "" : `<section class="chart"><h2>${escape(labels.costTrend)}</h2>${chartSvg(cost, labels.costTrend, locale)}<ul class="legend">${legend.join("")}</ul></section>`}
++${breakdown}
++<h2>${escape(labels.periods)}</h2>${table([labels.period, labels.tokens, labels.activeTime, labels.agentRuntime, labels.cost], periods)}
++<p class="note">${escape(labels.costNote)} ${escape(labels.scope)}${incomplete ? ` ${escape(labels.incomplete)}` : ""}</p>
++</body></html>`;
++}
 diff --git a/apps/web/src/components/usage/workPeriodFormat.ts b/apps/web/src/components/usage/workPeriodFormat.ts
 new file mode 100644
 index 0000000000..e586d1b7a7
@@ -11355,16 +12688,335 @@ index 0000000000..b9842823ad
 +    ? hours.format(wholeHours)
 +    : `${hours.format(wholeHours)} ${minutes.format(rest)}`;
 +}
+diff --git a/apps/web/src/components/usage/workTrends.ts b/apps/web/src/components/usage/workTrends.ts
+new file mode 100644
+index 0000000000..e0f4e38b85
+--- /dev/null
++++ b/apps/web/src/components/usage/workTrends.ts
+@@ -0,0 +1,313 @@
++import type { WorkTimeTotals, WorkUsagePeriod, WorkUsageReport } from "@t3tools/contracts";
++import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
++
++import { niceScale } from "./UsageProviderChart";
++import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
++import { formatWorkTime } from "./workTimeFormat";
++import { workUsageTokens } from "./WorkUsageModels";
++
++export type TrendMetric = "cost" | "tokens" | "active" | "agent";
++export type TrendStack = "project" | "provider";
++
++export interface TrendColor {
++  readonly light: string;
++  readonly dark: string;
++}
++
++/** Neighbours stay apart for colour-blind readers on Draft & Malt's light and dark surfaces. */
++const PROJECT_COLORS: ReadonlyArray<TrendColor> = [
++  { light: "#d97706", dark: "#d28e05" },
++  { light: "#257de0", dark: "#338ced" },
++  { light: "#00a383", dark: "#00a888" },
++  { light: "#6a4ce2", dark: "#9887ef" },
++  { light: "#d9508c", dark: "#e24d8b" },
++];
++const OTHER_COLOR: TrendColor = { light: "#a39c8f", dark: "#7a7265" };
++const OTHER_ID = "\0other";
++
++export interface TrendSeries {
++  readonly id: string;
++  readonly label: string;
++  /** A CSS value is a provider's own colour. */
++  readonly color: TrendColor | string;
++  readonly total: number;
++}
++
++export interface TrendColumn {
++  readonly start: string;
++  readonly end: string;
++  /** One value per series, in the same order. */
++  readonly values: ReadonlyArray<number>;
++  /** The bar's height. */
++  readonly stacked: number;
++  /** For time it can be less than the bar, because overlapping work counts once. */
++  readonly total: number;
++}
++
++export interface Trend {
++  readonly metric: TrendMetric;
++  readonly period: WorkUsagePeriod;
++  readonly series: ReadonlyArray<TrendSeries>;
++  readonly columns: ReadonlyArray<TrendColumn>;
++}
++
++export const isTimeMetric = (metric: TrendMetric) => metric === "active" || metric === "agent";
++
++export function formatTrendValue(metric: TrendMetric, value: number, locale: string): string {
++  if (metric === "cost") return formatUsd(value, locale);
++  if (metric === "tokens") return formatTokens(value, locale);
++  return formatWorkTime(value, locale);
++}
++
++/** Round axis steps in the unit the labels use: dollars, tokens, hours or minutes. */
++export function trendScale(trend: Trend): {
++  readonly max: number;
++  readonly ticks: readonly number[];
++} {
++  const peak = Math.max(0, ...trend.columns.map((column) => column.stacked));
++  if (!isTimeMetric(trend.metric)) return niceScale(peak, 4, trend.metric === "tokens" ? 1 : 0.01);
++  const unit = peak >= 4 * 3600 ? 3600 : 60;
++  const scale = niceScale(peak / unit, 4, 1);
++  return { max: scale.max * unit, ticks: scale.ticks.map((tick) => tick * unit) };
++}
++
++/** The splits worth drawing for a window; the first is where it starts. */
++export function trendPeriods(windowDays: number): ReadonlyArray<WorkUsagePeriod> {
++  if (windowDays <= 7) return ["day", "week"];
++  if (windowDays <= 31) return ["day", "week", "month"];
++  if (windowDays <= 92) return ["week", "day", "month"];
++  if (windowDays <= 366) return ["month", "week", "year"];
++  return ["month", "year"];
++}
++
++const DAY_MS = 86_400_000;
++const dayText = (ms: number) => new Date(ms).toISOString().slice(0, 10);
++
++/** The first day after the calendar period that holds `day`; weeks start on Monday. */
++function nextPeriod(day: string, period: WorkUsagePeriod): string {
++  const date = new Date(`${day}T00:00:00Z`);
++  const [year, month] = [date.getUTCFullYear(), date.getUTCMonth()];
++  switch (period) {
++    case "day":
++      return dayText(date.getTime() + DAY_MS);
++    case "week":
++      return dayText(date.getTime() + (7 - ((date.getUTCDay() + 6) % 7)) * DAY_MS);
++    case "month":
++      return dayText(Date.UTC(year, month + 1, 1));
++    case "year":
++      return dayText(Date.UTC(year + 1, 0, 1));
++  }
++}
++
++/** Every period from `first` to `last`, with the ends cut like the server cuts them. */
++export function periodsBetween(
++  first: string,
++  last: string,
++  period: WorkUsagePeriod,
++): ReadonlyArray<{ readonly start: string; readonly end: string }> {
++  const periods: Array<{ start: string; end: string }> = [];
++  for (let start = first; start <= last;) {
++    const next = nextPeriod(start, period);
++    const end = dayText(Date.parse(`${next}T00:00:00Z`) - DAY_MS);
++    periods.push({ start, end: end < last ? end : last });
++    start = next;
++  }
++  return periods;
++}
++
++const timeValue = (time: WorkTimeTotals | undefined, metric: TrendMetric) =>
++  (metric === "active" ? time?.activeSeconds : time?.agentRuntimeSeconds) ?? 0;
++
++/** One entry per project (or provider) and period, for one metric. */
++function* entries(
++  reports: ReadonlyArray<WorkUsageReport>,
++  metric: TrendMetric,
++  stack: TrendStack,
++): Generator<{ id: string; title: string; start: string; value: number }> {
++  for (const [index, report] of reports.entries()) {
++    for (const group of report.groups) {
++      const start = group.periodStart ?? "";
++      // Two computers can hold the same project id, and stay two projects as in the table.
++      const project = { id: `${index}\0${group.id}`, title: group.title, start };
++      if (isTimeMetric(metric)) {
++        yield { ...project, value: timeValue(group.time, metric) };
++        continue;
++      }
++      for (const model of group.models) {
++        const value = metric === "cost" ? model.costUsd : workUsageTokens(model);
++        yield stack === "project"
++          ? { ...project, value }
++          : { id: model.provider, title: model.provider, start, value };
++      }
++    }
++  }
++}
++
++function totalsById(rows: Iterable<{ readonly id: string; readonly value: number }>) {
++  const totals = new Map<string, number>();
++  for (const { id, value } of rows) totals.set(id, (totals.get(id) ?? 0) + value);
++  return totals;
++}
++
++const largest = (totals: ReadonlyMap<string, number>) =>
++  [...totals]
++    .filter(([, total]) => total > 0)
++    .toSorted((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
++    .slice(0, PROJECT_COLORS.length)
++    .map(([id]) => id);
++
++/** A project keeps the colour of its place by cost when the metric changes; newcomers fill gaps. */
++function projectSlots(shown: ReadonlyArray<string>, byCost: ReadonlyArray<string>) {
++  const slots = byCost.map((id) => (shown.includes(id) ? id : null));
++  for (const id of shown) {
++    if (slots.includes(id)) continue;
++    const free = slots.indexOf(null);
++    if (free === -1) slots.push(id);
++    else slots[free] = id;
++  }
++  return slots;
++}
++
++export function buildTrend(args: {
++  readonly reports: ReadonlyArray<WorkUsageReport>;
++  readonly metric: TrendMetric;
++  readonly stack: TrendStack;
++  readonly period: WorkUsagePeriod;
++  readonly sinceDay: string;
++  readonly untilDay: string;
++  readonly labels: { readonly untitled: string; readonly other: string };
++}): Trend {
++  const { reports, metric, period } = args;
++  // Turns do not say how their time splits over providers or models.
++  const stack = isTimeMetric(metric) ? "project" : args.stack;
++  const rows = [...entries(reports, metric, stack)];
++  const totals = totalsById(rows);
++  const titles = new Map(rows.map(({ id, title }) => [id, title]));
++
++  let series: TrendSeries[];
++  if (stack === "provider") {
++    const known = PROVIDER_ORDER.map((provider) => PROVIDER_PRESENTATION[provider]);
++    series = [
++      ...known.map(({ driverKind, label, color }) => ({ id: driverKind as string, label, color })),
++      ...[...totals.keys()]
++        .filter((id) => !known.some(({ driverKind }) => driverKind === id))
++        .map((id) => ({ id, label: id, color: OTHER_COLOR })),
++    ].flatMap((entry) => {
++      const total = totals.get(entry.id) ?? 0;
++      return total > 0 ? [{ ...entry, total }] : [];
++    });
++  } else {
++    const shown = largest(totals);
++    const slots = projectSlots(shown, largest(totalsById(entries(reports, "cost", "project"))));
++    series = slots.flatMap((id, slot) => {
++      const color = PROJECT_COLORS[slot];
++      return id === null || color === undefined
++        ? []
++        : [
++            {
++              id,
++              label: titles.get(id) || args.labels.untitled,
++              color,
++              total: totals.get(id) ?? 0,
++            },
++          ];
++    });
++    const rest = [...totals].reduce(
++      (sum, [id, value]) => (shown.includes(id) ? sum : sum + value),
++      0,
++    );
++    if (rest > 0) {
++      series.push({ id: OTHER_ID, label: args.labels.other, color: OTHER_COLOR, total: rest });
++    }
++  }
++
++  const indexOf = new Map(series.map(({ id }, index) => [id, index]));
++  const other = indexOf.get(OTHER_ID);
++  const byStart = new Map<string, number[]>();
++  for (const { id, start, value } of rows) {
++    const index = indexOf.get(id) ?? other;
++    if (index === undefined) continue;
++    const values = byStart.get(start) ?? series.map(() => 0);
++    values[index] = (values[index] ?? 0) + value;
++    byStart.set(start, values);
++  }
++
++  const starts = rows.map(({ start }) => start).toSorted();
++  // All time starts where the work does; other windows keep their empty start.
++  const long = Date.parse(args.untilDay) - Date.parse(args.sinceDay) > 366 * DAY_MS;
++  const first = long ? (starts[0] ?? args.untilDay) : args.sinceDay;
++  const columns = periodsBetween(first, args.untilDay, period).map(
++    ({ start, end }): TrendColumn => {
++      const values = byStart.get(start) ?? series.map(() => 0);
++      const stacked = values.reduce((sum, value) => sum + value, 0);
++      const once = reports.map((report) =>
++        report.periodTimes?.find(({ periodStart }) => periodStart === start),
++      );
++      return {
++        start,
++        end,
++        values,
++        stacked,
++        total: isTimeMetric(metric)
++          ? once.reduce((sum, entry) => sum + timeValue(entry?.time, metric), 0)
++          : stacked,
++      };
++    },
++  );
++  return { metric, period, series, columns };
++}
++
++export interface TrendInsights {
++  /** The project with the highest cost, or tokens when nothing is priced. */
++  readonly top: { readonly title: string; readonly share: number } | null;
++  /** Part of all input that came from the cache. */
++  readonly cacheHitRate: number | null;
++  /** Null when a server does not report it. */
++  readonly cacheSavingsUsd: number | null;
++  /** One value per period, oldest first. */
++  readonly savings: ReadonlyArray<number>;
++  readonly activeSeconds: number;
++  readonly agentRuntimeSeconds: number;
++}
++
++export function trendInsights(
++  reports: ReadonlyArray<WorkUsageReport>,
++  columns: ReadonlyArray<Pick<TrendColumn, "start">>,
++): TrendInsights {
++  const models = reports.flatMap((report) =>
++    report.groups.flatMap((group) =>
++      group.models.map((model) => ({ ...model, start: group.periodStart ?? "" })),
++    ),
++  );
++  const sum = (value: (model: (typeof models)[number]) => number) =>
++    models.reduce((total, model) => total + value(model), 0);
++  const metric = sum((model) => model.costUsd) > 0 ? "cost" : "tokens";
++  const rows = [...entries(reports, metric, "project")];
++  const totals = totalsById(rows);
++  const all = [...totals.values()].reduce((total, value) => total + value, 0);
++  const [topId] = largest(totals);
++  const cached = sum((model) => model.totals.cachedInputTokens);
++  const input =
++    cached + sum((model) => model.totals.uncachedInputTokens + model.totals.cacheCreationTokens);
++  const known = models.every((model) => model.cacheSavingsUsd !== undefined);
++  const savings = new Map<string, number>();
++  for (const { start, cacheSavingsUsd = 0 } of models) {
++    savings.set(start, (savings.get(start) ?? 0) + cacheSavingsUsd);
++  }
++  const time = (metricName: TrendMetric) =>
++    reports.reduce((total, report) => total + timeValue(report.time, metricName), 0);
++  return {
++    top:
++      topId === undefined
++        ? null
++        : {
++            title: rows.find(({ id }) => id === topId)?.title ?? "",
++            share: (totals.get(topId) ?? 0) / all,
++          },
++    cacheHitRate: input === 0 ? null : cached / input,
++    cacheSavingsUsd: known ? sum((model) => model.cacheSavingsUsd ?? 0) : null,
++    savings: columns.map(({ start }) => savings.get(start) ?? 0),
++    activeSeconds: time("active"),
++    agentRuntimeSeconds: time("agent"),
++  };
++}
 diff --git a/apps/web/src/components/usage/workUsageCsv.test.ts b/apps/web/src/components/usage/workUsageCsv.test.ts
 new file mode 100644
-index 0000000000..42046d61ec
+index 0000000000..05877abc10
 --- /dev/null
 +++ b/apps/web/src/components/usage/workUsageCsv.test.ts
 @@ -0,0 +1,90 @@
 +import { UsageDay, type WorkUsageGroup } from "@t3tools/contracts";
 +import { expect, it } from "vite-plus/test";
 +
-+import { workUsageCsv, workUsageCsvFilename } from "./workUsageCsv";
++import { workUsageCsv, workUsageFilename } from "./workUsageCsv";
 +
 +const model = (name: string, costUsd: number): WorkUsageGroup["models"][number] => ({
 +  provider: "claudeAgent",
@@ -11446,17 +13098,17 @@ index 0000000000..42046d61ec
 +});
 +
 +it("names the file after the project, period and days", () => {
-+  expect(workUsageCsvFilename([group("", [])], "month", "../My App!")).toBe(
++  expect(workUsageFilename([group("", [])], "month", "../My App!", "csv")).toBe(
 +    "usage_my-app_by-month_2026-12-01_2026-12-24.csv",
 +  );
-+  expect(workUsageCsvFilename([], "day", null)).toBe("usage_all-projects_by-day.csv");
++  expect(workUsageFilename([], "day", null, "csv")).toBe("usage_all-projects_by-day.csv");
 +});
 diff --git a/apps/web/src/components/usage/workUsageCsv.ts b/apps/web/src/components/usage/workUsageCsv.ts
 new file mode 100644
-index 0000000000..0203ed603d
+index 0000000000..238b263933
 --- /dev/null
 +++ b/apps/web/src/components/usage/workUsageCsv.ts
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,132 @@
 +import {
 +  PROVIDER_DISPLAY_NAMES,
 +  ProviderDriverKind,
@@ -11567,11 +13219,12 @@ index 0000000000..0203ed603d
 +  return `\uFEFF${lines.join("\r\n")}\r\n`;
 +}
 +
-+export function workUsageCsvFilename(
++export function workUsageFilename(
 +  groups: ReadonlyArray<WorkUsageGroup>,
 +  period: WorkUsagePeriod,
 +  /** Null names a file for every project. */
 +  project: string | null,
++  extension: "csv" | "xlsx" | "pdf",
 +): string {
 +  const days = groups.flatMap((group) => [group.periodStart ?? [], group.periodEnd ?? []].flat());
 +  const name =
@@ -11586,8 +13239,201 @@ index 0000000000..0203ed603d
 +  return ["usage", name, `by-${period}`, sorted[0], sorted.at(-1)]
 +    .filter((part) => part !== undefined)
 +    .join("_")
-+    .concat(".csv");
++    .concat(`.${extension}`);
 +}
+diff --git a/apps/web/src/components/usage/workUsageReports.test.ts b/apps/web/src/components/usage/workUsageReports.test.ts
+new file mode 100644
+index 0000000000..438075964b
+--- /dev/null
++++ b/apps/web/src/components/usage/workUsageReports.test.ts
+@@ -0,0 +1,187 @@
++import { UsageDay, type WorkUsageGroup, type WorkUsageReport } from "@t3tools/contracts";
++import JSZip from "jszip";
++import { describe, expect, it } from "vite-plus/test";
++
++import { usageReportHtml, type UsageReportLabels } from "./usageReportHtml";
++import { buildTrend, periodsBetween, trendInsights } from "./workTrends";
++import { workUsageSheets, workUsageXlsx } from "./workUsageXlsx";
++
++const model = (
++  name: string,
++  costUsd: number,
++  provider = "claudeAgent",
++): WorkUsageGroup["models"][number] => ({
++  provider,
++  model: name,
++  turns: 2,
++  totals: {
++    uncachedInputTokens: 1000,
++    cachedInputTokens: 3000,
++    cacheCreationTokens: 0,
++    outputTokens: 500,
++    reasoningTokens: 5,
++  },
++  costUsd,
++  costSource: costUsd === 0 ? "unpriced" : "modelPriced",
++  cacheSavingsUsd: costUsd * 2,
++});
++const group = (
++  title: string,
++  start: string,
++  models: WorkUsageGroup["models"],
++  minutes = 60,
++): WorkUsageGroup => ({
++  id: title,
++  title,
++  periodStart: UsageDay.make(start),
++  periodEnd: UsageDay.make(start),
++  lastActivityAt: null,
++  models,
++  costUsd: models.reduce((sum, { costUsd }) => sum + costUsd, 0),
++  partialTurns: 0,
++  unrecordedTurns: 0,
++  time: { activeSeconds: minutes * 60, agentRuntimeSeconds: minutes * 120, spanSeconds: 0 },
++});
++/** Two projects ran at the same time on the 2nd, so the day's total is 1 hour, not 2. */
++const report = (groups: ReadonlyArray<WorkUsageGroup>): WorkUsageReport => ({
++  readAt: "2026-12-03T10:00:00.000Z",
++  groups,
++  pricing: { status: "fresh", source: "test", fetchedAt: null, knownModels: 1 },
++  time: { activeSeconds: 3600, agentRuntimeSeconds: 7200, spanSeconds: 0 },
++  periodTimes: [
++    {
++      periodStart: UsageDay.make("2026-12-02"),
++      time: { activeSeconds: 3600, agentRuntimeSeconds: 7200, spanSeconds: 0 },
++    },
++  ],
++});
++const evil = '=1+1 <script>"&_x0041_\u0001';
++const reports = [
++  report([group("Web", "2026-12-02", [model("a", 3)]), group(evil, "2026-12-02", [model("b", 1)])]),
++];
++const window = { period: "day", sinceDay: "2026-12-01", untilDay: "2026-12-03" } as const;
++const labels = { untitled: "Untitled", other: "Other" };
++
++describe("buildTrend", () => {
++  it("keeps empty periods and counts overlapping time once in the total", () => {
++    const trend = buildTrend({ ...window, reports, metric: "active", stack: "project", labels });
++    expect(trend.columns.map(({ start, stacked, total }) => [start, stacked, total])).toEqual([
++      ["2026-12-01", 0, 0],
++      ["2026-12-02", 7200, 3600],
++      ["2026-12-03", 0, 0],
++    ]);
++  });
++
++  it("folds projects past the top five into Other and keeps colours across metrics", () => {
++    const many = [
++      report(
++        [7, 6, 5, 4, 3, 2, 1].map((cost) =>
++          group(`P${cost}`, "2026-12-02", [model("a", cost)], cost === 6 ? 900 : 10),
++        ),
++      ),
++    ];
++    const trend = (metric: "cost" | "active") =>
++      buildTrend({ ...window, reports: many, metric, stack: "project", labels });
++    const cost = trend("cost");
++    expect(cost.series.map(({ label, total }) => [label, total])).toEqual([
++      ["P7", 7],
++      ["P6", 6],
++      ["P5", 5],
++      ["P4", 4],
++      ["P3", 3],
++      ["Other", 3],
++    ]);
++    const colorOf = (series: typeof cost.series) => series.find(({ id }) => id === "0\0P6")?.color;
++    expect(colorOf(trend("active").series)).toEqual(colorOf(cost.series));
++  });
++
++  it("stacks by provider", () => {
++    const mixed = [report([group("Web", "2026-12-02", [model("a", 3), model("g", 1, "codex")])])];
++    const trend = buildTrend({
++      ...window,
++      reports: mixed,
++      metric: "cost",
++      stack: "provider",
++      labels,
++    });
++    expect(trend.series.map(({ id, total }) => [id, total]).toSorted()).toEqual([
++      ["claudeAgent", 3],
++      ["codex", 1],
++    ]);
++  });
++
++  it("cuts weeks like the server: Monday to Sunday, ends cut to the window", () => {
++    expect(periodsBetween("2026-12-02", "2026-12-15", "week")).toEqual([
++      { start: "2026-12-02", end: "2026-12-06" },
++      { start: "2026-12-07", end: "2026-12-13" },
++      { start: "2026-12-14", end: "2026-12-15" },
++    ]);
++  });
++
++  it("works out the insights", () => {
++    expect(trendInsights(reports, [{ start: "2026-12-02" }])).toMatchObject({
++      top: { title: "Web", share: 0.75 },
++      cacheHitRate: 0.75,
++      cacheSavingsUsd: 8,
++      savings: [8],
++      activeSeconds: 3600,
++    });
++  });
++});
++
++const exported = {
++  ...window,
++  timeZone: "Asia/Singapore",
++  project: null,
++  untitledProject: "Untitled",
++};
++
++describe("workUsageXlsx", () => {
++  it("writes real numbers and dates, and names only as text", async () => {
++    const file = await workUsageXlsx(reports, exported);
++    const zip = await JSZip.loadAsync(await file.arrayBuffer());
++    const read = async (path: string) => (await zip.file(path)?.async("string")) ?? "";
++    expect(await read("xl/workbook.xml")).toContain('name="Cost &amp; Tokens by Model"');
++    const cost = await read("xl/worksheets/sheet2.xml");
++    // 2026-12-02 as an Excel day number, with a date format.
++    expect(cost).toContain('<c r="A2" s="3"><v>46358</v></c>');
++    expect(cost).toContain('<c r="M2" s="5"><v>3</v></c>');
++    expect(cost).toContain('t="inlineStr"');
++    expect(cost).toContain("=1+1 &lt;script&gt;&quot;&amp;_x005F_x0041_<");
++    expect(cost).not.toContain("<f>");
++    for (const path of Object.keys(zip.files).filter((name) => /\.(xml|rels)$/u.test(name))) {
++      const page = await read(path);
++      expect(page).not.toMatch(/[\u0000-\u0008]/u);
++    }
++  });
++
++  it("counts overlapping time once in the summary and leaves unpriced cost blank", () => {
++    const [summary, cost] = workUsageSheets(
++      [report([group("Web", "2026-12-02", [model("a", 0)])])],
++      exported,
++    );
++    const active = summary?.rows.find(([cell]) => cell?.value === "Active time (h:mm)");
++    expect(active?.[1]?.value).toBeCloseTo(1 / 24, 10);
++    expect(cost?.rows[1]?.[12]?.value).toBeUndefined();
++    expect(cost?.rows[1]?.[14]?.value).toBe("unpriced");
++  });
++});
++
++describe("usageReportHtml", () => {
++  const text = new Proxy({}, { get: (_, key) => `[${String(key)}]` }) as UsageReportLabels;
++  const page = (project: string | null) =>
++    usageReportHtml({ ...exported, project, reports, locale: "en", labels: text, fileName: evil });
++
++  it("escapes names and holds nothing that loads or runs", () => {
++    for (const html of [page(null), page(evil)]) {
++      expect(html).not.toContain("<script");
++      expect(html).toContain("&lt;script&gt;");
++      expect(html).not.toMatch(/\b(?:src|href)=|url\(|var\(/u);
++      expect(html).toContain("default-src 'none'");
++    }
++  });
++
++  it("totals each project, with overlapping time once", () => {
++    expect(page(null)).toMatch(/<tr class="total"><td>\[total\]<\/td>.*1h.*2h.*\$4\.00/u);
++  });
++});
 diff --git a/apps/web/src/components/usage/workUsageSort.test.ts b/apps/web/src/components/usage/workUsageSort.test.ts
 new file mode 100644
 index 0000000000..c383fdb802
@@ -11695,6 +13541,343 @@ index 0000000000..d332b0800d
 +      return missingLast((group) => group.title.trim() || null, names.compare);
 +    }
 +  }
++}
+diff --git a/apps/web/src/components/usage/workUsageXlsx.ts b/apps/web/src/components/usage/workUsageXlsx.ts
+new file mode 100644
+index 0000000000..c9d31d2b02
+--- /dev/null
++++ b/apps/web/src/components/usage/workUsageXlsx.ts
+@@ -0,0 +1,331 @@
++import {
++  PROVIDER_DISPLAY_NAMES,
++  ProviderDriverKind,
++  type WorkUsageGroup,
++  type WorkUsagePeriod,
++  type WorkUsageReport,
++} from "@t3tools/contracts";
++
++import { workUsageTokens } from "./WorkUsageModels";
++
++/** Positions in `cellXfs` below. */
++const STYLE = {
++  text: 0,
++  title: 1,
++  header: 2,
++  date: 3,
++  integer: 4,
++  usd: 5,
++  duration: 6,
++  decimal: 7,
++  percent: 8,
++  label: 9,
++} as const;
++interface Cell {
++  readonly value: string | number | undefined;
++  readonly style?: keyof typeof STYLE;
++}
++
++const styles = `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="4"><numFmt numFmtId="164" formatCode="yyyy\\-mm\\-dd"/><numFmt numFmtId="165" formatCode="&quot;$&quot;#,##0.00"/><numFmt numFmtId="166" formatCode="[h]:mm"/><numFmt numFmtId="167" formatCode="0.0%"/></numFmts><fonts count="4"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="16"/><color rgb="FF954708"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFBF2"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF954708"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="10">${[
++  [0, 0, 0],
++  [0, 1, 0],
++  [0, 2, 2],
++  [164, 0, 0],
++  [3, 0, 0],
++  [165, 0, 0],
++  [166, 0, 0],
++  [2, 0, 0],
++  [167, 0, 0],
++  [0, 3, 0],
++]
++  .map(
++    ([format, font, fill]) =>
++      `<xf numFmtId="${format}" fontId="${font}" fillId="${fill}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1"/>`,
++  )
++  .join("")}</cellXfs></styleSheet>`;
++
++/** Text for XML. Excel also reads `_x0041_` as a character code, so a literal one is escaped. */
++function xmlText(value: string): string {
++  return value
++    .slice(0, 32_000)
++    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/gu, "")
++    .replace(/[\ud800-\udfff]/gu, "")
++    .replace(/_(?=x[0-9a-f]{4}_)/giu, "_x005F_")
++    .replaceAll("&", "&amp;")
++    .replaceAll("<", "&lt;")
++    .replaceAll(">", "&gt;")
++    .replaceAll('"', "&quot;");
++}
++
++const columnName = (index: number): string =>
++  (index >= 26 ? columnName(Math.floor(index / 26) - 1) : "") +
++  String.fromCharCode(65 + (index % 26));
++
++interface Sheet {
++  readonly name: string;
++  readonly widths: ReadonlyArray<number>;
++  readonly rows: ReadonlyArray<ReadonlyArray<Cell>>;
++  /** Row 1 is a header that stays in view, with a filter on every column. */
++  readonly table: boolean;
++}
++
++function sheetXml(sheet: Sheet): string {
++  const rows = sheet.rows.map((cells, row) => {
++    const xml = cells.map(({ value, style = "text" }, column) => {
++      if (value === undefined) return "";
++      const at = `r="${columnName(column)}${row + 1}" s="${STYLE[style]}"`;
++      // An inline string is always text to Excel, so a name like `=1+1` can never run.
++      return typeof value === "number"
++        ? `<c ${at}><v>${value}</v></c>`
++        : `<c ${at} t="inlineStr"><is><t xml:space="preserve">${xmlText(value)}</t></is></c>`;
++    });
++    return `<row r="${row + 1}">${xml.join("")}</row>`;
++  });
++  const widths = sheet.widths.map(
++    (width, index) =>
++      `<col min="${index + 1}" max="${index + 1}" width="${width}" customWidth="1"/>`,
++  );
++  const view = sheet.table
++    ? `<sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView>`
++    : `<sheetView workbookViewId="0" showGridLines="0"/>`;
++  const filter = sheet.table
++    ? `<autoFilter ref="A1:${columnName(sheet.widths.length - 1)}${sheet.rows.length}"/>`
++    : "";
++  return `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetViews>${view}</sheetViews><cols>${widths.join("")}</cols><sheetData>${rows.join("")}</sheetData>${filter}</worksheet>`;
++}
++
++/** Excel counts days from 1899-12-30. */
++const dateCell = (day: string | undefined): Cell => ({
++  value: day === undefined ? undefined : Date.parse(`${day}T00:00:00Z`) / 86_400_000 + 25_569,
++  style: "date",
++});
++/** Whole minutes, because Excel would cut the seconds off where the app rounds them. */
++const durationCell = (seconds: number): Cell => ({
++  value: Math.round(seconds / 60) / 1440,
++  style: "duration",
++});
++const hoursCell = (seconds: number): Cell => ({ value: seconds / 3600, style: "decimal" });
++const count = (value: number): Cell => ({ value, style: "integer" });
++const usd = (value: number): Cell => ({ value, style: "usd" });
++const header = (...names: string[]): Cell[] =>
++  names.map((value): Cell => ({ value, style: "header" }));
++
++export interface WorkUsageXlsxOptions {
++  readonly period: WorkUsagePeriod;
++  readonly timeZone: string;
++  readonly sinceDay: string;
++  readonly untilDay: string;
++  /** Null exports every project. */
++  readonly project: string | null;
++  readonly untitledProject: string;
++}
++
++export function workUsageSheets(
++  reports: ReadonlyArray<WorkUsageReport>,
++  options: WorkUsageXlsxOptions,
++): ReadonlyArray<Sheet> {
++  const groups = reports.flatMap((report) => report.groups);
++  const nameOf = (group: WorkUsageGroup) => group.title || options.untitledProject;
++  const sum = <T>(items: ReadonlyArray<T>, value: (item: T) => number) =>
++    items.reduce((total, item) => total + value(item), 0);
++  const models = groups.flatMap((group) => group.models);
++  const costUsd = sum(groups, (group) => group.costUsd);
++
++  const projects = new Map<string, WorkUsageGroup[]>();
++  for (const [index, report] of reports.entries()) {
++    for (const group of report.groups) {
++      const key = `${index}\0${group.id}`;
++      projects.set(key, [...(projects.get(key) ?? []), group]);
++    }
++  }
++  const label = (value: string): Cell => ({ value, style: "label" });
++  const starts = groups.flatMap((group) => group.periodStart ?? []).toSorted();
++  // All time reaches back before any work; show where the work starts instead.
++  const from =
++    Date.parse(options.untilDay) - Date.parse(options.sinceDay) > 366 * 86_400_000
++      ? (starts[0] ?? options.sinceDay)
++      : options.sinceDay;
++
++  const summary: Cell[][] = [
++    [{ value: "T3 Code usage", style: "title" }],
++    [label("Project"), { value: options.project ?? "All projects" }],
++    [label("From"), dateCell(from)],
++    [label("To"), dateCell(options.untilDay)],
++    [label("Split by"), { value: options.period }],
++    [label("Time zone"), { value: options.timeZone }],
++    [],
++    [label("Cost (API estimate)"), usd(costUsd)],
++    [label("Tokens"), count(sum(models, workUsageTokens))],
++    [label("Saved by cache"), usd(sum(models, (model) => model.cacheSavingsUsd ?? 0))],
++    [label("Active time (h:mm)"), durationCell(sum(reports, (r) => r.time?.activeSeconds ?? 0))],
++    [
++      label("Agent runtime (h:mm)"),
++      durationCell(sum(reports, (r) => r.time?.agentRuntimeSeconds ?? 0)),
++    ],
++    [label("Turns with incomplete tokens"), count(sum(groups, (group) => group.partialTurns))],
++    [label("Turns without tokens"), count(sum(groups, (group) => group.unrecordedTurns))],
++    [],
++    [
++      {
++        value:
++          "Counts only work run in T3 Code threads. Time on several projects at once counts once in the totals above.",
++      },
++    ],
++    [],
++    header("Project", "Cost", "Share of cost", "Tokens", "Active time", "Agent runtime"),
++    ...[...projects.values()]
++      .map((entries) => ({ entries, cost: sum(entries, (group) => group.costUsd) }))
++      .toSorted((a, b) => b.cost - a.cost)
++      .map(({ entries, cost }): Cell[] => [
++        { value: entries[0] === undefined ? "" : nameOf(entries[0]) },
++        usd(cost),
++        { value: costUsd === 0 ? 0 : cost / costUsd, style: "percent" },
++        count(
++          sum(
++            entries.flatMap((group) => group.models),
++            workUsageTokens,
++          ),
++        ),
++        durationCell(sum(entries, (group) => group.time?.activeSeconds ?? 0)),
++        durationCell(sum(entries, (group) => group.time?.agentRuntimeSeconds ?? 0)),
++      ]),
++  ];
++
++  const cost: Cell[][] = [
++    header(
++      "Period start",
++      "Period end",
++      "Project",
++      "Provider",
++      "Model",
++      "Turns",
++      "Uncached input",
++      "Cache read",
++      "Cache write",
++      "Output",
++      "Reasoning (in output)",
++      "Total tokens",
++      "Cost (USD)",
++      "Saved by cache (USD)",
++      "Price source",
++    ),
++    ...groups.flatMap((group) =>
++      group.models.map((model): Cell[] => [
++        dateCell(group.periodStart),
++        dateCell(group.periodEnd),
++        { value: nameOf(group) },
++        {
++          value: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make(model.provider)] ?? model.provider,
++        },
++        { value: model.model },
++        count(model.turns),
++        count(model.totals.uncachedInputTokens),
++        count(model.totals.cachedInputTokens),
++        count(model.totals.cacheCreationTokens),
++        count(model.totals.outputTokens),
++        count(model.totals.reasoningTokens),
++        count(workUsageTokens(model)),
++        // Blank, not 0: the model has no known price.
++        model.costSource === "unpriced" ? { value: undefined } : usd(model.costUsd),
++        model.costSource === "unpriced" || model.cacheSavingsUsd === undefined
++          ? { value: undefined }
++          : usd(model.cacheSavingsUsd),
++        { value: model.costSource },
++      ]),
++    ),
++  ];
++
++  const time: Cell[][] = [
++    header(
++      "Period start",
++      "Period end",
++      "Project",
++      "Active time (h:mm)",
++      "Active hours",
++      "Agent runtime (h:mm)",
++      "Agent hours",
++    ),
++    ...groups.map((group): Cell[] => {
++      const active = group.time?.activeSeconds ?? 0;
++      const agent = group.time?.agentRuntimeSeconds ?? 0;
++      return [
++        dateCell(group.periodStart),
++        dateCell(group.periodEnd),
++        { value: nameOf(group) },
++        durationCell(active),
++        hoursCell(active),
++        durationCell(agent),
++        hoursCell(agent),
++      ];
++    }),
++  ];
++
++  return [
++    { name: "Summary", widths: [32, 16, 14, 16, 14, 16], rows: summary, table: false },
++    {
++      name: "Cost & Tokens by Model",
++      widths: [13, 13, 30, 16, 28, 8, 16, 16, 14, 14, 22, 16, 13, 22, 16],
++      rows: cost,
++      table: true,
++    },
++    { name: "Time Worked", widths: [13, 13, 30, 20, 14, 22, 13], rows: time, table: true },
++  ];
++}
++
++const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
++const PACKAGE = "http://schemas.openxmlformats.org/package/2006";
++const OFFICE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
++const PART = "application/vnd.openxmlformats-officedocument.spreadsheetml";
++
++/** An Excel workbook with real numbers and dates. jszip loads only when someone exports. */
++export async function workUsageXlsx(
++  reports: ReadonlyArray<WorkUsageReport>,
++  options: WorkUsageXlsxOptions,
++): Promise<Blob> {
++  const { default: JSZip } = await import("jszip");
++  const sheets = workUsageSheets(reports, options);
++  const relation = (id: number, type: string, target: string) =>
++    `<Relationship Id="rId${id}" Type="${OFFICE}/${type}" Target="${target}"/>`;
++  const relations = (items: ReadonlyArray<string>) =>
++    `${XML}<Relationships xmlns="${PACKAGE}/relationships">${items.join("")}</Relationships>`;
++  const zip = new JSZip();
++  // Excel's own files list no folders.
++  const add = (path: string, xml: string) => zip.file(path, xml, { createFolders: false });
++  add(
++    "[Content_Types].xml",
++    `${XML}<Types xmlns="${PACKAGE}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="${PART}.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${PART}.styles+xml"/>${sheets
++      .map(
++        (_, index) =>
++          `<Override PartName="/xl/worksheets/sheet${index + 1}.xml" ContentType="${PART}.worksheet+xml"/>`,
++      )
++      .join("")}</Types>`,
++  );
++  add("_rels/.rels", relations([relation(1, "officeDocument", "xl/workbook.xml")]));
++  add(
++    "xl/workbook.xml",
++    `${XML}<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${OFFICE}"><sheets>${sheets
++      .map(
++        ({ name }, index) =>
++          `<sheet name="${xmlText(name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`,
++      )
++      .join("")}</sheets></workbook>`,
++  );
++  add(
++    "xl/_rels/workbook.xml.rels",
++    relations([
++      ...sheets.map((_, index) =>
++        relation(index + 1, "worksheet", `worksheets/sheet${index + 1}.xml`),
++      ),
++      relation(sheets.length + 1, "styles", "styles.xml"),
++    ]),
++  );
++  add("xl/styles.xml", XML + styles);
++  for (const [index, sheet] of sheets.entries()) {
++    add(`xl/worksheets/sheet${index + 1}.xml`, XML + sheetXml(sheet));
++  }
++  return zip.generateAsync({
++    type: "blob",
++    compression: "DEFLATE",
++    mimeType: `${PART}.sheet`,
++  });
 +}
 diff --git a/apps/web/src/components/workflows/WorkflowRunProgress.tsx b/apps/web/src/components/workflows/WorkflowRunProgress.tsx
 index 92ff5c1058..9f45ff4a7e 100644
@@ -13031,7 +15214,7 @@ index 59a6182034..be27cb958d 100644
  const textEncoder = new TextEncoder();
  
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 7d4ec66479..356771cee4 100644
+index 7d4ec66479..b751794414 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -302,34 +302,6 @@ export interface DesktopUpdateState {
@@ -13098,8 +15281,17 @@ index 7d4ec66479..356771cee4 100644
  }
  
  export interface DesktopPreviewFindResultEvent {
+@@ -1288,6 +1249,8 @@ export interface DesktopBridge {
+   readMedia: (url: string) => Promise<DesktopMediaRead | null>;
+   /** Writes a PNG from the main process; the renderer's clipboard rejects writes while the window is unfocused. */
+   writeClipboardPng: (png: Uint8Array) => Promise<void>;
++  /** Prints a self-contained page in a hidden window with no scripts and no network. Absent in older apps. */
++  printReportToPdf?: (html: string) => Promise<Uint8Array>;
+   openSystemSettings: (pane: SystemSettingsPane) => Promise<boolean>;
+   checkSystemPermission: (pane: SystemSettingsPane) => Promise<boolean>;
+   probeRemoteEditors: () => Promise<readonly EditorId[]>;
 diff --git a/packages/contracts/src/usage.ts b/packages/contracts/src/usage.ts
-index a1c3c0ba47..fe3c3fb43c 100644
+index a1c3c0ba47..81795f4c40 100644
 --- a/packages/contracts/src/usage.ts
 +++ b/packages/contracts/src/usage.ts
 @@ -4,6 +4,7 @@ import {
@@ -13143,7 +15335,12 @@ index a1c3c0ba47..fe3c3fb43c 100644
  });
  export type WorkUsageInput = typeof WorkUsageInput.Type;
  
-@@ -216,6 +228,18 @@ export const WorkUsageModel = Schema.Struct({
+@@ -213,9 +225,29 @@ export const WorkUsageModel = Schema.Struct({
+   totals: UsageTokenTotals,
+   costUsd: Schema.Number,
+   costSource: UsageCostSource,
++  /** What cache reads saved against the full input price. Absent from older servers. */
++  cacheSavingsUsd: Schema.optional(Schema.Number),
  });
  export type WorkUsageModel = typeof WorkUsageModel.Type;
  
@@ -13159,10 +15356,16 @@ index a1c3c0ba47..fe3c3fb43c 100644
 +});
 +export type WorkTimeTotals = typeof WorkTimeTotals.Type;
 +
++export const WorkUsagePeriodTime = Schema.Struct({
++  periodStart: UsageDay,
++  time: WorkTimeTotals,
++});
++export type WorkUsagePeriodTime = typeof WorkUsagePeriodTime.Type;
++
  export const WorkUsageGroup = Schema.Struct({
    id: TrimmedNonEmptyString,
    title: Schema.String,
-@@ -227,6 +251,13 @@ export const WorkUsageGroup = Schema.Struct({
+@@ -227,6 +259,13 @@ export const WorkUsageGroup = Schema.Struct({
    partialTurns: NonNegativeInt,
    /** Turns with no token counts at all. */
    unrecordedTurns: NonNegativeInt,
@@ -13176,12 +15379,14 @@ index a1c3c0ba47..fe3c3fb43c 100644
  });
  export type WorkUsageGroup = typeof WorkUsageGroup.Type;
  
-@@ -234,6 +265,10 @@ export const WorkUsageReport = Schema.Struct({
+@@ -234,6 +273,12 @@ export const WorkUsageReport = Schema.Struct({
    readAt: Schema.String,
    groups: ForwardCompatibleArray(WorkUsageGroup),
    pricing: UsagePricing,
 +  /** Absent from older servers. Unions the groups, so it can be less than their sum. */
 +  time: Schema.optional(WorkTimeTotals),
++  /** With `period`: time per period, where work on several projects at once counts once. */
++  periodTimes: Schema.optional(Schema.Array(WorkUsagePeriodTime)),
 +  /** All questions in the window, when `limit` cut the list. */
 +  totalGroups: Schema.optional(NonNegativeInt),
  });
