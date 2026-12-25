@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.10.0 (2026-12-25)
+
+### Added
+- **Send messages to Gemini with one click.** Every user and assistant message footer now has a four-point Gemini star button (hidden whenever **Show Gemini App** is off). Clicking it opens the Gemini panel if needed, fills the message into Gemini's box, checks that all the text arrived, and focuses it so you can review and send. If Gemini cannot be filled or cuts off the text, the full message is copied to your clipboard instead.
+- **Image attachments and file download notices.** Image attachments on a message paste directly into Gemini and wait until upload finishes without touching your Windows clipboard. Videos, PDFs and other files keep the text filled and show a short notice with a **Download** button for each file so you can add them by hand.
+- **One Gemini chat or Notebook per thread.** Threads bind to their own Gemini chat or Notebook (including `/u/<n>/` account links). Use the Gemini header `...` menu for **Link this chat**, **Link this Notebook**, **Open linked chat** and **Unlink**. Sending from a Notebook follows its first chat redirect automatically, stale links clear only when you are surely signed in, and deleting a thread clears its saved link.
+- **Built-in send guards.** Brew & Build never overwrites an existing draft in Gemini (**Append**, **Copy** or **Cancel**), stops on a chat mismatch when Gemini holds another thread's chat, checks outgoing text for common secret patterns before filling (naming only the type found), and waits while Gemini is replying or another send is running.
+- **Optional auto-send.** Hold `Shift+Click` on the star button, or turn on **Auto-send messages to Gemini** in **Settings > Browser > Gemini App** (off by default), to submit plain text automatically in a matched idle chat. Auto-send always drops back to fill and focus for attachments, drafts, chat mismatches or secret warnings.
+
 ## 1.9.1 (2026-12-24)
 
 ### Added
