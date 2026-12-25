@@ -10847,10 +10847,10 @@ index 0000000000..d0061cb9ae
 +}
 diff --git a/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
 new file mode 100644
-index 0000000000..17707dfbc3
+index 0000000000..74d98c647c
 --- /dev/null
 +++ b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
-@@ -0,0 +1,901 @@
+@@ -0,0 +1,1134 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The panel, store and page host are real; only the desktop app's bridge is replaced.
 +import "~/index.css";
 +
@@ -10870,7 +10870,8 @@ index 0000000000..17707dfbc3
 +import { resolveGeminiDialog } from "./geminiDialogStore";
 +import { getGeminiThreadLink, useGeminiLinksStore } from "./geminiLinks";
 +import type { GeminiPageState } from "./geminiPageProbe";
-+import { stopReplyingWatch, useGeminiSendStore } from "./geminiSend";
++import { SPARE_IDLE_MS, SPARE_OFF_SCREEN_MS } from "./geminiPool";
++import { useGeminiSendStore } from "./geminiSend";
 +import { setGeminiSetting } from "./geminiSettings";
 +import { resetGeminiThreadFollow } from "./geminiThreadFollow";
 +import { GEMINI_HOME, type GeminiWebviewElement } from "./geminiWebview";
@@ -11118,6 +11119,16 @@ index 0000000000..17707dfbc3
 +  return { webview, ...fake };
 +}
 +
++/** A page the app opened by itself, at the address it asked for. */
++async function openedPage(index: number, initial?: SimulatedGeminiPageInit) {
++  await expect.poll(() => webviews().length).toBeGreaterThan(index);
++  const webview = webviews()[index]!;
++  return {
++    webview,
++    ...attachFakeGemini(webview, { url: webview.getAttribute("src")!, ...initial }),
++  };
++}
++
 +const shown = (webview: HTMLElement) => getComputedStyle(webview).visibility === "visible";
 +
 +function resetGeminiState(): Disposable {
@@ -11132,10 +11143,9 @@ index 0000000000..17707dfbc3
 +    useGeminiLinksStore.setState({
 +      linksByThreadKey: {},
 +      openedByThreadKey: {},
-+      pendingPromotion: null,
++      pendingByPage: {},
 +    });
-+    useGeminiSendStore.setState({ phase: "idle", geminiReplying: false });
-+    stopReplyingWatch();
++    useGeminiSendStore.setState({ phase: "idle", threadKey: null });
 +    resetGeminiThreadFollow();
 +    resolveGeminiDialog(null);
 +  };
@@ -11359,8 +11369,24 @@ index 0000000000..17707dfbc3
 +
 +  await expect.element(page.getByText("Gemini is showing another thread's chat")).toBeVisible();
 +  await page.getByRole("button", { name: "Start a new chat" }).click();
-+  await expect.poll(() => sim.url).toBe(GEMINI_HOME);
-+  await expect.poll(() => sim.text).toBe("From B");
++  const second = await openedPage(1);
++  await expect.poll(() => second.sim.text).toBe("From B");
++  expect(second.sim.url).toBe(GEMINI_HOME);
++  // Thread a keeps its own page.
++  expect([sim.url, sim.text]).toEqual(["https://gemini.google.com/app/chat-a-0001", ""]);
++});
++
++it("asks before filling a chat another thread opened, linked or not", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(<App threadId="thread-a" messageText="From A" />);
++  const { sim } = await openGemini({ url: chatUrl("opened-in-a") });
++  await screen.rerender(<App threadId="thread-b" messageText="From B" />);
++  await userEvent.keyboard("g");
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect.element(page.getByText("Gemini is showing another thread's chat")).toBeVisible();
++  await page.getByRole("button", { name: "Cancel" }).click();
++  await expect.poll(() => useGeminiSendStore.getState().phase).toBe("idle");
++  expect(sim.text).toBe("");
 +});
 +
 +it("blocks sending while Gemini is replying and shows why", async () => {
@@ -11488,7 +11514,7 @@ index 0000000000..17707dfbc3
 +
 +  // Clicking an unrelated sidebar chat without replying must NOT overwrite the Notebook link.
 +  emitNav("https://gemini.google.com/app/unrelated99990000", true);
-+  await expect.poll(() => useGeminiLinksStore.getState().pendingPromotion).toBeNull();
++  await expect.poll(() => useGeminiLinksStore.getState().pendingByPage).toEqual({});
 +  expect(getGeminiThreadLink("env-1:nb-t")?.canonicalKey).toBe(
 +    "notebook:11111111-2222-4333-8444-555555555555",
 +  );
@@ -11532,26 +11558,56 @@ index 0000000000..17707dfbc3
 +  return { screen, webview, ...fake };
 +}
 +
-+it("opens the linked chat of the thread switched to, and only the last one", async () => {
++it("opens a page for the thread switched to, and comes back to a kept page at once", async () => {
 +  using _state = resetGeminiState();
 +  using _time = fakeTimers();
-+  const { screen, webview, sim, emitNav } = await openLinkedThreads();
++  const { screen, webview, sim } = await openLinkedThreads();
 +  await using _screen = screen;
 +
++  // Passing through b loads nothing.
 +  await screen.rerender(<App threadId="b" />);
 +  await pause(100);
 +  await screen.rerender(<App threadId="c" />);
 +  await pause(SETTLED_MS);
-+  expect(sim.url).toBe(chatUrl("chat-c"));
-+  expect(vi.mocked(webview.loadURL).mock.calls).toEqual([[chatUrl("chat-c")]]);
++  expect(webviews().map((view) => view.getAttribute("src"))).toEqual([
++    chatUrl("chat-a"),
++    chatUrl("chat-c"),
++  ]);
++  const second = await openedPage(1);
++  await expect.poll(() => shown(second.webview)).toBe(true);
++  expect(shown(webview)).toBe(false);
 +
-+  // Browsing in Gemini, linking, and hiding and showing the tab in the same thread move nothing.
++  // Back to a: no wait and no load. The composer keeps the keyboard.
++  const composer = document.body.appendChild(document.createElement("textarea"));
++  using _composer = { [Symbol.dispose]: () => composer.remove() };
++  composer.focus();
++  await screen.rerender(<App threadId="a" />);
++  await pause(50);
++  expect([shown(webview), shown(second.webview)]).toEqual([true, false]);
++  expect(webview.loadURL).not.toHaveBeenCalled();
++
++  // No room for a third page: the one unused the longest moves on.
++  await screen.rerender(<App threadId="b" />);
++  await pause(SETTLED_MS);
++  expect(vi.mocked(second.webview.loadURL).mock.calls).toEqual([[chatUrl("chat-b")]]);
++  expect([shown(webview), shown(second.webview)]).toEqual([false, true]);
++  expect(sim.url).toBe(chatUrl("chat-a"));
++  expect(webviews()).toHaveLength(2);
++  expect(document.activeElement).toBe(composer);
++});
++
++it("does not move a page the user browses in", async () => {
++  using _state = resetGeminiState();
++  using _time = fakeTimers();
++  const { screen, webview, sim, emitNav } = await openLinkedThreads();
++  await using _screen = screen;
 +  emitNav(chatUrl("other"), true);
-+  linkChat("c", "chat-c2");
++  linkChat("a", "chat-a2");
 +  await screen.rerender(<App threadId="closed" />);
-+  await screen.rerender(<App threadId="c" />);
++  await screen.rerender(<App threadId="a" />);
 +  await pause(SETTLED_MS);
 +  expect(sim.url).toBe(chatUrl("other"));
++  expect(webview.loadURL).not.toHaveBeenCalled();
 +});
 +
 +it("leaves the open chat alone for a thread without a link", async () => {
@@ -11572,7 +11628,7 @@ index 0000000000..17707dfbc3
 +  ["draft text", {}, "Half a thought"],
 +  ["attached files", { uploadCount: 1 }, ""],
 +  ["a page it cannot read", { hasEditor: false }, ""],
-+] as const)("stays put on a thread switch during %s", async (_name, state, text) => {
++] as const)("never reuses a page during %s", async (_name, state, text) => {
 +  using _state = resetGeminiState();
 +  using _time = fakeTimers();
 +  const { screen, webview, sim } = await openLinkedThreads();
@@ -11581,16 +11637,197 @@ index 0000000000..17707dfbc3
 +  sim.text = text;
 +  await screen.rerender(<App threadId="b" />);
 +  await pause(SETTLED_MS);
-+  expect(webview.loadURL).not.toHaveBeenCalled();
-+
-+  if (state !== undefined && "hasEditor" in state) return;
-+  // It does not try again by itself. The header button is the way there.
-+  sim.state = { ...sim.state, isReplying: false, uploadCount: 0 };
-+  sim.text = "";
++  const second = await openedPage(1);
++  await screen.rerender(<App threadId="c" />);
 +  await pause(SETTLED_MS);
-+  expect(webview.loadURL).not.toHaveBeenCalled();
++  expect(second.sim.url).toBe(chatUrl("chat-c"));
++
++  // With both pages busy, nothing moves until the header button is used.
++  second.sim.text = "Another draft";
++  await screen.rerender(<App threadId="b" />);
++  await pause(SETTLED_MS);
++  expect([sim.url, second.sim.url]).toEqual([chatUrl("chat-a"), chatUrl("chat-c")]);
++  expect(webviews()).toHaveLength(2);
++  second.sim.text = "";
++  await pause(SETTLED_MS);
++  expect(second.sim.url).toBe(chatUrl("chat-c"));
 +  await screen.getByRole("button", { name: "Linked chat" }).click();
-+  await expect.poll(() => sim.url).toBe(chatUrl("chat-b"));
++  await expect.poll(() => second.sim.url).toBe(chatUrl("chat-b"));
++
++  // What was going on in thread a is still there.
++  await screen.rerender(<App threadId="a" />);
++  await pause(50);
++  expect(shown(webview)).toBe(true);
++  expect(sim.text).toBe(text);
++  expect(webview.loadURL).not.toHaveBeenCalled();
++});
++
++/** Threads a and b with a page each. Shows b. */
++async function openTwoPages() {
++  const first = await openLinkedThreads();
++  await first.screen.rerender(<App threadId="b" />);
++  await pause(SETTLED_MS);
++  return { screen: first.screen, first, second: await openedPage(1) };
++}
++
++it("closes a spare page after 10 minutes, but never a busy one", async () => {
++  using _state = resetGeminiState();
++  using _time = fakeTimers();
++  const { screen, first, second } = await openTwoPages();
++  await using _screen = screen;
++  first.sim.text = "Half a thought";
++  await pause(SPARE_IDLE_MS + 30_000);
++  expect(webviews()).toHaveLength(2);
++  first.sim.text = "";
++  await pause(30_000);
++  expect(webviews()).toEqual([second.webview]);
++});
++
++it("closes spare pages a minute after Gemini leaves the screen, and keeps the last one", async () => {
++  using _state = resetGeminiState();
++  using _time = fakeTimers();
++  const { screen, second } = await openTwoPages();
++  await using _screen = screen;
++  await pause(SPARE_OFF_SCREEN_MS * 2);
++  expect(webviews()).toHaveLength(2);
++  await screen.rerender(<App threadId="no-gemini" />);
++  await pause(SPARE_OFF_SCREEN_MS / 2);
++  expect(webviews()).toHaveLength(2);
++  await pause(SPARE_OFF_SCREEN_MS);
++  expect(webviews()).toEqual([second.webview]);
++  await pause(SPARE_IDLE_MS * 2);
++  expect(webviews()).toEqual([second.webview]);
++});
++
++it("never leaves two pages on one chat", async () => {
++  using _state = resetGeminiState();
++  using _time = fakeTimers();
++  const { screen, first, second } = await openTwoPages();
++  await using _screen = screen;
++  // From thread b, a click in Gemini's own list on the chat thread a's page holds. That one has a
++  // draft, so it is the page to keep.
++  first.sim.text = "Half a thought";
++  second.emitNav(chatUrl("chat-a"), true);
++  await pause(SETTLED_MS);
++  expect(webviews()).toEqual([first.webview]);
++  expect(shown(first.webview)).toBe(true);
++  expect(first.sim.text).toBe("Half a thought");
++});
++
++it("keeps both pages of one chat while both have a draft, and fills neither", async () => {
++  using _state = resetGeminiState();
++  const both = await (async () => {
++    using _time = fakeTimers();
++    const pages = await openTwoPages();
++    pages.first.sim.text = "Draft one";
++    pages.second.sim.text = "Draft two";
++    pages.second.emitNav(chatUrl("chat-a"), true);
++    await pause(SETTLED_MS);
++    return pages;
++  })();
++  await using screen = both.screen;
++  expect(webviews()).toHaveLength(2);
++  await screen.rerender(<App threadId="a" messageText="From A" />);
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect.element(page.getByText("This Gemini chat is open twice")).toBeVisible();
++  expect([both.first.sim.text, both.second.sim.text]).toEqual(["Draft one", "Draft two"]);
++  expect(bridge.clipboardWrites).toEqual(["From A"]);
++});
++
++it("gives a thread its own new chat instead of adding to another thread's draft", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(<App threadId="writer" messageText="From writer" />);
++  const { sim } = await openGemini({ url: GEMINI_HOME, text: "Half a thought" });
++  await screen.rerender(<App threadId="sender" messageText="From sender" />);
++  await userEvent.keyboard("g");
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  const second = await openedPage(1);
++  await expect.poll(() => second.sim.text).toBe("From sender");
++  expect(sim.text).toBe("Half a thought");
++});
++
++it("stops a send when Gemini moves to another chat before the text is in", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(<App threadId="moved" messageText="For chat one" />);
++  const { sim, emitNav } = await openGemini({ url: chatUrl("one"), text: "Old draft" });
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect.element(page.getByText("Gemini already has a draft")).toBeVisible();
++  emitNav(chatUrl("two"), true);
++  await page.getByRole("button", { name: "Append" }).click();
++  await expect.element(page.getByText("Gemini moved to another chat")).toBeVisible();
++  expect(sim.text).toBe("Old draft");
++  expect(bridge.clipboardWrites).toEqual(["For chat one"]);
++  expect(getGeminiThreadLink("env-1:moved")).toBeNull();
++});
++
++it("finishes a send in its own page before a thread switch shows another", async () => {
++  using _state = resetGeminiState();
++  const opened = await (async () => {
++    using _time = fakeTimers();
++    const pages = await openTwoPages();
++    await pages.screen.rerender(<App threadId="a" messageText="From A" />);
++    await pause(SETTLED_MS);
++    pages.first.sim.text = "Old draft";
++    return pages;
++  })();
++  await using screen = opened.screen;
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect.element(page.getByText("Gemini already has a draft")).toBeVisible();
++  await screen.rerender(<App threadId="b" />);
++  expect(shown(opened.first.webview)).toBe(true);
++  await page.getByRole("button", { name: "Append" }).click();
++  await expect.poll(() => opened.first.sim.text).toBe("Old draft\n\nFrom A");
++  await expect.poll(() => shown(opened.second.webview), { timeout: 5000 }).toBe(true);
++  expect(opened.second.sim.text).toBe("");
++});
++
++it("locks the star only for the thread whose page is replying", async () => {
++  using _state = resetGeminiState();
++  using _time = fakeTimers();
++  const { screen, first } = await openTwoPages();
++  await using _screen = screen;
++  await screen.rerender(<App threadId="a" messageText="From A" />);
++  await pause(SETTLED_MS);
++  first.sim.state = { ...first.sim.state, isReplying: true };
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await pause(SETTLED_MS * 3);
++  await expect.element(screen.getByRole("button", { name: "Gemini is replying" })).toBeVisible();
++  await screen.rerender(<App threadId="b" messageText="From B" />);
++  await pause(SETTLED_MS);
++  await expect.element(screen.getByRole("button", { name: "Send to Gemini" })).toBeVisible();
++});
++
++it("drops a hidden page that crashed, and keeps the other", async () => {
++  using _state = resetGeminiState();
++  using _time = fakeTimers();
++  const { screen, first, second } = await openTwoPages();
++  await using _screen = screen;
++  first.webview.dispatchEvent(new Event("render-process-gone"));
++  await pause(50);
++  expect(webviews()).toEqual([second.webview]);
++  expect(shown(second.webview)).toBe(true);
++  await screen.rerender(<App threadId="a" />);
++  await pause(SETTLED_MS);
++  expect(webviews().map((view) => view.getAttribute("src"))).toEqual([
++    chatUrl("chat-b"),
++    chatUrl("chat-a"),
++  ]);
++});
++
++it("clears the session in every page", async () => {
++  using _state = resetGeminiState();
++  const { screen, second } = await (async () => {
++    using _time = fakeTimers();
++    return await openTwoPages();
++  })();
++  await using _screen = screen;
++  await screen.getByRole("button", { name: "More Gemini options" }).click();
++  await page.getByRole("menuitem", { name: "Clear session" }).click();
++  await page.getByRole("button", { name: "Confirm" }).click();
++  await expect.poll(() => second.sim.url).toBe(GEMINI_HOME);
++  expect(webviews()).toEqual([second.webview]);
++  setGeminiSetting("shareBrowserCookies", true);
++  await expect.poll(() => webviews().includes(second.webview)).toBe(false);
 +});
 +
 +it("leaves the chat choice to the star button while it sends", async () => {
@@ -11701,28 +11938,24 @@ index 0000000000..17707dfbc3
 +  emitNav(chatUrl("mine-a"), true);
 +  await show("b");
 +  expect(sim.url).toBe(chatUrl("mine-a"));
++  // Thread b uses the page on screen, so it belongs to b once b opens a chat there.
 +  emitNav(chatUrl("mine-b"), true);
 +  await show("a");
-+  expect(sim.url).toBe(chatUrl("mine-a"));
++  const second = await openedPage(1);
++  expect(second.sim.url).toBe(chatUrl("mine-a"));
 +  await show("b");
-+  expect(sim.url).toBe(chatUrl("mine-b"));
++  expect(shown(webview)).toBe(true);
 +  // A thread that never opened a chat leaves the page alone, and does not adopt what it shows.
 +  await show("c");
++  expect(shown(webview)).toBe(true);
 +  expect(sim.url).toBe(chatUrl("mine-b"));
-+  expect(webview.loadURL).toHaveBeenCalledTimes(2);
++  expect(webview.loadURL).not.toHaveBeenCalled();
++  expect(second.webview.loadURL).not.toHaveBeenCalled();
 +  expect(useGeminiLinksStore.getState().linksByThreadKey).toEqual({});
 +  expect(Object.keys(useGeminiLinksStore.getState().openedByThreadKey)).toEqual([
 +    "env-1:a",
 +    "env-1:b",
 +  ]);
-+
-+  // A draft still keeps the page where it is, with a button to go on.
-+  sim.text = "Half a thought";
-+  await show("a");
-+  expect(sim.url).toBe(chatUrl("mine-b"));
-+  sim.text = "";
-+  await screen.getByRole("button", { name: "Last chat" }).click();
-+  await expect.poll(() => sim.url).toBe(chatUrl("mine-a"));
 +});
 +
 +it("keeps a new chat with the thread that sent its first message", async () => {
@@ -11754,10 +11987,10 @@ index 0000000000..17707dfbc3
 +});
 diff --git a/apps/web/src/components/gemini/GeminiSurface.tsx b/apps/web/src/components/gemini/GeminiSurface.tsx
 new file mode 100644
-index 0000000000..f938b4102d
+index 0000000000..a78bb2594d
 --- /dev/null
 +++ b/apps/web/src/components/gemini/GeminiSurface.tsx
-@@ -0,0 +1,356 @@
+@@ -0,0 +1,372 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { DEFAULT_BROWSER_PROFILE_ID, type ScopedThreadRef } from "@t3tools/contracts";
 +import { mSource, msg, T, useGT, useMessages } from "gt-react";
@@ -11786,6 +12019,7 @@ index 0000000000..f938b4102d
 +import { GeminiIcon } from "./GeminiIcon";
 +import {
 +  geminiLinkThreadKey,
++  getGeminiThreadChat,
 +  parseBoundGeminiUrl,
 +  useGeminiLinkOwner,
 +  useGeminiLinksStore,
@@ -11794,14 +12028,17 @@ index 0000000000..f938b4102d
 +} from "./geminiLinks";
 +import { setGeminiSetting, useGeminiAvailable, useGeminiSetting } from "./geminiSettings";
 +import { followGeminiThread } from "./geminiThreadFollow";
++import { openGeminiForThread } from "./geminiPool";
 +import {
-+  GEMINI_SURFACE_ID,
++  closeGeminiPages,
++  createGeminiPage,
++  findShownPage,
++  GEMINI_HOME,
 +  geminiSystemBrowserUrl,
-+  navigateGemini,
-+  openGeminiHome,
++  navigateGeminiPage,
 +  reloadGemini,
 +  useGeminiCookieScope,
-+  useGeminiWebview,
++  useGeminiPages,
 +} from "./geminiWebview";
 +
 +const openInSystemBrowser = () =>
@@ -11840,7 +12077,7 @@ index 0000000000..f938b4102d
 +  );
 +}
 +
-+/** The Gemini App tab: a header over the place where the app's one Gemini page shows. */
++/** The Gemini App tab: a header over the place where the thread's Gemini page shows. */
 +export function GeminiSurface({
 +  visible,
 +  threadRef = null,
@@ -11877,19 +12114,24 @@ index 0000000000..f938b4102d
 +  readonly visible: boolean;
 +  readonly threadRef: ScopedThreadRef | null;
 +}) {
-+  const { problem, loading } = useGeminiWebview();
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the app-level host loads the page once the tab first shows
-+  useEffect(() => {
-+    if (visible) useGeminiWebview.setState({ opened: true });
-+  }, [visible]);
-+  // The page never shows in a thread pop-out, so a pop-out must not move it.
++  const shown = useGeminiPages(findShownPage);
++  const problem = shown?.problem ?? null;
++  // The pages never show in a thread pop-out, so a pop-out must not move them.
 +  const inMainWindow = useOwnerWindow() === window;
-+  const followKey = visible && inMainWindow && threadRef ? geminiLinkThreadKey(threadRef) : null;
-+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves the app's one Gemini page, which lives outside React, to this thread's chat
++  const threadKey = threadRef ? geminiLinkThreadKey(threadRef) : null;
++  const followKey = visible && inMainWindow ? threadKey : null;
++  const noPage = shown === null;
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the app-level host loads the first page once the tab shows
++  useEffect(() => {
++    if (!visible || !noPage) return;
++    const chat = followKey ? getGeminiThreadChat(followKey) : null;
++    createGeminiPage(followKey, chat?.url ?? GEMINI_HOME);
++  }, [visible, noPage, followKey]);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- picks the thread's Gemini page, which lives outside React
 +  useEffect(() => (followKey ? followGeminiThread(followKey) : undefined), [followKey]);
 +  return (
 +    <div className="flex min-h-0 flex-1 flex-col" data-gemini-surface>
-+      <GeminiHeader loading={loading} threadRef={threadRef} />
++      <GeminiHeader loading={shown?.loading ?? false} threadRef={threadRef} />
 +      {problem === "sign-in-rejected" ? (
 +        <Notice
 +          title={<T>Google did not allow sign-in here</T>}
@@ -11903,7 +12145,11 @@ index 0000000000..f938b4102d
 +          <Button size="sm" onClick={openInSystemBrowser}>
 +            <T>Open in system browser</T>
 +          </Button>
-+          <Button size="sm" variant="outline" onClick={openGeminiHome}>
++          <Button
++            size="sm"
++            variant="outline"
++            onClick={() => openGeminiForThread(threadKey, GEMINI_HOME)}
++          >
 +            <T>Try again</T>
 +          </Button>
 +        </Notice>
@@ -11916,9 +12162,10 @@ index 0000000000..f938b4102d
 +            <T>Try again</T>
 +          </Button>
 +        </Notice>
-+      ) : (
++      ) : shown === null ? null : (
 +        <BrowserSurfaceSlot
-+          tabId={GEMINI_SURFACE_ID}
++          key={shown.id}
++          tabId={shown.id}
 +          visible={visible}
 +          className="min-h-0 flex-1"
 +        />
@@ -11938,7 +12185,7 @@ index 0000000000..f938b4102d
 +  const m = useMessages();
 +  const scope = useGeminiCookieScope();
 +  const shared = useGeminiSetting("shareBrowserCookies");
-+  const currentUrl = useGeminiWebview((state) => state.currentUrl);
++  const currentUrl = useGeminiPages((state) => findShownPage(state)?.currentUrl ?? "");
 +
 +  const threadKey = threadRef ? geminiLinkThreadKey(threadRef) : null;
 +  const threadLink = useGeminiThreadLink(threadRef);
@@ -11996,6 +12243,8 @@ index 0000000000..f938b4102d
 +      { variant: "destructive" },
 +    );
 +    if (!confirmed) return;
++    const { pages, shownId } = useGeminiPages.getState();
++    closeGeminiPages(pages.map((page) => page.id).filter((id) => id !== shownId));
 +    try {
 +      // Always name the profile: without one, this clears every profile in the app.
 +      await previewBridge.clearCookies(scope, DEFAULT_BROWSER_PROFILE_ID);
@@ -12004,7 +12253,7 @@ index 0000000000..f938b4102d
 +      toastManager.add({ type: "error", title: m(msg("The session could not be cleared.")) });
 +      return;
 +    }
-+    openGeminiHome();
++    if (shownId !== null) void navigateGeminiPage(shownId, GEMINI_HOME);
 +  };
 +
 +  const hasLinkMenuItems = threadKey !== null && (currentBound !== null || threadLink !== null);
@@ -12015,7 +12264,7 @@ index 0000000000..f938b4102d
 +      role="group"
 +      aria-label={gt`Gemini App`}
 +    >
-+      <Button size="xs" variant="ghost" onClick={openGeminiHome}>
++      <Button size="xs" variant="ghost" onClick={() => openGeminiForThread(threadKey, GEMINI_HOME)}>
 +        <SquarePen />
 +        <T>New chat</T>
 +      </Button>
@@ -12038,7 +12287,7 @@ index 0000000000..f938b4102d
 +              <Button
 +                size="xs"
 +                variant="ghost-muted"
-+                onClick={() => navigateGemini(threadLink.url)}
++                onClick={() => openGeminiForThread(threadKey, threadLink.url)}
 +              />
 +            }
 +            label={gt`Open this thread's linked Gemini chat`}
@@ -12053,7 +12302,7 @@ index 0000000000..f938b4102d
 +            <Button
 +              size="xs"
 +              variant="ghost-muted"
-+              onClick={() => navigateGemini(openedChat.url)}
++              onClick={() => openGeminiForThread(threadKey, openedChat.url)}
 +            />
 +          }
 +          label={gt`Open the Gemini chat this thread last used`}
@@ -12096,7 +12345,7 @@ index 0000000000..f938b4102d
 +            </MenuItem>
 +          ) : null}
 +          {threadLink !== null && !isViewingLinked ? (
-+            <MenuItem onClick={() => navigateGemini(threadLink.url)}>
++            <MenuItem onClick={() => openGeminiForThread(threadKey, threadLink.url)}>
 +              <T>Open linked chat</T>
 +            </MenuItem>
 +          ) : null}
@@ -12116,57 +12365,87 @@ index 0000000000..f938b4102d
 +}
 diff --git a/apps/web/src/components/gemini/GeminiWebviewHost.tsx b/apps/web/src/components/gemini/GeminiWebviewHost.tsx
 new file mode 100644
-index 0000000000..9a3bffc31f
+index 0000000000..5248555543
 --- /dev/null
 +++ b/apps/web/src/components/gemini/GeminiWebviewHost.tsx
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,104 @@
 +import type { EnvironmentId } from "@t3tools/contracts";
++import { useEffect, useState } from "react";
 +
 +import { browserSurfaceElementId, useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
 +import { resolveHostedBrowserWebviewWrapperStyle } from "~/browser/hostedBrowserWebviewStyle";
 +import { usePreviewWebviewConfig } from "~/browser/previewWebviewConfigState";
++import { dispatchCommandPalette, isCommandPaletteMounted } from "~/commandPaletteStore";
++import { registerMenuAction } from "~/shortcuts/dispatcher";
 +import { useGeminiAvailable } from "./geminiSettings";
 +import { GeminiDialogHost } from "./GeminiDialogHost";
 +import {
++  closeAllGeminiPages,
 +  followGeminiWebview,
-+  GEMINI_HOME,
-+  GEMINI_SURFACE_ID,
++  type GeminiPage,
 +  type GeminiWebviewElement,
 +  useGeminiCookieScope,
-+  useGeminiWebview,
++  useGeminiPages,
 +} from "./geminiWebview";
 +
 +const HIDDEN_SIZE = { width: 480, height: 800 };
 +
-+const followRef = (element: HTMLElement | null) =>
-+  element ? followGeminiWebview(element as GeminiWebviewElement) : undefined;
-+
 +/**
-+ * The app's one Gemini page. It sits outside the router and the panels, which only say where it
-+ * shows, so switching tabs or threads hides it instead of loading it again.
++ * The app's Gemini pages. They sit outside the router and the panels, which only say which one shows
++ * and where, so switching tabs or threads hides a page instead of loading it again.
 + */
 +export function GeminiWebviewHost() {
 +  const available = useGeminiAvailable();
-+  const opened = useGeminiWebview((state) => state.opened);
 +  const scope = useGeminiCookieScope();
-+  return (
++  return available ? (
 +    <>
-+      {available && opened && scope !== null ? <GeminiWebview key={scope} scope={scope} /> : null}
-+      {available ? <GeminiDialogHost /> : null}
++      {scope !== null ? <GeminiPages key={scope} scope={scope} /> : null}
++      <GeminiDialogHost />
 +    </>
-+  );
++  ) : null;
 +}
 +
-+function GeminiWebview({ scope }: { readonly scope: EnvironmentId }) {
++/** Turning Gemini off, or changing whose cookies it uses, closes every page. */
++function closePagesOnUnmount() {
++  // The desktop app forwards Ctrl+K from a page as a menu action.
++  const stopPaletteKey = registerMenuAction("commandPalette.toggle", () => {
++    if (useGeminiPages.getState().pages.length > 0 && isCommandPaletteMounted()) {
++      dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" });
++    }
++  });
++  return () => {
++    stopPaletteKey();
++    closeAllGeminiPages();
++  };
++}
++
++function GeminiPages({ scope }: { readonly scope: EnvironmentId }) {
++  const pages = useGeminiPages((state) => state.pages);
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the pages live outside React and must not outlast this host
++  useEffect(closePagesOnUnmount, []);
++  return pages.map((page) => <GeminiWebview key={page.id} scope={scope} page={page} />);
++}
++
++function GeminiWebview({
++  scope,
++  page,
++}: {
++  readonly scope: EnvironmentId;
++  readonly page: GeminiPage;
++}) {
 +  const config = usePreviewWebviewConfig(scope);
-+  const generation = useGeminiWebview((state) => state.generation);
-+  const surface = useBrowserSurfaceStore((state) => state.byTabId[GEMINI_SURFACE_ID]);
++  const surface = useBrowserSurfaceStore((state) => state.byTabId[page.id]);
++  // One function for the page's whole life: a new one would detach and follow the element again.
++  const [followRef] = useState(
++    () => (element: HTMLElement | null) =>
++      element ? followGeminiWebview(page.id, element as GeminiWebviewElement) : undefined,
++  );
 +  if (!config) return null;
 +  const rect = surface?.rect ?? null;
 +  const active = surface?.visible === true;
 +  return (
 +    <div
-+      id={browserSurfaceElementId(GEMINI_SURFACE_ID)}
++      id={browserSurfaceElementId(page.id)}
 +      className="fixed overflow-hidden bg-background"
 +      style={resolveHostedBrowserWebviewWrapperStyle({
 +        active,
@@ -12179,11 +12458,11 @@ index 0000000000..9a3bffc31f
 +      })}
 +    >
 +      <webview
-+        key={generation}
++        key={page.generation}
 +        ref={followRef}
 +        // Electron needs allowpopups at attachment. React drops boolean values for unknown attributes.
 +        {...({ allowpopups: "true" } as unknown as { readonly allowpopups?: boolean })}
-+        src={GEMINI_HOME}
++        src={page.src}
 +        partition={config.partition}
 +        // The mark tells the desktop app to leave out its preload (see GeminiGuest.ts).
 +        webpreferences={`${config.webPreferences},geminiApp=true`}
@@ -12391,10 +12670,10 @@ index 0000000000..11b6acca70
 +});
 diff --git a/apps/web/src/components/gemini/SendToGeminiButton.tsx b/apps/web/src/components/gemini/SendToGeminiButton.tsx
 new file mode 100644
-index 0000000000..224aff609c
+index 0000000000..0dc9b7fed7
 --- /dev/null
 +++ b/apps/web/src/components/gemini/SendToGeminiButton.tsx
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,86 @@
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { useGT } from "gt-react";
 +import { memo } from "react";
@@ -12404,6 +12683,7 @@ index 0000000000..224aff609c
 +import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 +import { Spinner } from "../ui/spinner";
 +import { GeminiIcon } from "./GeminiIcon";
++import { useGeminiReplying } from "./geminiPool";
 +import { sendToGemini, useGeminiSendStore } from "./geminiSend";
 +import { useGeminiAvailable, useGeminiSetting } from "./geminiSettings";
 +
@@ -12423,7 +12703,7 @@ index 0000000000..224aff609c
 +  const available = useGeminiAvailable();
 +  const autoSend = useGeminiSetting("autoSend");
 +  const phase = useGeminiSendStore((state) => state.phase);
-+  const geminiReplying = useGeminiSendStore((state) => state.geminiReplying);
++  const geminiReplying = useGeminiReplying(threadRef);
 +
 +  const hasAttachments = (attachments?.length ?? 0) > 0;
 +  if (!available || !threadRef || (!text.trim() && !hasAttachments)) {
@@ -12528,10 +12808,10 @@ index 0000000000..2950f8baed
 +}
 diff --git a/apps/web/src/components/gemini/geminiLinks.test.ts b/apps/web/src/components/gemini/geminiLinks.test.ts
 new file mode 100644
-index 0000000000..99e5b50266
+index 0000000000..53915406ac
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiLinks.test.ts
-@@ -0,0 +1,114 @@
+@@ -0,0 +1,125 @@
 +import { beforeEach, describe, expect, it } from "vite-plus/test";
 +
 +import {
@@ -12556,7 +12836,7 @@ index 0000000000..99e5b50266
 +
 +describe("useGeminiLinksStore", () => {
 +  beforeEach(() => {
-+    useGeminiLinksStore.setState({ linksByThreadKey: {}, pendingPromotion: null });
++    useGeminiLinksStore.setState({ linksByThreadKey: {}, pendingByPage: {} });
 +  });
 +
 +  it("enforces one Gemini chat per thread and finds owners by canonical key", () => {
@@ -12575,24 +12855,24 @@ index 0000000000..99e5b50266
 +  it("promotes a Notebook link to /app/<id> ONLY when a send was observed", () => {
 +    const nb = notebookTarget("11111111-2222-4333-8444-555555555555");
 +    useGeminiLinksStore.getState().linkThread("env:t1", nb);
-+    useGeminiLinksStore.getState().armPromotion("env:t1", nb.canonicalKey);
++    useGeminiLinksStore.getState().armPromotion("page-1", "env:t1", nb.canonicalKey);
 +
 +    // Clicking an unrelated chat in Gemini's sidebar without sending must NOT overwrite the link.
 +    const promotedWithoutSend = useGeminiLinksStore
 +      .getState()
-+      .handleNavigation("https://gemini.google.com/app/unrelated00001111", {
++      .handleNavigation("page-1", "https://gemini.google.com/app/unrelated00001111", {
 +        isReplyingNow: false,
 +      });
 +    expect(promotedWithoutSend).toBe(false);
 +    expect(getGeminiThreadLink("env:t1")?.canonicalKey).toBe(nb.canonicalKey);
-+    expect(useGeminiLinksStore.getState().pendingPromotion).toBeNull();
++    expect(useGeminiLinksStore.getState().pendingByPage).toEqual({});
 +
 +    // After a send is observed (or Gemini is replying), the Notebook redirect promotes the link.
-+    useGeminiLinksStore.getState().armPromotion("env:t1", nb.canonicalKey);
-+    useGeminiLinksStore.getState().markPromotionSendObserved("env:t1");
++    useGeminiLinksStore.getState().armPromotion("page-1", "env:t1", nb.canonicalKey);
++    useGeminiLinksStore.getState().markPromotionSendObserved("page-1");
 +    const promotedAfterSend = useGeminiLinksStore
 +      .getState()
-+      .handleNavigation("https://gemini.google.com/app/newchat1234567890");
++      .handleNavigation("page-1", "https://gemini.google.com/app/newchat1234567890");
 +    expect(promotedAfterSend).toBe(true);
 +    expect(getGeminiThreadLink("env:t1")?.canonicalKey).toBe("chat:newchat1234567890");
 +  });
@@ -12602,21 +12882,21 @@ index 0000000000..99e5b50266
 +    useGeminiLinksStore.getState().linkThread("env:other", ownedByOther);
 +
 +    // Never steal an existing thread's chat even if replying.
-+    useGeminiLinksStore.getState().armPromotion("env:t1", "home", { sendObserved: true });
++    useGeminiLinksStore.getState().armPromotion("page-1", "env:t1", "home", { sendObserved: true });
 +    expect(
 +      useGeminiLinksStore
 +        .getState()
-+        .handleNavigation("https://gemini.google.com/app/ownedbyother1234"),
++        .handleNavigation("page-1", "https://gemini.google.com/app/ownedbyother1234"),
 +    ).toBe(false);
 +    expect(getGeminiThreadLink("env:other")?.canonicalKey).toBe("chat:ownedbyother1234");
 +    expect(getGeminiThreadLink("env:t1")).toBeNull();
 +
 +    // Clean new chat promotes cleanly when isReplyingNow is true.
-+    useGeminiLinksStore.getState().armPromotion("env:t1", "home");
++    useGeminiLinksStore.getState().armPromotion("page-1", "env:t1", "home");
 +    expect(
 +      useGeminiLinksStore
 +        .getState()
-+        .handleNavigation("https://gemini.google.com/u/0/app/freshchat99990000", {
++        .handleNavigation("page-1", "https://gemini.google.com/u/0/app/freshchat99990000", {
 +          isReplyingNow: true,
 +        }),
 +    ).toBe(true);
@@ -12624,22 +12904,33 @@ index 0000000000..99e5b50266
 +  });
 +
 +  it("forgets a waiting first chat when an unlinked thread is deleted", () => {
-+    useGeminiLinksStore.getState().armPromotion("env:t1", "home", { sendObserved: true });
++    useGeminiLinksStore.getState().armPromotion("page-1", "env:t1", "home", { sendObserved: true });
 +    useGeminiLinksStore.getState().unlinkThread("env:t2");
-+    expect(useGeminiLinksStore.getState().pendingPromotion?.threadKey).toBe("env:t1");
++    expect(useGeminiLinksStore.getState().pendingByPage["page-1"]?.threadKey).toBe("env:t1");
 +    useGeminiLinksStore.getState().unlinkThread("env:t1");
 +    useGeminiLinksStore
 +      .getState()
-+      .handleNavigation("https://gemini.google.com/app/newchat1234567890");
++      .handleNavigation("page-1", "https://gemini.google.com/app/newchat1234567890");
 +    expect(getGeminiThreadLink("env:t1")).toBeNull();
 +  });
 +
++  it("keeps two threads waiting for a first chat apart, each on its own page", () => {
++    const links = useGeminiLinksStore.getState();
++    links.armPromotion("page-1", "env:t1", "home", { sendObserved: true });
++    links.armPromotion("page-2", "env:t2", "home", { sendObserved: true });
++    links.handleNavigation("page-2", "https://gemini.google.com/app/second1234567890");
++    expect(getGeminiThreadLink("env:t1")).toBeNull();
++    expect(getGeminiThreadLink("env:t2")?.canonicalKey).toBe("chat:second1234567890");
++    links.handleNavigation("page-1", "https://gemini.google.com/app/first12345678900");
++    expect(getGeminiThreadLink("env:t1")?.canonicalKey).toBe("chat:first12345678900");
++  });
++
 +  it("ignores expired pending promotions", () => {
-+    useGeminiLinksStore.getState().armPromotion("env:t1", "home", { sendObserved: true });
-+    const armedAt = useGeminiLinksStore.getState().pendingPromotion!.armedAt;
++    useGeminiLinksStore.getState().armPromotion("page-1", "env:t1", "home", { sendObserved: true });
++    const armedAt = useGeminiLinksStore.getState().pendingByPage["page-1"]!.armedAt;
 +    const promoted = useGeminiLinksStore
 +      .getState()
-+      .handleNavigation("https://gemini.google.com/app/latechat12345678", {
++      .handleNavigation("page-1", "https://gemini.google.com/app/latechat12345678", {
 +        now: armedAt + PENDING_PROMOTION_TTL_MS + 1000,
 +      });
 +    expect(promoted).toBe(false);
@@ -12648,10 +12939,10 @@ index 0000000000..99e5b50266
 +});
 diff --git a/apps/web/src/components/gemini/geminiLinks.ts b/apps/web/src/components/gemini/geminiLinks.ts
 new file mode 100644
-index 0000000000..8b6f452ec3
+index 0000000000..7587308cdc
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiLinks.ts
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,296 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { create } from "zustand";
@@ -12694,23 +12985,26 @@ index 0000000000..8b6f452ec3
 +   */
 +  readonly openedByThreadKey: Readonly<Record<string, GeminiThreadLink>>;
 +  readonly rememberOpened: (threadKey: string, target: GeminiBoundTarget) => void;
-+  readonly pendingPromotion: PendingGeminiPromotion | null;
++  /** Filled messages waiting for their chat's address, each tied to the page it was filled into. */
++  readonly pendingByPage: Readonly<Record<string, PendingGeminiPromotion>>;
 +  readonly linkThread: (threadKey: string, target: GeminiBoundTarget) => void;
 +  readonly unlinkThread: (threadKey: string) => void;
 +  readonly armPromotion: (
++    pageId: string,
 +    threadKey: string,
 +    from: PendingGeminiPromotion["from"],
 +    options?: { readonly sendObserved?: boolean },
 +  ) => void;
-+  readonly markPromotionSendObserved: (threadKey?: string) => void;
-+  readonly clearPromotion: () => void;
++  readonly markPromotionSendObserved: (pageId: string) => void;
++  readonly clearPromotion: (pageId: string) => void;
 +  /**
-+   * Handles a main-frame URL change in Gemini.
-+   * Only promotes `pendingPromotion` to `/app/<id>` when a send was actually observed (auto-send or
++   * Handles a main-frame URL change in one Gemini page.
++   * Only promotes its waiting message to `/app/<id>` when a send was actually observed (auto-send or
 +   * Gemini entered the replying state) and the new chat is not already owned by another thread.
 +   * Returns true if a thread link was promoted.
 +   */
 +  readonly handleNavigation: (
++    pageId: string,
 +    url: string,
 +    options?: { readonly isReplyingNow?: boolean; readonly now?: number },
 +  ) => boolean;
@@ -12735,6 +13029,21 @@ index 0000000000..8b6f452ec3
 +      ([key, link]) => key !== threadKey && link.canonicalKey !== canonicalKey,
 +    ),
 +  );
++
++const withoutPage = (
++  pending: Readonly<Record<string, PendingGeminiPromotion>>,
++  pageId: string,
++): Record<string, PendingGeminiPromotion> => {
++  const { [pageId]: _gone, ...rest } = pending;
++  return rest;
++};
++
++/** A thread waits for one chat at a time. */
++const withoutWaiting = (
++  pending: Readonly<Record<string, PendingGeminiPromotion>>,
++  threadKey: string,
++): Record<string, PendingGeminiPromotion> =>
++  Object.fromEntries(Object.entries(pending).filter(([, entry]) => entry.threadKey !== threadKey));
 +
 +function readStoredLinks(raw: unknown): Record<string, GeminiThreadLink> {
 +  const links: Record<string, GeminiThreadLink> = {};
@@ -12763,7 +13072,7 @@ index 0000000000..8b6f452ec3
 +    (set, get) => ({
 +      linksByThreadKey: {},
 +      openedByThreadKey: {},
-+      pendingPromotion: null,
++      pendingByPage: {},
 +      rememberOpened: (threadKey, target) =>
 +        set((state) => ({
 +          openedByThreadKey: { ...state.openedByThreadKey, [threadKey]: toThreadLink(target) },
@@ -12778,42 +13087,47 @@ index 0000000000..8b6f452ec3
 +          openedByThreadKey: withoutChat(state.openedByThreadKey, threadKey, target.canonicalKey),
 +        })),
 +      unlinkThread: (threadKey) =>
-+        set((state) => {
++        set((state) => ({
++          linksByThreadKey: withoutChat(state.linksByThreadKey, threadKey),
++          openedByThreadKey: withoutChat(state.openedByThreadKey, threadKey),
 +          // A thread can wait for its first chat without having a link yet.
-+          const pendingPromotion =
-+            state.pendingPromotion?.threadKey === threadKey ? null : state.pendingPromotion;
++          pendingByPage: withoutWaiting(state.pendingByPage, threadKey),
++        })),
++      armPromotion: (pageId, threadKey, from, options) =>
++        set((state) => ({
++          pendingByPage: {
++            ...withoutWaiting(state.pendingByPage, threadKey),
++            [pageId]: {
++              threadKey,
++              from,
++              armedAt: Date.now(),
++              sendObserved: options?.sendObserved ?? false,
++            },
++          },
++        })),
++      markPromotionSendObserved: (pageId) =>
++        set((state) => {
++          const pending = state.pendingByPage[pageId];
++          if (!pending || pending.sendObserved) return state;
 +          return {
-+            linksByThreadKey: withoutChat(state.linksByThreadKey, threadKey),
-+            openedByThreadKey: withoutChat(state.openedByThreadKey, threadKey),
-+            pendingPromotion,
++            pendingByPage: { ...state.pendingByPage, [pageId]: { ...pending, sendObserved: true } },
 +          };
 +        }),
-+      armPromotion: (threadKey, from, options) =>
-+        set({
-+          pendingPromotion: {
-+            threadKey,
-+            from,
-+            armedAt: Date.now(),
-+            sendObserved: options?.sendObserved ?? false,
-+          },
-+        }),
-+      markPromotionSendObserved: (threadKey) =>
-+        set((state) => {
-+          const pending = state.pendingPromotion;
-+          if (!pending) return state;
-+          if (threadKey !== undefined && pending.threadKey !== threadKey) return state;
-+          if (pending.sendObserved) return state;
-+          return { pendingPromotion: { ...pending, sendObserved: true } };
-+        }),
-+      clearPromotion: () => set({ pendingPromotion: null }),
-+      handleNavigation: (url, options) => {
++      clearPromotion: (pageId) =>
++        set((state) =>
++          state.pendingByPage[pageId]
++            ? { pendingByPage: withoutPage(state.pendingByPage, pageId) }
++            : state,
++        ),
++      handleNavigation: (pageId, url, options) => {
 +        const state = get();
-+        const pending = state.pendingPromotion;
++        const pending = state.pendingByPage[pageId];
 +        if (!pending) return false;
++        const disarm = () => get().clearPromotion(pageId);
 +
 +        const now = options?.now ?? Date.now();
 +        if (now - pending.armedAt > PENDING_PROMOTION_TTL_MS) {
-+          set({ pendingPromotion: null });
++          disarm();
 +          return false;
 +        }
 +
@@ -12832,7 +13146,7 @@ index 0000000000..8b6f452ec3
 +          );
 +          if (existingOwner !== null && existingOwner !== pending.threadKey) {
 +            // Never silently steal a chat that belongs to another thread.
-+            set({ pendingPromotion: null });
++            disarm();
 +            return false;
 +          }
 +          // For Notebook promotion, verify the thread is still linked to that Notebook (or unlinked).
@@ -12842,17 +13156,17 @@ index 0000000000..8b6f452ec3
 +            currentLink !== undefined &&
 +            currentLink.canonicalKey !== pending.from
 +          ) {
-+            set({ pendingPromotion: null });
++            disarm();
 +            return false;
 +          }
 +          get().linkThread(pending.threadKey, parsed);
-+          set({ pendingPromotion: null });
++          disarm();
 +          return true;
 +        }
 +
 +        // Any other navigation (e.g. clicking an unrelated chat in Gemini's sidebar without
 +        // sending) disarms promotion without overwriting any thread's link.
-+        set({ pendingPromotion: null });
++        disarm();
 +        return false;
 +      },
 +    }),
@@ -13222,6 +13536,277 @@ index 0000000000..a44da72338
 +    return false;
 +  }
 +}
+diff --git a/apps/web/src/components/gemini/geminiPool.test.ts b/apps/web/src/components/gemini/geminiPool.test.ts
+new file mode 100644
+index 0000000000..bb5ed9d197
+--- /dev/null
++++ b/apps/web/src/components/gemini/geminiPool.test.ts
+@@ -0,0 +1,33 @@
++import { describe, expect, it } from "vite-plus/test";
++
++import { PENDING_PROMOTION_TTL_MS } from "./geminiLinks";
++import { canLeaveGeminiPage } from "./geminiPool";
++
++describe("canLeaveGeminiPage", () => {
++  const idle = {
++    page: { hasEditor: true, hasDraft: false, isReplying: false },
++    sending: false,
++    pendingSince: null,
++    now: 1_000_000,
++  };
++
++  it("leaves an idle, empty chat", () => {
++    expect(canLeaveGeminiPage(idle)).toBe(true);
++  });
++
++  it.each([
++    ["the page cannot be read", { page: null }],
++    ["there is no message box", { page: { ...idle.page, hasEditor: false } }],
++    ["there is a draft", { page: { ...idle.page, hasDraft: true } }],
++    ["Gemini is replying", { page: { ...idle.page, isReplying: true } }],
++    ["a send is running", { sending: true }],
++    ["a message waits for its new chat", { pendingSince: idle.now - 1_000 }],
++  ])("stays when %s", (_name, change) => {
++    expect(canLeaveGeminiPage({ ...idle, ...change })).toBe(false);
++  });
++
++  it("stops waiting for a new chat that never came", () => {
++    const pendingSince = idle.now - PENDING_PROMOTION_TTL_MS - 1;
++    expect(canLeaveGeminiPage({ ...idle, pendingSince })).toBe(true);
++  });
++});
+diff --git a/apps/web/src/components/gemini/geminiPool.ts b/apps/web/src/components/gemini/geminiPool.ts
+new file mode 100644
+index 0000000000..456be28615
+--- /dev/null
++++ b/apps/web/src/components/gemini/geminiPool.ts
+@@ -0,0 +1,226 @@
++import type { ScopedThreadRef } from "@t3tools/contracts";
++
++import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
++import {
++  geminiLinkThreadKey,
++  getGeminiThreadChat,
++  getGeminiThreadLink,
++  PENDING_PROMOTION_TTL_MS,
++  useGeminiLinksStore,
++} from "./geminiLinks";
++import { type GeminiPageState, probeGeminiPageState } from "./geminiPageProbe";
++import { isGeminiBoundTarget, parseGeminiTarget } from "./geminiUrls";
++import {
++  closeGeminiPages,
++  createGeminiPage,
++  type GeminiPage,
++  geminiTargetKey,
++  getGeminiElement,
++  getGeminiPage,
++  getShownGeminiPage,
++  navigateGeminiPage,
++  patchGeminiPage,
++  showGeminiPage,
++  useGeminiPages,
++} from "./geminiWebview";
++
++/** The shown page and the one used before it. Each can take several hundred MB. */
++export const MAX_GEMINI_PAGES = 2;
++/** How long a spare page stays unused while Gemini is on screen. */
++export const SPARE_IDLE_MS = 10 * 60 * 1000;
++/** How long spare pages stay once Gemini is off screen. */
++export const SPARE_OFF_SCREEN_MS = 60 * 1000;
++const TRIM_EVERY_MS = 15 * 1000;
++const DUPLICATE_POLL_MS = 500;
++
++/** Whether leaving the page could lose something: a reply, a draft, attached files or a send. */
++export function canLeaveGeminiPage(input: {
++  readonly page: Pick<GeminiPageState, "hasEditor" | "hasDraft" | "isReplying"> | null;
++  readonly sending: boolean;
++  /** When a filled message started waiting for its new chat's address, or null. */
++  readonly pendingSince: number | null;
++  readonly now: number;
++}): boolean {
++  const { page } = input;
++  if (page === null || !page.hasEditor || page.hasDraft || page.isReplying) return false;
++  if (input.sending) return false;
++  return input.pendingSince === null || input.now - input.pendingSince > PENDING_PROMOTION_TTL_MS;
++}
++
++/** Whether the page can be reused or closed without losing anything. A page it cannot read cannot. */
++export async function isGeminiPageFree(id: string): Promise<boolean> {
++  const page = getGeminiPage(id);
++  const webview = getGeminiElement(id);
++  if (page?.crashed) return true;
++  if (!page || !webview || page.loading) return false;
++  const state = await probeGeminiPageState(webview);
++  const latest = getGeminiPage(id);
++  if (!latest || latest.loading || latest.currentUrl !== page.currentUrl) return false;
++  return canLeaveGeminiPage({
++    page: state,
++    sending: latest.replying || useGeminiPages.getState().sendingId === id,
++    pendingSince: useGeminiLinksStore.getState().pendingByPage[id]?.armedAt ?? null,
++    now: Date.now(),
++  });
++}
++
++const findChatPage = (chatKey: string, exceptId?: string): GeminiPage | null =>
++  useGeminiPages
++    .getState()
++    .pages.find((page) => page.id !== exceptId && geminiTargetKey(page.currentUrl) === chatKey) ??
++  null;
++
++/** The page holding the thread's chat, or else the last one that belongs to the thread. */
++export function findThreadPage(threadKey: string): GeminiPage | null {
++  const chat = getGeminiThreadChat(threadKey);
++  const holding = chat && findChatPage(chat.canonicalKey);
++  if (holding) return holding;
++  const { pages, shownId } = useGeminiPages.getState();
++  const own = pages.filter((page) => page.threadKey === threadKey);
++  return (
++    own.find((page) => page.id === shownId) ??
++    own.toSorted((left, right) => right.hiddenAt - left.hiddenAt)[0] ??
++    null
++  );
++}
++
++/** Shows a page and gives it to the thread. */
++export function giveGeminiPage(id: string, threadKey: string | null): void {
++  if (threadKey !== null && getGeminiPage(id)?.threadKey !== threadKey) {
++    patchGeminiPage(id, { threadKey });
++  }
++  showGeminiPage(id, threadKey);
++}
++
++/**
++ * Opens an address for a thread without disturbing another thread's page: in a new page while there
++ * is room, or else in the free page unused the longest. Null when every page is busy.
++ */
++export async function takeGeminiPage(
++  threadKey: string,
++  url: string,
++  stillWanted: () => boolean = () => true,
++): Promise<string | null> {
++  const target = parseGeminiTarget(url);
++  const reuseHolder = () => {
++    const holder = isGeminiBoundTarget(target) ? findChatPage(target.canonicalKey) : null;
++    if (holder) giveGeminiPage(holder.id, threadKey);
++    return holder?.id ?? null;
++  };
++  const holderId = reuseHolder();
++  if (holderId !== null) return holderId;
++  const { pages, shownId } = useGeminiPages.getState();
++  if (pages.length < MAX_GEMINI_PAGES) return createGeminiPage(threadKey, url);
++  const oldestFirst = pages.toSorted(
++    (left, right) =>
++      Number(left.id === shownId) - Number(right.id === shownId) || left.hiddenAt - right.hiddenAt,
++  );
++  for (const page of oldestFirst) {
++    const free = await isGeminiPageFree(page.id);
++    if (!stillWanted()) return null;
++    if (!free) continue;
++    // Another page can have reached this chat while the check ran.
++    const lateHolderId = reuseHolder();
++    if (lateHolderId !== null) return lateHolderId;
++    giveGeminiPage(page.id, threadKey);
++    void navigateGeminiPage(page.id, url);
++    return page.id;
++  }
++  return null;
++}
++
++/** A click on New chat, Linked chat or Last chat. The user asked, so it always goes there. */
++export async function openGeminiForThread(threadKey: string | null, url: string): Promise<void> {
++  const target = parseGeminiTarget(url);
++  const holder = isGeminiBoundTarget(target) ? findChatPage(target.canonicalKey) : null;
++  if (holder) return giveGeminiPage(holder.id, threadKey);
++  const shown = getShownGeminiPage();
++  if (!shown) return void createGeminiPage(threadKey, url);
++  if (
++    threadKey !== null &&
++    shown.threadKey !== null &&
++    shown.threadKey !== threadKey &&
++    shown.problem === null &&
++    (await takeGeminiPage(threadKey, url)) !== null
++  ) {
++    return;
++  }
++  giveGeminiPage(shown.id, threadKey);
++  await navigateGeminiPage(shown.id, url);
++}
++
++/** Whether another page holds the same chat, which only lasts while both have something to lose. */
++export function isGeminiChatOpenTwice(id: string): boolean {
++  const page = getGeminiPage(id);
++  if (!page || !isGeminiBoundTarget(parseGeminiTarget(page.currentUrl))) return false;
++  return findChatPage(geminiTargetKey(page.currentUrl), id) !== null;
++}
++
++/** Closes one of two pages on the same chat, as soon as one of them is free. */
++async function closeDuplicate(id: string): Promise<void> {
++  while (isGeminiChatOpenTwice(id)) {
++    const page = getGeminiPage(id)!;
++    const other = findChatPage(geminiTargetKey(page.currentUrl), id)!;
++    const { shownId, viewerKey } = useGeminiPages.getState();
++    const [shown, spare] = other.id === shownId ? [other, page] : [page, other];
++    if (await isGeminiPageFree(spare.id)) {
++      if (isGeminiChatOpenTwice(id)) closeGeminiPages([spare.id]);
++      return;
++    }
++    // The spare holds a draft, files or a reply, so that is the one to show.
++    if (await isGeminiPageFree(shown.id)) {
++      if (!isGeminiChatOpenTwice(id)) return;
++      if (useGeminiPages.getState().shownId === shown.id) giveGeminiPage(spare.id, viewerKey);
++      closeGeminiPages([shown.id]);
++      return;
++    }
++    await new Promise((resolve) => window.setTimeout(resolve, DUPLICATE_POLL_MS));
++  }
++}
++
++let offScreenSince: number | null = null;
++
++/** Closes spare pages nobody used for a while. The last shown page always stays. */
++export async function trimGeminiPages(now = Date.now()): Promise<void> {
++  const surfaces = useBrowserSurfaceStore.getState().byTabId;
++  const { pages, shownId } = useGeminiPages.getState();
++  const onScreen = pages.some((page) => surfaces[page.id]?.visible === true);
++  offScreenSince = onScreen ? null : (offScreenSince ?? now);
++  const offScreenTooLong = offScreenSince !== null && now - offScreenSince >= SPARE_OFF_SCREEN_MS;
++  for (const page of pages) {
++    if (page.id === shownId) continue;
++    if (!offScreenTooLong && now - page.hiddenAt < SPARE_IDLE_MS) continue;
++    if (!(await isGeminiPageFree(page.id))) continue;
++    if (useGeminiPages.getState().shownId !== page.id) closeGeminiPages([page.id]);
++  }
++}
++
++let trimTimer: number | null = null;
++
++useGeminiPages.subscribe((state, previous) => {
++  if (state.pages === previous.pages) return;
++  if (state.pages.length > 1) {
++    trimTimer ??= window.setInterval(() => void trimGeminiPages(), TRIM_EVERY_MS);
++  } else if (trimTimer !== null) {
++    window.clearInterval(trimTimer);
++    trimTimer = null;
++    offScreenSince = null;
++  }
++  for (const page of state.pages) {
++    const before = previous.pages.find((entry) => entry.id === page.id);
++    if (before && before.currentUrl !== page.currentUrl) void closeDuplicate(page.id);
++  }
++});
++
++/** Whether Gemini is answering in the page a message from this thread would go to. */
++export function useGeminiReplying(threadRef: ScopedThreadRef | null): boolean {
++  const threadKey = threadRef ? geminiLinkThreadKey(threadRef) : null;
++  return useGeminiPages((state) => {
++    if (threadKey === null || !state.pages.some((page) => page.replying)) return false;
++    const own = findThreadPage(threadKey);
++    if (own) return own.replying;
++    // Without a chat of its own, the thread uses the page on screen.
++    if (getGeminiThreadLink(threadKey) !== null) return false;
++    return state.pages.find((page) => page.id === state.shownId)?.replying ?? false;
++  });
++}
 diff --git a/apps/web/src/components/gemini/geminiSecretCheck.test.ts b/apps/web/src/components/gemini/geminiSecretCheck.test.ts
 new file mode 100644
 index 0000000000..75253d51ec
@@ -13421,10 +14006,10 @@ index 0000000000..250c317cf6
 +}
 diff --git a/apps/web/src/components/gemini/geminiSend.ts b/apps/web/src/components/gemini/geminiSend.ts
 new file mode 100644
-index 0000000000..de77186034
+index 0000000000..d61870d0b8
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiSend.ts
-@@ -0,0 +1,1040 @@
+@@ -0,0 +1,1096 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 +import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
@@ -13452,6 +14037,7 @@ index 0000000000..de77186034
 +import {
 +  findGeminiLinkOwner,
 +  geminiLinkThreadKey,
++  getGeminiThreadChat,
 +  getGeminiThreadLink,
 +  useGeminiLinksStore,
 +} from "./geminiLinks";
@@ -13467,11 +14053,23 @@ index 0000000000..de77186034
 +import { readGeminiSetting } from "./geminiSettings";
 +import { parseGeminiTarget, type GeminiBoundTarget } from "./geminiUrls";
 +import {
++  findThreadPage,
++  giveGeminiPage,
++  isGeminiChatOpenTwice,
++  isGeminiPageFree,
++  takeGeminiPage,
++} from "./geminiPool";
++import {
++  createGeminiPage,
 +  GEMINI_HOME,
-+  GEMINI_SURFACE_ID,
-+  getGeminiCurrentUrl,
-+  getGeminiWebviewElement,
-+  useGeminiWebview,
++  geminiTargetKey,
++  getGeminiElement,
++  getGeminiPage,
++  getGeminiPageUrl,
++  getShownGeminiPage,
++  navigateGeminiPage,
++  patchGeminiPage,
++  useGeminiPages,
 +  type GeminiWebviewElement,
 +} from "./geminiWebview";
 +
@@ -13485,12 +14083,13 @@ index 0000000000..de77186034
 +
 +interface GeminiSendState {
 +  readonly phase: GeminiSendPhase;
-+  readonly geminiReplying: boolean;
++  /** The thread a running send came from. */
++  readonly threadKey: string | null;
 +}
 +
 +export const useGeminiSendStore = create<GeminiSendState>()(() => ({
 +  phase: "idle",
-+  geminiReplying: false,
++  threadKey: null,
 +}));
 +
 +export interface SendToGeminiInput {
@@ -13503,7 +14102,6 @@ index 0000000000..de77186034
 +
 +const WAIT_STEP_MS = 100;
 +const PANEL_READY_TIMEOUT_MS = 12_000;
-+const NAVIGATION_TIMEOUT_MS = 12_000;
 +const STALE_REDIRECT_SETTLE_MS = 1_500;
 +const IMAGE_UPLOAD_TIMEOUT_MS = 30_000;
 +const ARRIVAL_TIMEOUT_MS = 2_500;
@@ -13514,19 +14112,20 @@ index 0000000000..de77186034
 +const MAX_LISTED_NAMES = 10;
 +const REPLYING_WATCH_MAX_MS = 3 * 60 * 1000;
 +
-+let replyingWatchTimer: number | null = null;
++const replyingWatches = new Map<string, number>();
 +
 +const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
 +
-+function startReplyingWatch(graceMs = 0): void {
-+  useGeminiSendStore.setState({ geminiReplying: true });
-+  if (replyingWatchTimer !== null) return;
++/** Locks the star button for one page while Gemini answers there. */
++function startReplyingWatch(pageId: string, graceMs = 0): void {
++  patchGeminiPage(pageId, { replying: true });
++  if (replyingWatches.has(pageId)) return;
 +  const startedAt = Date.now();
 +  let sawReplying = graceMs === 0;
-+  replyingWatchTimer = window.setInterval(() => {
-+    const webview = getGeminiWebviewElement();
++  const timer = window.setInterval(() => {
++    const webview = getGeminiElement(pageId);
 +    if (!webview || Date.now() - startedAt > REPLYING_WATCH_MAX_MS) {
-+      stopReplyingWatch();
++      stopReplyingWatch(pageId);
 +      return;
 +    }
 +    void probeGeminiPageState(webview).then((state) => {
@@ -13535,20 +14134,18 @@ index 0000000000..de77186034
 +        return;
 +      }
 +      if (sawReplying || Date.now() - startedAt >= graceMs) {
-+        stopReplyingWatch();
++        stopReplyingWatch(pageId);
 +      }
 +    });
 +  }, 750);
++  replyingWatches.set(pageId, timer);
 +}
 +
-+export function stopReplyingWatch(): void {
-+  if (replyingWatchTimer !== null) {
-+    window.clearInterval(replyingWatchTimer);
-+    replyingWatchTimer = null;
-+  }
-+  if (useGeminiSendStore.getState().geminiReplying) {
-+    useGeminiSendStore.setState({ geminiReplying: false });
-+  }
++export function stopReplyingWatch(pageId: string): void {
++  const timer = replyingWatches.get(pageId);
++  if (timer !== undefined) window.clearInterval(timer);
++  replyingWatches.delete(pageId);
++  if (getGeminiPage(pageId)?.replying) patchGeminiPage(pageId, { replying: false });
 +}
 +
 +function readThreadTitleByKey(threadKey: string): string {
@@ -13768,82 +14365,42 @@ index 0000000000..de77186034
 +  });
 +}
 +
-+async function waitForGeminiVisibleAndReady(): Promise<{
++interface ReadyGeminiPage {
 +  readonly webview: GeminiWebviewElement;
 +  readonly state: GeminiPageState;
-+} | null> {
++}
++
++/**
++ * Waits until a page is on screen and has a message box, or shows it is signed out. With a chat to
++ * expect, it also waits a moment on that chat, so the redirect from a deleted one can finish.
++ */
++async function waitForPage(
++  pageId: string,
++  expectedCanonicalKey?: string,
++): Promise<ReadyGeminiPage | null> {
 +  const deadline = Date.now() + PANEL_READY_TIMEOUT_MS;
++  let editorReadyAt: number | null = null;
 +  while (Date.now() < deadline) {
-+    const webviewState = useGeminiWebview.getState();
-+    if (webviewState.problem !== null) return null;
-+    const surfaceVisible =
-+      useBrowserSurfaceStore.getState().byTabId[GEMINI_SURFACE_ID]?.visible === true;
-+    const webview = getGeminiWebviewElement();
-+    if (surfaceVisible && webview && !webviewState.loading) {
-+      const probed = await probeGeminiPageState(webview);
-+      if (probed && (probed.hasEditor || probed.signInState === "signed-out")) {
-+        return { webview, state: probed };
++    const page = getGeminiPage(pageId);
++    if (!page || page.problem !== null) return null;
++    const surfaceVisible = useBrowserSurfaceStore.getState().byTabId[pageId]?.visible === true;
++    const webview = getGeminiElement(pageId);
++    if (surfaceVisible && webview && !page.loading) {
++      const state = await probeGeminiPageState(webview);
++      if (state?.signInState === "signed-out") return { webview, state };
++      if (state?.hasEditor) {
++        if (geminiTargetKey(getGeminiPageUrl(pageId)) !== expectedCanonicalKey) {
++          return { webview, state };
++        }
++        editorReadyAt ??= Date.now();
++        if (Date.now() - editorReadyAt >= STALE_REDIRECT_SETTLE_MS) return { webview, state };
 +      }
 +    }
 +    await sleep(WAIT_STEP_MS);
 +  }
-+  const webview = getGeminiWebviewElement();
-+  if (!webview) return null;
-+  const probed = await probeGeminiPageState(webview);
-+  return probed ? { webview, state: probed } : null;
-+}
-+
-+async function navigateAndWaitForReady(
-+  webview: GeminiWebviewElement,
-+  url: string,
-+  expectedCanonicalKey?: string,
-+): Promise<GeminiPageState | null> {
-+  const stopLoaded = new Promise<void>((resolve) => {
-+    let settled = false;
-+    const finish = () => {
-+      if (settled) return;
-+      settled = true;
-+      webview.removeEventListener("did-stop-loading", finish);
-+      resolve();
-+    };
-+    webview.addEventListener("did-stop-loading", finish, { once: true });
-+    window.setTimeout(finish, NAVIGATION_TIMEOUT_MS);
-+  });
-+
-+  useGeminiLinksStore.getState().clearPromotion();
-+  try {
-+    await webview.loadURL(url);
-+  } catch {
-+    // Electron throws ERR_ABORTED when a redirect replaces the load; wait for the page to settle.
-+  }
-+  await stopLoaded;
-+
-+  const deadline = Date.now() + NAVIGATION_TIMEOUT_MS;
-+  let editorReadyAt: number | null = null;
-+  while (Date.now() < deadline) {
-+    const probed = await probeGeminiPageState(webview);
-+    if (probed) {
-+      if (probed.signInState === "signed-out") return probed;
-+      if (probed.hasEditor) {
-+        const currentTarget = parseGeminiTarget(getGeminiCurrentUrl());
-+        // If we navigated to a specific linked chat/Notebook, allow a brief settle window so a
-+        // client-side redirect from a deleted ID back to `/app` can complete.
-+        if (
-+          expectedCanonicalKey &&
-+          currentTarget.kind !== "home" &&
-+          (currentTarget.kind === "chat" || currentTarget.kind === "notebook") &&
-+          currentTarget.canonicalKey === expectedCanonicalKey
-+        ) {
-+          if (editorReadyAt === null) editorReadyAt = Date.now();
-+          if (Date.now() - editorReadyAt >= STALE_REDIRECT_SETTLE_MS) return probed;
-+        } else {
-+          return probed;
-+        }
-+      }
-+    }
-+    await sleep(150);
-+  }
-+  return probeGeminiPageState(webview);
++  const webview = getGeminiElement(pageId);
++  const state = webview ? await probeGeminiPageState(webview) : null;
++  return webview && state ? { webview, state } : null;
 +}
 +
 +async function waitForImagesUploaded(
@@ -13926,7 +14483,8 @@ index 0000000000..de77186034
 +    if (choice !== "fill") return;
 +  }
 +
-+  useGeminiSendStore.setState({ phase: "opening" });
++  const threadKey = geminiLinkThreadKey(input.threadRef);
++  useGeminiSendStore.setState({ phase: "opening", threadKey });
 +  try {
 +    // Step 2: Do not fill while the window is hidden or minimized.
 +    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
@@ -13947,12 +14505,41 @@ index 0000000000..de77186034
 +
 +    // Step 3: Show Gemini panel before filling.
 +    useRightPanelStore.getState().open(input.threadRef, "gemini");
-+    useGeminiWebview.setState({ opened: true });
++    let threadLink = getGeminiThreadLink(threadKey);
 +
-+    const ready = await waitForGeminiVisibleAndReady();
++    // The page this message goes to. Everything below works on it alone, never on "the open page".
++    let pageId = "";
++    const lockPage = (id: string) => {
++      pageId = id;
++      useGeminiPages.setState({ sendingId: id });
++    };
++    const own = findThreadPage(threadKey);
++    const shown = getShownGeminiPage();
++    /** The linked chat was just opened, so it may still turn out to be deleted. */
++    let openedLink = false;
++    if (own) {
++      giveGeminiPage(own.id, threadKey);
++      lockPage(own.id);
++    } else if (!shown) {
++      lockPage(createGeminiPage(threadKey, getGeminiThreadChat(threadKey)?.url ?? GEMINI_HOME));
++      openedLink = threadLink !== null;
++    } else {
++      // A new chat another thread has started on is not this thread's to add to.
++      const startedByOther =
++        shown.threadKey !== null &&
++        geminiTargetKey(getGeminiPageUrl(shown.id)) === "home" &&
++        !(await isGeminiPageFree(shown.id));
++      const url = threadLink?.url ?? (startedByOther ? GEMINI_HOME : null);
++      // Every page is busy when this finds none. Then the questions below decide.
++      const taken = url && (await takeGeminiPage(threadKey, url));
++      lockPage(taken || shown.id);
++      openedLink = Boolean(taken);
++    }
++
++    const ready = await waitForPage(pageId, openedLink ? threadLink?.canonicalKey : undefined);
 +    if (!ready) {
 +      const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
-+      getGeminiWebviewElement()?.focus?.();
++      getGeminiElement(pageId)?.focus?.();
 +      toastManager.add({
 +        type: "warning",
 +        title: mSource(msg("Could not reach Gemini")),
@@ -13965,8 +14552,25 @@ index 0000000000..de77186034
 +      return;
 +    }
 +
-+    const { webview } = ready;
-+    let pageState = ready.state;
++    let { webview, state: pageState } = ready;
++    /** Loads an address for this message, and moves on to the page it opened in. */
++    const openHere = async (
++      url: string,
++      expectedCanonicalKey?: string,
++    ): Promise<GeminiPageState | null> => {
++      const page = getGeminiPage(pageId);
++      const borrowed = page !== null && page.threadKey !== null && page.threadKey !== threadKey;
++      const taken = borrowed ? await takeGeminiPage(threadKey, url) : null;
++      if (taken !== null) {
++        lockPage(taken);
++      } else {
++        giveGeminiPage(pageId, threadKey);
++        await navigateGeminiPage(pageId, url);
++      }
++      const opened = await waitForPage(pageId, expectedCanonicalKey);
++      if (opened) webview = opened.webview;
++      return opened?.state ?? null;
++    };
 +
 +    if (pageState.signInState === "signed-out" && !pageState.hasEditor) {
 +      const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
@@ -13985,7 +14589,7 @@ index 0000000000..de77186034
 +
 +    // Busy lock: never navigate away or fill while Gemini is replying.
 +    if (pageState.isReplying) {
-+      startReplyingWatch();
++      startReplyingWatch(pageId);
 +      toastManager.add({
 +        type: "info",
 +        title: mSource(msg("Gemini is still replying")),
@@ -13993,16 +14597,36 @@ index 0000000000..de77186034
 +      });
 +      return;
 +    }
-+    stopReplyingWatch();
++    stopReplyingWatch(pageId);
++    if (isGeminiChatOpenTwice(pageId)) {
++      const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
++      toastManager.add({
++        type: "warning",
++        title: mSource(msg("This Gemini chat is open twice")),
++        description: copied
++          ? mSource(
++              msg(
++                "Both have a draft or a reply running, so nothing was filled. Your message was copied to the clipboard.",
++              ),
++            )
++          : mSource(msg("Both have a draft or a reply running, so nothing was filled.")),
++      });
++      return;
++    }
 +
 +    // Step 4: Thread-to-Gemini linking, mismatch guard, and stale-link check.
-+    const threadKey = geminiLinkThreadKey(input.threadRef);
-+    let threadLink = getGeminiThreadLink(threadKey);
-+    let currentTarget = parseGeminiTarget(getGeminiCurrentUrl());
-+    const currentOwner =
-+      currentTarget.kind === "chat" || currentTarget.kind === "notebook"
-+        ? findGeminiLinkOwner(currentTarget.canonicalKey)
++    let currentTarget = parseGeminiTarget(getGeminiPageUrl(pageId));
++    /** The other thread whose chat this is: linked to it, or last opened in it. */
++    const readChatOwner = (): string | null => {
++      if (currentTarget.kind !== "chat" && currentTarget.kind !== "notebook") return null;
++      const linked = findGeminiLinkOwner(currentTarget.canonicalKey);
++      const pageOwner = getGeminiPage(pageId)?.threadKey ?? null;
++      if (linked !== null || pageOwner === null) return linked;
++      return getGeminiThreadChat(pageOwner)?.canonicalKey === currentTarget.canonicalKey
++        ? pageOwner
 +        : null;
++    };
++    const currentOwner = readChatOwner();
 +
 +    let stayInForeignChat = false;
 +    let pendingPromotionFrom: "home" | `notebook:${string}` | null = null;
@@ -14023,7 +14647,7 @@ index 0000000000..de77186034
 +          );
 +      const description = pageState.hasDraft
 +        ? mSource(
-+            msg`${{ base: baseDescription }}\nSwitching chats will leave your current unsent Gemini draft behind.`,
++            msg`${{ base: baseDescription }}\nSwitching chats can leave your current unsent Gemini draft behind.`,
 +          )
 +        : baseDescription;
 +      const choice = await openGeminiDialog({
@@ -14047,7 +14671,7 @@ index 0000000000..de77186034
 +      if (choice === "fill-here") {
 +        stayInForeignChat = true;
 +      } else if (choice === "new-chat") {
-+        const navigated = await navigateAndWaitForReady(webview, GEMINI_HOME);
++        const navigated = await openHere(GEMINI_HOME);
 +        if (!navigated || !navigated.hasEditor) {
 +          const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
 +          webview.focus?.();
@@ -14061,14 +14685,10 @@ index 0000000000..de77186034
 +          return;
 +        }
 +        pageState = navigated;
-+        currentTarget = parseGeminiTarget(getGeminiCurrentUrl());
++        currentTarget = parseGeminiTarget(getGeminiPageUrl(pageId));
 +        pendingPromotionFrom = "home";
 +      } else if (choice === "open-linked" && threadLink) {
-+        const navigated = await navigateAndWaitForReady(
-+          webview,
-+          threadLink.url,
-+          threadLink.canonicalKey,
-+        );
++        const navigated = await openHere(threadLink.url, threadLink.canonicalKey);
 +        if (!navigated) {
 +          const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
 +          webview.focus?.();
@@ -14082,7 +14702,7 @@ index 0000000000..de77186034
 +          return;
 +        }
 +        pageState = navigated;
-+        currentTarget = parseGeminiTarget(getGeminiCurrentUrl());
++        currentTarget = parseGeminiTarget(getGeminiPageUrl(pageId));
 +      }
 +    }
 +
@@ -14124,11 +14744,7 @@ index 0000000000..de77186034
 +        }
 +      }
 +
-+      const navigated = await navigateAndWaitForReady(
-+        webview,
-+        threadLink.url,
-+        threadLink.canonicalKey,
-+      );
++      const navigated = await openHere(threadLink.url, threadLink.canonicalKey);
 +      if (!navigated) {
 +        const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
 +        webview.focus?.();
@@ -14142,7 +14758,7 @@ index 0000000000..de77186034
 +        return;
 +      }
 +      pageState = navigated;
-+      currentTarget = parseGeminiTarget(getGeminiCurrentUrl());
++      currentTarget = parseGeminiTarget(getGeminiPageUrl(pageId));
 +    }
 +
 +    // Case C: Check whether loading a linked chat/Notebook redirected back to `/app` (stale link).
@@ -14178,7 +14794,7 @@ index 0000000000..de77186034
 +
 +    // Case D: Gemini is on a non-chat page (e.g. /gems or /settings) with no editor.
 +    if (!stayInForeignChat && !pageState.hasEditor && currentTarget.kind === "other") {
-+      const navigated = await navigateAndWaitForReady(webview, GEMINI_HOME);
++      const navigated = await openHere(GEMINI_HOME);
 +      if (!navigated || !navigated.hasEditor) {
 +        const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
 +        webview.focus?.();
@@ -14192,7 +14808,7 @@ index 0000000000..de77186034
 +        return;
 +      }
 +      pageState = navigated;
-+      currentTarget = parseGeminiTarget(getGeminiCurrentUrl());
++      currentTarget = parseGeminiTarget(getGeminiPageUrl(pageId));
 +    }
 +
 +    // Re-check editor and replying state after any navigation.
@@ -14210,7 +14826,7 @@ index 0000000000..de77186034
 +    }
 +
 +    if (pageState.isReplying) {
-+      startReplyingWatch();
++      startReplyingWatch(pageId);
 +      toastManager.add({
 +        type: "info",
 +        title: mSource(msg("Gemini is still replying")),
@@ -14234,6 +14850,25 @@ index 0000000000..de77186034
 +        }
 +      }
 +    }
++
++    /** Still the same page, on screen and on the same chat. Checked before every write. */
++    const targetKey = geminiTargetKey(getGeminiPageUrl(pageId));
++    const onTarget = () =>
++      useGeminiPages.getState().shownId === pageId &&
++      getGeminiElement(pageId) === webview &&
++      geminiTargetKey(getGeminiPageUrl(pageId)) === targetKey;
++    const stopMoved = async () => {
++      const copied = normalizedText ? await copyToClipboardSafe(normalizedText) : false;
++      toastManager.add({
++        type: "warning",
++        title: mSource(msg("Gemini moved to another chat")),
++        description: copied
++          ? mSource(
++              msg("Sending stopped. Your message was copied to the clipboard so you can paste it."),
++            )
++          : mSource(msg("Sending stopped. Open the right chat and try again.")),
++      });
++    };
 +
 +    // Step 5: Never overwrite an existing draft in Gemini's box.
 +    let appendMode = false;
@@ -14312,6 +14947,7 @@ index 0000000000..de77186034
 +          manualFiles.push(image);
 +          continue;
 +        }
++        if (!onTarget()) return await stopMoved();
 +        const ok = await pasteGeminiImage(webview, fetched);
 +        if (ok) {
 +          pastedCount += 1;
@@ -14342,6 +14978,7 @@ index 0000000000..de77186034
 +    let textFilled = false;
 +    if (normalizedText) {
 +      useGeminiSendStore.setState({ phase: "filling" });
++      if (!onTarget()) return await stopMoved();
 +      const focused = await focusGeminiEditor(webview, { moveToEnd: appendMode });
 +      const toInsert =
 +        appendMode && previousCharCount > 0 ? `\n\n${normalizedText}` : normalizedText;
@@ -14365,6 +15002,7 @@ index 0000000000..de77186034
 +        return;
 +      }
 +
++      if (!onTarget()) return await stopMoved();
 +      await Promise.resolve(webview.insertText(toInsert));
 +      const arrival = await waitForTextArrival(webview, normalizedText, {
 +        appended: appendMode,
@@ -14400,13 +15038,15 @@ index 0000000000..de77186034
 +      textFilled = true;
 +    }
 +
++    if (!onTarget()) return await stopMoved();
 +    // Link and arm promotion ONLY now that content is in Gemini from this thread.
 +    if (newLinkTarget !== null) {
 +      useGeminiLinksStore.getState().linkThread(threadKey, newLinkTarget);
 +    }
 +    if (pendingPromotionFrom !== null) {
-+      useGeminiLinksStore.getState().armPromotion(threadKey, pendingPromotionFrom);
++      useGeminiLinksStore.getState().armPromotion(pageId, threadKey, pendingPromotionFrom);
 +    }
++    if (!stayInForeignChat) giveGeminiPage(pageId, threadKey);
 +
 +    // Step 8: Optional auto-send (strictly text without attachments, idle, matched, no secret, no draft).
 +    const chatMatchesThread =
@@ -14436,12 +15076,12 @@ index 0000000000..de77186034
 +      useGeminiSendStore.setState({ phase: "sending" });
 +      // Brief pause so Gemini enables the Send button after insertText.
 +      await sleep(150);
-+      const sent = await clickGeminiSendButton(webview);
++      const sent = onTarget() && (await clickGeminiSendButton(webview));
 +      if (sent) {
 +        if (pendingPromotionFrom !== null) {
-+          useGeminiLinksStore.getState().markPromotionSendObserved(threadKey);
++          useGeminiLinksStore.getState().markPromotionSendObserved(pageId);
 +        }
-+        startReplyingWatch(2_500);
++        startReplyingWatch(pageId, 2_500);
 +        return;
 +      }
 +      toastManager.add({
@@ -14462,7 +15102,8 @@ index 0000000000..de77186034
 +      });
 +    }
 +  } finally {
-+    useGeminiSendStore.setState({ phase: "idle" });
++    useGeminiPages.setState({ sendingId: null });
++    useGeminiSendStore.setState({ phase: "idle", threadKey: null });
 +  }
 +}
 diff --git a/apps/web/src/components/gemini/geminiSettings.ts b/apps/web/src/components/gemini/geminiSettings.ts
@@ -14537,61 +15178,29 @@ index 0000000000..3c29bcbb66
 +        },
 +      ]
 +    : [];
-diff --git a/apps/web/src/components/gemini/geminiThreadFollow.test.ts b/apps/web/src/components/gemini/geminiThreadFollow.test.ts
-new file mode 100644
-index 0000000000..e3fa83add1
---- /dev/null
-+++ b/apps/web/src/components/gemini/geminiThreadFollow.test.ts
-@@ -0,0 +1,33 @@
-+import { describe, expect, it } from "vite-plus/test";
-+
-+import { PENDING_PROMOTION_TTL_MS } from "./geminiLinks";
-+import { canLeaveGeminiPage } from "./geminiThreadFollow";
-+
-+describe("canLeaveGeminiPage", () => {
-+  const idle = {
-+    page: { hasEditor: true, hasDraft: false, isReplying: false },
-+    sending: false,
-+    pendingSince: null,
-+    now: 1_000_000,
-+  };
-+
-+  it("leaves an idle, empty chat", () => {
-+    expect(canLeaveGeminiPage(idle)).toBe(true);
-+  });
-+
-+  it.each([
-+    ["the page cannot be read", { page: null }],
-+    ["there is no message box", { page: { ...idle.page, hasEditor: false } }],
-+    ["there is a draft", { page: { ...idle.page, hasDraft: true } }],
-+    ["Gemini is replying", { page: { ...idle.page, isReplying: true } }],
-+    ["a send is running", { sending: true }],
-+    ["a message waits for its new chat", { pendingSince: idle.now - 1_000 }],
-+  ])("stays when %s", (_name, change) => {
-+    expect(canLeaveGeminiPage({ ...idle, ...change })).toBe(false);
-+  });
-+
-+  it("stops waiting for a new chat that never came", () => {
-+    const pendingSince = idle.now - PENDING_PROMOTION_TTL_MS - 1;
-+    expect(canLeaveGeminiPage({ ...idle, pendingSince })).toBe(true);
-+  });
-+});
 diff --git a/apps/web/src/components/gemini/geminiThreadFollow.ts b/apps/web/src/components/gemini/geminiThreadFollow.ts
 new file mode 100644
-index 0000000000..d4691dc640
+index 0000000000..c34d5c7783
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiThreadFollow.ts
-@@ -0,0 +1,142 @@
-+import { PENDING_PROMOTION_TTL_MS, getGeminiThreadChat, useGeminiLinksStore } from "./geminiLinks";
-+import { type GeminiPageState, probeGeminiPageState } from "./geminiPageProbe";
+@@ -0,0 +1,179 @@
++import { getGeminiThreadChat, useGeminiLinksStore } from "./geminiLinks";
++import { probeGeminiPageState } from "./geminiPageProbe";
++import { findThreadPage, giveGeminiPage, isGeminiPageFree, takeGeminiPage } from "./geminiPool";
 +import { useGeminiSendStore } from "./geminiSend";
 +import {
-+  getGeminiCurrentUrl,
-+  getGeminiWebviewElement,
-+  navigateGemini,
-+  useGeminiWebview,
++  type GeminiPage,
++  geminiTargetKey,
++  getGeminiElement,
++  getGeminiPage,
++  getGeminiPageUrl,
++  getShownGeminiPage,
++  navigateGeminiPage,
++  patchGeminiPage,
++  showGeminiPage,
++  useGeminiPages,
 +} from "./geminiWebview";
-+import { isGeminiBoundTarget, parseGeminiTarget } from "./geminiUrls";
++import { GEMINI_ORIGIN, isGeminiBoundTarget, parseGeminiTarget } from "./geminiUrls";
 +
 +/**
 + * Passing through threads quickly loads nothing. It also gives Gemini time to show that it is
@@ -14604,114 +15213,146 @@ index 0000000000..d4691dc640
 +const NEW_CHAT_ADDRESS_MS = 15_000;
 +
 +/** The thread Gemini was last matched to, so showing the tab again does not undo browsing in it. */
-+let followedThreadKey: string | null = null;
++let settledThreadKey: string | null = null;
 +
-+/** The chat this file itself opened, which says nothing about where the user went. */
-+let openedHere: string | null = null;
-+/** The thread whose first message was still waiting for its chat's address at a thread switch. */
-+let sentFrom: { readonly threadKey: string; readonly at: number } | null = null;
++/** Who is using a page: the thread looking at it, or the one it belongs to. */
++function pageUser(page: GeminiPage, state = useGeminiPages.getState()): string | null {
++  return state.shownId === page.id ? (state.viewerKey ?? page.threadKey) : page.threadKey;
++}
 +
-+/** Remembers the chat the user opened, for the thread that was showing Gemini. */
-+function rememberChat(url: string): void {
-+  const target = parseGeminiTarget(url);
-+  if (!isGeminiBoundTarget(target) || target.canonicalKey === openedHere) return;
-+  openedHere = null;
-+  const waiting = sentFrom !== null && Date.now() - sentFrom.at < NEW_CHAT_ADDRESS_MS;
-+  const threadKey = waiting ? sentFrom!.threadKey : followedThreadKey;
-+  sentFrom = null;
++/** Remembers the chat the user opened, for the thread that was using the page. */
++function rememberChat(page: GeminiPage): void {
++  const target = parseGeminiTarget(page.currentUrl);
++  if (!isGeminiBoundTarget(target) || target.canonicalKey === page.openedByApp) return;
++  const waiting = page.sentFrom !== null && Date.now() - page.sentFrom.at < NEW_CHAT_ADDRESS_MS;
++  const threadKey = waiting ? page.sentFrom!.threadKey : pageUser(page);
++  patchGeminiPage(page.id, { openedByApp: null, sentFrom: null, threadKey });
 +  if (threadKey === null) return;
-+  const { pendingPromotion, rememberOpened } = useGeminiLinksStore.getState();
++  const { pendingByPage, rememberOpened } = useGeminiLinksStore.getState();
 +  // This address belongs to a message the star button sent from another thread.
-+  if (pendingPromotion !== null && pendingPromotion.threadKey !== threadKey) return;
++  const pending = pendingByPage[page.id];
++  if (pending && pending.threadKey !== threadKey) {
++    patchGeminiPage(page.id, { threadKey: pending.threadKey });
++    return;
++  }
 +  rememberOpened(threadKey, target);
 +}
 +
-+useGeminiWebview.subscribe((state, previous) => {
-+  if (state.currentUrl !== previous.currentUrl) rememberChat(state.currentUrl);
-+});
-+
-+const targetKey = (url: string): string => {
-+  const target = parseGeminiTarget(url);
-+  return target.kind === "chat" || target.kind === "notebook" ? target.canonicalKey : target.kind;
-+};
-+
-+/** Whether leaving the page could lose something: a reply, a draft, attached files or a send. */
-+export function canLeaveGeminiPage(input: {
-+  readonly page: Pick<GeminiPageState, "hasEditor" | "hasDraft" | "isReplying"> | null;
-+  readonly sending: boolean;
-+  /** When a filled message started waiting for its new chat's address, or null. */
-+  readonly pendingSince: number | null;
-+  readonly now: number;
-+}): boolean {
-+  const { page } = input;
-+  if (page === null || !page.hasEditor || page.hasDraft || page.isReplying) return false;
-+  if (input.sending) return false;
-+  return input.pendingSince === null || input.now - input.pendingSince > PENDING_PROMOTION_TTL_MS;
++/** Keeps a first message with the thread that sent it, when another thread takes over the page. */
++async function noteFirstMessage(id: string, threadKey: string | null): Promise<void> {
++  const webview = getGeminiElement(id);
++  if (threadKey === null || !webview) return;
++  const state = await probeGeminiPageState(webview);
++  if (!state?.isReplying || geminiTargetKey(getGeminiPageUrl(id)).startsWith("chat:")) return;
++  patchGeminiPage(id, { sentFrom: { threadKey, at: Date.now() } });
 +}
 +
-+const isSending = () => {
-+  const { phase, geminiReplying } = useGeminiSendStore.getState();
-+  return phase !== "idle" || geminiReplying;
-+};
++useGeminiPages.subscribe((state, previous) => {
++  if (state.pages.length === 0) settledThreadKey = null;
++  for (const page of state.pages) {
++    const before = previous.pages.find((entry) => entry.id === page.id);
++    if (before && before.currentUrl !== page.currentUrl) rememberChat(page);
++  }
++  if (state.shownId === previous.shownId || previous.shownId === null) return;
++  const hidden = previous.pages.find((page) => page.id === previous.shownId);
++  // Only a page that another thread was using needs a note. Its own thread is on the page already.
++  if (hidden && previous.viewerKey !== null && previous.viewerKey !== hidden.threadKey) {
++    void noteFirstMessage(hidden.id, previous.viewerKey);
++  }
++});
++
++/** Signing in goes on in the page it started in. */
++const isSigningIn = (page: GeminiPage) =>
++  page.problem === "sign-in-rejected" ||
++  URL.parse(getGeminiPageUrl(page.id))?.origin !== GEMINI_ORIGIN;
 +
 +/**
-+ * Opens the thread's linked chat, or the one last opened in it, once its Gemini tab has settled in
-+ * view. Decides once per thread switch: when it stays put, the header has a button to go there.
-+ * Returns a cancel.
++ * Shows the thread's Gemini page once its Gemini tab is in view. A page that is still open shows at
++ * once. Otherwise the thread's chat opens after a short wait. Decides once per thread switch: when
++ * nothing can move, the header has a button to go there. Returns a cancel.
 + */
 +export function followGeminiThread(threadKey: string): () => void {
-+  if (threadKey === followedThreadKey) return () => {};
-+  // The star button opened this tab and picks the chat itself.
-+  if (useGeminiSendStore.getState().phase !== "idle") {
-+    followedThreadKey = threadKey;
++  if (threadKey === settledThreadKey) return () => {};
++  const finish = () => {
++    settledThreadKey = threadKey;
++    const shown = getShownGeminiPage();
++    if (shown) showGeminiPage(shown.id, threadKey);
++  };
++  /** Whether the star button is busy, and whether it is for this very thread. */
++  const send = () => {
++    const { phase, threadKey: sender } = useGeminiSendStore.getState();
++    return phase === "idle" ? "idle" : sender === null || sender === threadKey ? "own" : "other";
++  };
++  // The star button opened this tab and picks the page itself.
++  if (send() === "own") {
++    finish();
 +    return () => {};
 +  }
 +  let cancelled = false;
 +  let timer = 0;
-+  const startedAt = Date.now();
++  let startedAt = Date.now();
 +  /** Where the page came to rest. If it moves again before it is ready, the user moved it. */
 +  let restedAt: string | null = null;
-+
-+  const finish = () => {
-+    followedThreadKey = threadKey;
-+  };
-+  const step = async () => {
-+    if (useGeminiWebview.getState().problem !== null || isSending()) return finish();
-+    const link = getGeminiThreadChat(threadKey);
-+    const webview = getGeminiWebviewElement();
-+    const page =
-+      webview && !useGeminiWebview.getState().loading ? await probeGeminiPageState(webview) : null;
-+    if (cancelled) return;
-+
-+    const current = targetKey(getGeminiCurrentUrl());
-+    if (page?.isReplying && !current.startsWith("chat:") && followedThreadKey !== null) {
-+      sentFrom = { threadKey: followedThreadKey, at: Date.now() };
-+    }
-+    if (link === null) return finish();
-+    if (page !== null) {
-+      if (current === link.canonicalKey) return finish();
-+      if (restedAt !== null && restedAt !== current) return finish();
-+      restedAt = current;
-+    }
-+    if (page?.hasEditor) {
-+      finish();
-+      const pending = useGeminiLinksStore.getState().pendingPromotion;
-+      const free = canLeaveGeminiPage({
-+        page,
-+        sending: isSending(),
-+        pendingSince: pending?.armedAt ?? null,
-+        now: Date.now(),
-+      });
-+      if (free) {
-+        openedHere = link.canonicalKey;
-+        navigateGemini(link.url);
-+      }
-+      return;
-+    }
-+    // Still loading, or not a page this can read, such as Google sign-in.
-+    if (Date.now() - startedAt > PAGE_READY_TIMEOUT_MS) return finish();
++  const again = () => {
 +    timer = window.setTimeout(() => void step(), POLL_MS);
 +  };
++
++  /** Shows the thread's page if there is one. True when that is all there is to do. */
++  const showKept = (): boolean => {
++    const page = findThreadPage(threadKey);
++    if (!page) return false;
++    settledThreadKey = null;
++    giveGeminiPage(page.id, threadKey);
++    const chat = getGeminiThreadChat(threadKey);
++    if (chat !== null && geminiTargetKey(page.currentUrl) !== chat.canonicalKey) return false;
++    finish();
++    return true;
++  };
++
++  const step = async () => {
++    const sending = send();
++    if (sending === "own") return finish();
++    if (sending === "other") {
++      // The page stays where it is until that message is in.
++      startedAt = Date.now();
++      return again();
++    }
++    if (showKept()) return;
++    const shown = getShownGeminiPage();
++    const chat = getGeminiThreadChat(threadKey);
++    if (!shown || isSigningIn(shown)) return finish();
++    if (chat === null) {
++      await noteFirstMessage(shown.id, pageUser(shown));
++      if (!cancelled) finish();
++      return;
++    }
++    const wanted = () => !cancelled && send() === "idle";
++    if (shown.threadKey !== threadKey) {
++      const taken = await takeGeminiPage(threadKey, chat.url, wanted);
++      if (cancelled) return;
++      if (taken !== null) return finish();
++      // A page that is still loading may turn out to be free.
++      const loading = useGeminiPages.getState().pages.some((page) => page.loading);
++      if (!loading || Date.now() - startedAt > PAGE_READY_TIMEOUT_MS) return finish();
++      return again();
++    }
++    // The thread's own page went somewhere else. It goes back to the thread's chat.
++    if (shown.problem !== null) return finish();
++    if (!shown.loading) {
++      const current = geminiTargetKey(shown.currentUrl);
++      if (restedAt !== null && restedAt !== current) return finish();
++      restedAt = current;
++      const free = await isGeminiPageFree(shown.id);
++      if (!wanted() || getGeminiPage(shown.id) === null) return cancelled ? undefined : finish();
++      finish();
++      if (free) void navigateGeminiPage(shown.id, chat.url);
++      return;
++    }
++    if (Date.now() - startedAt > PAGE_READY_TIMEOUT_MS) return finish();
++    again();
++  };
++
++  if (send() === "idle" && showKept()) return () => {};
 +  timer = window.setTimeout(() => void step(), SETTLE_MS);
 +  return () => {
 +    cancelled = true;
@@ -14720,9 +15361,7 @@ index 0000000000..d4691dc640
 +}
 +
 +export function resetGeminiThreadFollow(): void {
-+  followedThreadKey = null;
-+  openedHere = null;
-+  sentFrom = null;
++  settledThreadKey = null;
 +}
 diff --git a/apps/web/src/components/gemini/geminiUrls.test.ts b/apps/web/src/components/gemini/geminiUrls.test.ts
 new file mode 100644
@@ -14878,15 +15517,13 @@ index 0000000000..c8a54e0e8a
 +}
 diff --git a/apps/web/src/components/gemini/geminiWebview.ts b/apps/web/src/components/gemini/geminiWebview.ts
 new file mode 100644
-index 0000000000..b9dd560645
+index 0000000000..a9c66d88c4
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiWebview.ts
-@@ -0,0 +1,244 @@
+@@ -0,0 +1,336 @@
 +import { EnvironmentId } from "@t3tools/contracts";
 +import { create } from "zustand";
 +
-+import { dispatchCommandPalette, isCommandPaletteMounted } from "~/commandPaletteStore";
-+import { registerMenuAction } from "~/shortcuts/dispatcher";
 +import { usePrimaryEnvironmentId } from "~/state/environments";
 +import { PENDING_PROMOTION_TTL_MS, useGeminiLinksStore } from "./geminiLinks";
 +import { probeGeminiPageState } from "./geminiPageProbe";
@@ -14894,8 +15531,6 @@ index 0000000000..b9dd560645
 +import { parseGeminiTarget } from "./geminiUrls";
 +
 +export const GEMINI_HOME = "https://gemini.google.com/app";
-+/** Names the page's slot in the browser surface store. */
-+export const GEMINI_SURFACE_ID = "gemini-app";
 +/** Not a real environment. It names a cookie store of its own, apart from every Browser profile. */
 +const GEMINI_COOKIE_SCOPE = EnvironmentId.make("gemini-app");
 +
@@ -14907,50 +15542,142 @@ index 0000000000..b9dd560645
 +  insertText?: (text: string) => Promise<void> | void;
 +}
 +
-+interface GeminiWebviewState {
-+  /** The page loads the first time the tab shows, then stays for the life of the app. */
-+  readonly opened: boolean;
++/** One live Gemini page. Each has its own webview, so everything about it stays with it. */
++export interface GeminiPage {
++  /** Also names the page's slot in the browser surface store. */
++  readonly id: string;
++  /** Where the webview starts. Only changes together with `generation`, or React would reload it. */
++  readonly src: string;
++  /** Bumped to replace a webview whose process is gone. */
++  readonly generation: number;
++  /** The thread this page belongs to. */
++  readonly threadKey: string | null;
 +  readonly loading: boolean;
-+  /** Last known main-frame address of the Gemini page. */
++  /** Last known main-frame address. */
 +  readonly currentUrl: string;
 +  /** What stands in for the page: Google refused sign-in, or the page did not load. */
 +  readonly problem: "sign-in-rejected" | "failed" | null;
-+  /** Bumped to replace a page whose process is gone. */
-+  readonly generation: number;
++  readonly crashed: boolean;
++  /** Gemini is answering a message the app put there. */
++  readonly replying: boolean;
++  /** The chat the app itself opened, which says nothing about where the user went. */
++  readonly openedByApp: string | null;
++  /** A thread that sent a first message here before another thread took over the page. */
++  readonly sentFrom: { readonly threadKey: string; readonly at: number } | null;
++  /** When it was last on screen. */
++  readonly hiddenAt: number;
 +}
 +
-+export const useGeminiWebview = create<GeminiWebviewState>()(() => ({
-+  opened: false,
-+  loading: false,
-+  currentUrl: "",
-+  problem: null,
-+  generation: 0,
-+}));
++interface GeminiPagesState {
++  /** In the order they were made: Electron destroys a webview that moves in the page. */
++  readonly pages: ReadonlyArray<GeminiPage>;
++  /** The page that shows wherever a Gemini tab is open. */
++  readonly shownId: string | null;
++  /** The thread looking at the shown page, which can belong to another thread. */
++  readonly viewerKey: string | null;
++  /** The page a running send writes to. */
++  readonly sendingId: string | null;
++}
 +
-+let element: GeminiWebviewElement | null = null;
-+let crashed = false;
++const NO_PAGES: GeminiPagesState = { pages: [], shownId: null, viewerKey: null, sendingId: null };
++
++export const useGeminiPages = create<GeminiPagesState>()(() => NO_PAGES);
++
++const elements = new Map<string, GeminiWebviewElement>();
++let lastPageNumber = 0;
++
++export const findShownPage = (state: GeminiPagesState): GeminiPage | null =>
++  state.pages.find((page) => page.id === state.shownId) ?? null;
++
++export const getShownGeminiPage = (): GeminiPage | null => findShownPage(useGeminiPages.getState());
++
++export const getGeminiPage = (id: string): GeminiPage | null =>
++  useGeminiPages.getState().pages.find((page) => page.id === id) ?? null;
++
++export const getGeminiElement = (id: string): GeminiWebviewElement | null =>
++  elements.get(id) ?? null;
++
++export function patchGeminiPage(id: string, patch: Partial<Omit<GeminiPage, "id">>): void {
++  useGeminiPages.setState((state) => ({
++    pages: state.pages.map((page) => (page.id === id ? { ...page, ...patch } : page)),
++  }));
++}
++
++/** Puts a page on screen for a thread. */
++export function showGeminiPage(id: string, viewerKey: string | null): void {
++  useGeminiPages.setState((state) => ({
++    shownId: id,
++    viewerKey,
++    pages:
++      state.shownId === id
++        ? state.pages
++        : state.pages.map((page) =>
++            page.id === state.shownId ? { ...page, hiddenAt: Date.now() } : page,
++          ),
++  }));
++}
++
++/** Loads a new page and shows it. The caller checks that there is room. */
++export function createGeminiPage(threadKey: string | null, url: string): string {
++  lastPageNumber += 1;
++  const id = `gemini-app-${lastPageNumber}`;
++  const page: GeminiPage = {
++    id,
++    src: url,
++    generation: 0,
++    threadKey,
++    loading: true,
++    currentUrl: url,
++    problem: null,
++    crashed: false,
++    replying: false,
++    openedByApp: geminiTargetKey(url),
++    sentFrom: null,
++    hiddenAt: Date.now(),
++  };
++  useGeminiPages.setState((state) => ({ pages: [...state.pages, page] }));
++  showGeminiPage(id, threadKey);
++  return id;
++}
++
++export function closeGeminiPages(ids: ReadonlyArray<string>): void {
++  if (ids.length === 0) return;
++  useGeminiPages.setState((state) => ({
++    pages: state.pages.filter((page) => !ids.includes(page.id)),
++    shownId: state.shownId !== null && ids.includes(state.shownId) ? null : state.shownId,
++  }));
++  for (const id of ids) useGeminiLinksStore.getState().clearPromotion(id);
++}
++
++export function closeAllGeminiPages(): void {
++  closeGeminiPages(useGeminiPages.getState().pages.map((page) => page.id));
++  useGeminiPages.setState(NO_PAGES);
++}
++
++/** Two addresses with the same key show the same thing. */
++export function geminiTargetKey(url: string): string {
++  const target = parseGeminiTarget(url);
++  if (target.kind === "chat" || target.kind === "notebook") return target.canonicalKey;
++  return target.kind === "home" ? "home" : `other:${URL.parse(url)?.pathname ?? ""}`;
++}
 +
 +export const isSignInRejected = (rawUrl: string): boolean => {
 +  const url = URL.parse(rawUrl);
 +  return url?.hostname === "accounts.google.com" && url.pathname.startsWith("/v3/signin/rejected");
 +};
 +
-+export function getGeminiWebviewElement(): GeminiWebviewElement | null {
-+  return element;
-+}
-+
-+export function getGeminiCurrentUrl(): string {
++export function getGeminiPageUrl(id: string): string {
 +  try {
-+    const live = element?.getURL();
++    const live = elements.get(id)?.getURL();
 +    if (live) return live;
 +  } catch {
 +    // The element throws until its page is attached.
 +  }
-+  return useGeminiWebview.getState().currentUrl;
++  return getGeminiPage(id)?.currentUrl ?? "";
 +}
 +
-+function handleMainFrameUrlChange(webview: GeminiWebviewElement, url: string): void {
-+  const pending = useGeminiLinksStore.getState().pendingPromotion;
++function handleMainFrameUrlChange(id: string, webview: GeminiWebviewElement, url: string): void {
++  const pending = useGeminiLinksStore.getState().pendingByPage[id];
 +  if (!pending) return;
 +
 +  const parsed = parseGeminiTarget(url);
@@ -14958,26 +15685,25 @@ index 0000000000..b9dd560645
 +  if (parsed.kind === "notebook" && parsed.canonicalKey === pending.from) return;
 +
 +  if (pending.sendObserved) {
-+    useGeminiLinksStore.getState().handleNavigation(url);
++    useGeminiLinksStore.getState().handleNavigation(id, url);
 +    return;
 +  }
 +
 +  // If the page navigated before the reply poll ticked, check right now whether Gemini is replying.
 +  const armedAt = pending.armedAt;
 +  void probeGeminiPageState(webview).then((state) => {
-+    const latest = useGeminiLinksStore.getState().pendingPromotion;
++    const latest = useGeminiLinksStore.getState().pendingByPage[id];
 +    if (!latest || latest.armedAt !== armedAt) return;
-+    useGeminiLinksStore.getState().handleNavigation(url, {
++    useGeminiLinksStore.getState().handleNavigation(id, url, {
 +      isReplyingNow: state?.isReplying === true,
 +    });
 +  });
 +}
 +
 +/** Follows one webview element until it goes away. */
-+export function followGeminiWebview(webview: GeminiWebviewElement): () => void {
-+  element = webview;
-+  crashed = false;
-+  const { setState } = useGeminiWebview;
++export function followGeminiWebview(id: string, webview: GeminiWebviewElement): () => void {
++  elements.set(id, webview);
++  const patch = (change: Partial<Omit<GeminiPage, "id">>) => patchGeminiPage(id, change);
 +
 +  let promotionTimer: number | null = null;
 +  const stopPromotionPoll = () => {
@@ -14987,26 +15713,26 @@ index 0000000000..b9dd560645
 +    }
 +  };
 +  const syncPromotionPoll = () => {
-+    const pending = useGeminiLinksStore.getState().pendingPromotion;
++    const pending = useGeminiLinksStore.getState().pendingByPage[id];
 +    if (!pending || pending.sendObserved) {
 +      stopPromotionPoll();
 +      return;
 +    }
 +    if (promotionTimer !== null) return;
 +    promotionTimer = window.setInterval(() => {
-+      const current = useGeminiLinksStore.getState().pendingPromotion;
-+      if (!current || current.sendObserved || element !== webview) {
++      const current = useGeminiLinksStore.getState().pendingByPage[id];
++      if (!current || current.sendObserved || elements.get(id) !== webview) {
 +        stopPromotionPoll();
 +        return;
 +      }
 +      if (Date.now() - current.armedAt > PENDING_PROMOTION_TTL_MS) {
-+        useGeminiLinksStore.getState().clearPromotion();
++        useGeminiLinksStore.getState().clearPromotion(id);
 +        stopPromotionPoll();
 +        return;
 +      }
 +      void probeGeminiPageState(webview).then((state) => {
 +        if (state?.isReplying) {
-+          useGeminiLinksStore.getState().markPromotionSendObserved(current.threadKey);
++          useGeminiLinksStore.getState().markPromotionSendObserved(id);
 +          stopPromotionPoll();
 +        }
 +      });
@@ -15016,7 +15742,7 @@ index 0000000000..b9dd560645
 +  syncPromotionPoll();
 +
 +  const listeners: ReadonlyArray<readonly [string, (event: Event) => void]> = [
-+    ["did-start-loading", () => setState({ loading: true })],
++    ["did-start-loading", () => patch({ loading: true })],
 +    [
 +      "did-stop-loading",
 +      () => {
@@ -15024,18 +15750,18 @@ index 0000000000..b9dd560645
 +        try {
 +          url = webview.getURL();
 +        } catch {}
-+        setState((state) => ({ loading: false, currentUrl: url || state.currentUrl }));
++        patch({ loading: false, ...(url ? { currentUrl: url } : {}) });
 +      },
 +    ],
 +    [
 +      "did-navigate",
 +      (event) => {
 +        const { url } = event as Event & { url: string };
-+        setState({
++        patch({
 +          currentUrl: url,
 +          problem: isSignInRejected(url) ? "sign-in-rejected" : null,
 +        });
-+        handleMainFrameUrlChange(webview, url);
++        handleMainFrameUrlChange(id, webview, url);
 +      },
 +    ],
 +    [
@@ -15043,11 +15769,11 @@ index 0000000000..b9dd560645
 +      (event) => {
 +        const { url, isMainFrame } = event as Event & { url: string; isMainFrame: boolean };
 +        if (!isMainFrame) return;
-+        setState((state) => ({
++        patch({
 +          currentUrl: url,
-+          problem: isSignInRejected(url) ? "sign-in-rejected" : state.problem,
-+        }));
-+        handleMainFrameUrlChange(webview, url);
++          ...(isSignInRejected(url) ? { problem: "sign-in-rejected" } : {}),
++        });
++        handleMainFrameUrlChange(id, webview, url);
 +      },
 +    ],
 +    [
@@ -15058,14 +15784,18 @@ index 0000000000..b9dd560645
 +          isMainFrame: boolean;
 +        };
 +        // -3 is a load that another one replaced.
-+        if (isMainFrame && errorCode !== -3) setState({ problem: "failed" });
++        if (isMainFrame && errorCode !== -3) patch({ problem: "failed" });
 +      },
 +    ],
 +    [
 +      "render-process-gone",
 +      () => {
-+        crashed = true;
-+        setState({ problem: "failed", loading: false });
++        // Nothing is left to keep in a crashed page. The shown one stays to say what happened.
++        if (useGeminiPages.getState().shownId === id) {
++          patch({ crashed: true, problem: "failed", loading: false });
++        } else {
++          closeGeminiPages([id]);
++        }
 +      },
 +    ],
 +    // Clicks in the page never reach the app, so an open app menu needs this to close.
@@ -15078,45 +15808,46 @@ index 0000000000..b9dd560645
 +    ],
 +  ];
 +  for (const [name, listener] of listeners) webview.addEventListener(name, listener);
-+  // The desktop app forwards Ctrl+K from the page as a menu action.
-+  const stopPaletteKey = registerMenuAction("commandPalette.toggle", () => {
-+    if (isCommandPaletteMounted()) dispatchCommandPalette({ _tag: "ToggleMode", mode: "command" });
-+  });
 +  return () => {
 +    stopPromotionPoll();
 +    unsubscribePromotion();
-+    stopPaletteKey();
 +    for (const [name, listener] of listeners) webview.removeEventListener(name, listener);
-+    if (element === webview) element = null;
-+    setState({ loading: false, problem: null, currentUrl: "" });
++    if (elements.get(id) === webview) elements.delete(id);
 +  };
 +}
 +
-+function remountIfCrashed(): boolean {
-+  if (!crashed) return false;
-+  crashed = false;
-+  useGeminiWebview.setState((state) => ({ generation: state.generation + 1, problem: null }));
-+  return true;
-+}
-+
-+export function navigateGemini(url: string): void {
-+  useGeminiLinksStore.getState().clearPromotion();
-+  if (remountIfCrashed()) return;
-+  // A failed load reports itself through `did-fail-load`.
-+  void element?.loadURL(url).catch(() => {});
-+}
-+
-+export function openGeminiHome(): void {
-+  navigateGemini(GEMINI_HOME);
++/** Loads an address in a page that is already there. */
++export async function navigateGeminiPage(id: string, url: string): Promise<void> {
++  const page = getGeminiPage(id);
++  if (!page) return;
++  useGeminiLinksStore.getState().clearPromotion(id);
++  const opening = { currentUrl: url, openedByApp: geminiTargetKey(url), loading: true };
++  if (page.crashed) {
++    const generation = page.generation + 1;
++    patchGeminiPage(id, { ...opening, src: url, generation, crashed: false, problem: null });
++    return;
++  }
++  const webview = elements.get(id);
++  if (!webview) return;
++  patchGeminiPage(id, opening);
++  try {
++    await webview.loadURL(url);
++  } catch {
++    // A failed load reports itself through `did-fail-load`, and a redirect ends as ERR_ABORTED.
++  }
 +}
 +
 +export function reloadGemini(): void {
-+  if (!remountIfCrashed()) element?.reload();
++  const page = getShownGeminiPage();
++  if (!page) return;
++  if (page.crashed) void navigateGeminiPage(page.id, page.currentUrl || GEMINI_HOME);
++  else elements.get(page.id)?.reload();
 +}
 +
 +/** The open chat, or Gemini's start page while the tab is anywhere else, such as signing in. */
 +export function geminiSystemBrowserUrl(): string {
-+  const url = getGeminiCurrentUrl();
++  const page = getShownGeminiPage();
++  const url = page ? getGeminiPageUrl(page.id) : "";
 +  return URL.parse(url)?.origin === new URL(GEMINI_HOME).origin ? url : GEMINI_HOME;
 +}
 +

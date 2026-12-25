@@ -4,6 +4,18 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.10.2 (2026-12-25)
+
+### Added
+- **Instant switching between two Gemini chats.** The app now keeps up to two Gemini pages open: the one you see and the one you used before it. Going back to a thread whose chat is still open shows it at once, without loading Gemini again.
+- **Drafts and replies wait in their own page.** An unsent draft, attached files or a running reply stay with their thread while you use Gemini in another one. The app never reuses or closes such a page by itself.
+- **Easy on memory.** A second page opens only when you need it. It closes after 10 minutes without use, or about a minute after Gemini leaves the screen.
+
+### Changed
+- **The star is stricter about threads.** It now also asks where a message should go when Gemini shows a chat that another thread opened, even if that chat was never linked. It no longer adds a message to another thread's unsent draft in a new chat.
+- **A send stays with its page.** If Gemini moves to another chat before the message is in, the app stops and copies your text to the clipboard.
+- **The star waits only for its own chat.** A reply running in another thread's Gemini page no longer blocks it.
+
 ## 1.10.1 (2026-12-25)
 
 ### Added
