@@ -4,7 +4,7 @@ What Brew & Build adds to the [T3 Code](https://github.com/pingdotgg/t3code) app
 
 ## All features in one place
 
-Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 15 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 14 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
 
 <!-- features:start -->
 | Feature | What it does | Where |
@@ -14,7 +14,6 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Context meter and handoff](#context-meter-and-handoff) | Carry a summary into a fresh thread. | Telemetry bar |
 | [Cheat sheet](#thread-menu-and-quick-reference) | When to hand off, and what the keys do. | Info button on the telemetry bar |
 | [Recover without AI](#recover-without-ai) | A fresh thread from local notes, even at 0% quota. | Thread menu |
-| [Orchestrate a task](#orchestrate-a-task) | Plan, build and review across your accounts. | Telemetry bar and Thread menu |
 | [Send shortcuts](#sending-while-the-ai-works) | Queue, steer, or send and move on. | Settings → Keybindings |
 | [Auto-Guard](#auto-guard) | Pauses automated work past your limits. | Settings → Threads |
 | [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
@@ -56,13 +55,12 @@ The meter shows context used, approximate tokens, and turns. It turns amber at 6
 ### Thread menu and quick reference
 
 - **Thread → Hand off to a fresh thread** is the same handoff as above. Once context passes 60%, the button itself reads **Hand off**.
-- **Thread → Orchestrate a task** plans, builds and reviews a task across your accounts. See [Orchestrate a task](#orchestrate-a-task).
 - **Thread → Recover without AI** starts a fresh thread from local notes. See [Recover without AI](#recover-without-ai).
 - **Thread → Clear session** starts a fresh session in the same thread. Click again to confirm.
 - **Thread → Auto-Guard** turns [Auto-Guard](#auto-guard) on or off.
 - **ⓘ** opens the cheat sheet, which says when to use `/clear`, Hand off, `/compact`, and rewind.
 
-The cheat sheet has three tabs: **Brew & Build**, **Claude Code** and **Antigravity**. It opens on the tab for the thread's provider, and on that tab it leaves out commands the agent does not offer. Rows that run many agents or keep taking turns (`Ultracode`, `/goal`, `/batch`, Orchestrate a task) carry an amber **High usage** mark, because one of them can spend much more of your limit than a single turn. The **Ultracode** switch in the model picker shows the same mark. The list scrolls when the window is short.
+The cheat sheet has three tabs: **Brew & Build**, **Claude Code** and **Antigravity**. It opens on the tab for the thread's provider, and on that tab it leaves out commands the agent does not offer. Rows that run many agents or keep taking turns (such as `Ultracode`, `/goal` and `/batch`) carry an amber **High usage** mark, because one of them can spend much more of your limit than a single turn. The **Ultracode** switch in the model picker shows the same mark. The list scrolls when the window is short.
 
 <img src="images/cheat-sheet.png" alt="The cheat sheet on the Claude Code tab, with High usage rows in amber" width="420">
 
@@ -81,46 +79,6 @@ Pick an account and a new thread opens in the same project with a short set of n
 The notes are written on your PC from what is already stored, so no model is called and it works even at 0% quota. They stay around 1,200 tokens. They tell the next agent to check `git status` and `git diff` first and not to redo finished work. Anything still running in the old thread is stopped first, so two agents never edit the same folder. Accounts that are signed out are not listed.
 
 <img src="images/recover.png" alt="Recover without AI in the Thread menu, with the account to continue on" width="640">
-
-### Orchestrate a task
-
-For work with several steps that one account may not finish. Click **Orchestrator** on the telemetry bar, or use the Thread menu or `Ctrl+K`. Describe the task and how to tell it works, then choose **Start run**. The window shows who does each part, and **Change defaults** opens the settings.
-
-<img src="images/orchestrate.png" alt="The Orchestrate a task window with the task and one line of defaults" width="480">
-
-Set the defaults once in **Settings → Threads → Orchestrator**. They are saved on this device:
-
-- **Planner** writes a short plan. It is asked not to edit.
-- **Builder** makes the edits and runs the tests.
-- **Reviewer** (optional) is given only the plan, the diff and the test output, and is asked not to edit.
-
-Leave Planner or Builder on **Automatic** to use the thread's own account. Add fallback accounts to any role. An account that has this much of a limit left or less (the **quota floor**: 5%, 10% or 20%), or that fails, is passed over, and the next one takes over with notes about what is done. A signed-out account stays in your list and is skipped until you sign in again. If no account is left for a step, the run stops and waits for you. The run shows in **Workflows**, with the step it is on.
-
-<img src="images/orchestrator-settings.png" alt="Orchestrator settings with a planner, builder and reviewer" width="640">
-
-**Back and forth.** While a workflow run is working or waiting for you, the button on the telemetry bar shows it, such as **Orchestrator: Step 4** or **Orchestrator: Needs you**. Click it in any thread that has started to open the run. In Workflows, **Back to threads** returns you to where you were. To start another run meanwhile, use the Thread menu or `Ctrl+K`.
-
-![The Orchestrator button while a run is working, and when it needs you](images/orchestrator-pill.png)
-
-**Decision cards.** When a choice is yours to make, such as wording, look or scope, the builder is told to stop and ask instead of guessing. The card lists two or three options with their trade-offs and marks one as **Recommended**. Pick **Something else** to type your own answer. The run waits until you choose.
-
-<img src="images/decision-card.png" alt="A decision card with three options, one marked Recommended" width="640">
-
-**Alerts.** You are told when a workflow run needs you, finishes, ends early or pauses. Click the alert to open the run.
-
-- **Needs you**: the run has a question, or it stopped trying after a step kept failing.
-- **Run paused**: a step failed, and the run will try again by itself.
-
-Alerts follow your notification settings, and none is shown for a run you are already looking at.
-
-**The result** is a short summary: **What changed**, **What was checked** and **What needs you**. The checks are what the builder reported, so look over anything important yourself.
-
-Good to know:
-
-- It needs Workflows to be on: **Settings → Labs**.
-- It uses at least two agent turns, so it is marked **High usage**. For a small change, send a normal message instead. The planner says so when a task is small.
-- Only one run works in a folder at a time, and the menu item is greyed out while a turn is running in the thread.
-- "Asked not to edit" is an instruction to the agent. It is not enforced for planner or reviewer.
 
 ### Sending while the AI works
 
@@ -279,12 +237,14 @@ Use Google's own Gemini web app beside your work, in the desktop app. You sign i
 
 **To open it:** open the right panel and choose **Gemini App**, directly below **Browser**. While that list is showing, you can also press `G`. The first time, sign in to Google as you would in a browser.
 
-- **It stays open.** There is one Gemini page for the whole app. Switching tabs or threads does not reload it, and you stay signed in after a restart.
+- **It stays open.** There is one Gemini page for the whole app. Switching tabs does not reload it, and you stay signed in after a restart.
 - **The bar above the page** has **New chat**, **Reload** and **Open in browser**, and shows **Linked** when the open chat belongs to this thread. The `...` menu has **Link this chat** (or **Link this Notebook**), **Open linked chat**, **Unlink** and **Clear session**, which signs you out of Gemini in this app. Clear session asks first, and your chats stay in your Google account.
 - **Send a message to Gemini.** Click the star under any message. Gemini App opens if it was hidden, the message goes into Gemini's box, and you press Send. If the text cannot be filled in completely, the app copies the full message to your clipboard and tells you.
-- **Images and files.** Images on the message are added to Gemini too, and your clipboard stays as it was. For videos, PDFs and other files, a note offers a **Download** button for each one, so you can add them by hand.
+- **Images and files.** Images on the message are added to Gemini too, and your clipboard stays as it was. For videos, PDFs and other files, a note offers a **Download** button, so you can add them by hand. Gemini takes up to 10 files per message, counting files already in its box. The note offers any further images as a download, for a follow-up message.
 - **One Gemini chat for each thread.** A thread remembers its own Gemini chat or Notebook. When the first message in a Notebook starts a new chat, the link moves to that chat. Clicking another chat in Gemini's sidebar does not change the link. If the linked chat no longer exists, the app clears the link and says so. Deleting a thread removes its link too.
-- **Checks before anything is filled in.** If Gemini already has a draft, you choose **Append**, **Copy** or **Cancel**. If the open chat belongs to another thread, the app asks where the message should go. If the message looks like it contains a password or key, the app names the type and asks first. It waits while Gemini is replying. The check for keys knows common formats only, so look over what you send.
+- **Gemini follows your threads.** Switch to another thread that shows Gemini App, and Gemini goes to that thread's linked chat. Without a link, it goes back to the chat you last opened while that thread showed Gemini. A thread that never opened a chat leaves the page as it is. Remembering a chat is not the same as linking it: only a link counts for sending.
+- **Drafts and replies are safe.** Gemini stays put while it is replying, or while its box holds unsent text or attached files. Choose **Linked chat** or **Last chat** in the bar above the page when you are ready to go to the thread's own chat.
+- **Checks before anything is filled in.** If Gemini already has a draft or attached files, you choose **Append**, **Copy** or **Cancel**. If the open chat belongs to another thread, the app asks where the message should go. If the message looks like it contains a password or key, the app names the type and asks first. It waits while Gemini is replying. The check for keys knows common formats only, so look over what you send.
 - **Links to other sites** open in your normal browser.
 - **App shortcuts** such as `Ctrl+K` still work while you are in the page. Copy, paste and undo work as usual.
 

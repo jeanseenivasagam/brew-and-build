@@ -4,6 +4,22 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.10.1 (2026-12-25)
+
+### Added
+- **Gemini follows your threads.** When you switch to another thread with Gemini App open, Gemini goes to that thread's linked chat. If you never linked one, it goes back to the chat you last opened while that thread showed Gemini. A thread that never opened a chat leaves the page as it is.
+- **Nothing gets lost on a switch.** Gemini stays where it is while it is replying, or while its box holds unsent text or attached files. **Linked chat** or **Last chat** in the bar above the page then takes you to the thread's own chat.
+- **Up to 10 files per Gemini message.** That is Gemini's own limit. If a message has more images, the first ones go along and a note offers the rest as a download, for a follow-up message.
+
+### Changed
+- **One Download all button.** When more than four files need adding by hand, the note shows one button instead of one for each file.
+
+### Fixed
+- **Files attached in Gemini now count as a draft.** Clicking the star no longer mixes a message with files you had already added there, and auto-send leaves them alone.
+
+### Removed
+- **Orchestrator.** The button under the composer, the **Orchestrate a task** window, its settings and its workflow are gone, along with the Windows notifications for workflow runs. T3 Code's own Workflows are still there under **Settings > Labs**, and **Back to threads** still takes you out of them. **Antigravity Orchestrator** in the model picker is a different feature and stays.
+
 ## 1.10.0 (2026-12-25)
 
 ### Added

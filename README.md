@@ -87,15 +87,6 @@ What each project, thread and question cost, and how long your agents worked. **
 <br>
 
 <p align="center">
-  <img src="docs/promo/feature-orchestrator.png" alt="A decision card with three options, and the Orchestrator button showing a step and Needs you" width="100%">
-</p>
-
-### Orchestrator
-Hand over a job with several steps. One AI plans, one builds, and one can review, with fallback accounts when a limit runs low. When a choice is yours to make, it is told to stop and ask you. The button under the composer shows the step it is on and takes you back to the run. [How it works →](docs/features.md#orchestrate-a-task)
-
-<br>
-
-<p align="center">
   <img src="docs/promo/feature-day-night.png" alt="Draft and Malt theme, split between night and day" width="100%">
 </p>
 
@@ -118,7 +109,7 @@ Also included:
 - [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
 - [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
-- [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click, and keep one Gemini chat for each thread.
+- [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click, and it opens each thread's own Gemini chat when you switch threads.
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 - [Skills](docs/features.md#skills): see every skill your agents can find, edit your own, and switch off or remove the ones you do not need.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.
