@@ -12526,68 +12526,6 @@ index 258c4a9745..565b6c0134 100644
  ## Composer context
  
  Git-backed projects show branch and worktree controls below the composer before the first message. Turn on **Settings → Appearance → Composer context** (web and desktop) to keep those controls visible after the thread starts.
-diff --git a/docs/user/claude-md-web-template.md b/docs/user/claude-md-web-template.md
-new file mode 100644
-index 0000000000..5f90325008
---- /dev/null
-+++ b/docs/user/claude-md-web-template.md
-@@ -0,0 +1,56 @@
-+# `CLAUDE.md` template for web projects
-+
-+A short global `CLAUDE.md` keeps every Claude turn cheaper on website work: smaller diffs, fewer full-file reads, and noisy logs kept out of the main conversation. Claude Code reads `~/.claude/CLAUDE.md` for every project and `CLAUDE.md` at the repo root for one project.
-+
-+Copy the block below and trim anything that does not fit your stack. Keep it short: the file is sent with every request, so each line is paid for (at the cached rate when the cache is warm) on every turn.
-+
-+```markdown
-+# Working rules (web)
-+
-+## Edits
-+
-+- Change only the lines the task needs. Use targeted edits, never rewrite a whole file
-+  unless I ask or the file is under ~40 lines.
-+- Do not reformat, reorder imports, or rename things you were not asked to touch.
-+- For CSS and copy tweaks: edit the exact rule or string, no refactors, no new abstractions.
-+- Prefer existing components, tokens, and utility classes over new ones.
-+
-+## Reading
-+
-+- Search first (grep/glob), then read only the line ranges you need. Do not read whole
-+  files over ~200 lines, generated files, lockfiles, `dist/`, `build/`, or minified assets.
-+- Never paste full HTML, CSS, DOM snapshots, or screenshots' worth of markup back to me.
-+  Reference paths and line numbers.
-+
-+## Builds, tests, and logs
-+
-+- Run builds, tests, and linters yourself, and keep their output short: use quiet flags or
-+  keep only the last lines. Report pass/fail, the first error with file:line, and the fix.
-+- Never echo full build or test output into the conversation.
-+- For visual checks, describe what changed and where; do not dump the page source.
-+
-+## Helper agents
-+
-+- Do not start subagents or delegate for small tasks (a few files, one build, a lookup).
-+  Do the work yourself. Start one only if I ask, or a job would flood the conversation with
-+  output you cannot trim.
-+
-+## Effort and scope
-+
-+- Small, well-specified changes (spacing, colors, copy, one component): low effort, no plan.
-+- Layout or behavior changes across several files: short plan (3–5 bullets) first, then edit.
-+- If a task grows past ~5 files or the context is getting long, stop and suggest a handoff
-+  summary instead of pushing on.
-+
-+## Replies
-+
-+- Keep replies short: what changed (files + one line each), anything I must check, next step.
-+- No recap of the whole task, no repeated code I can see in the diff.
-+```
-+
-+## Why these rules save tokens
-+
-+- **Minimal diffs**: A rewritten 600-line file costs its full length in output tokens, and the next turn re-reads it. A three-line edit costs three lines.
-+- **Targeted reads**: Every line Claude reads stays in the context and is re-sent each turn until the next clear or handoff.
-+- **Short logs, few helpers**: Build and test output can run to tens of thousands of tokens, so trim it at the source. A helper agent starts cold and reads the project again, which costs more than it saves on a small task.
-+- **Low effort for small changes**: Less thinking per turn on work that does not need it. Set it at the start of a thread so the prompt cache stays valid. See [Token and cache telemetry](./token-telemetry.md#keep-threads-lean).
 diff --git a/docs/user/composer.md b/docs/user/composer.md
 index 1e42bb0666..3c8e5873a9 100644
 --- a/docs/user/composer.md
@@ -12626,10 +12564,10 @@ index c3557a5f3e..bef5f84ca2 100644
 +Choose **Add Claude account** in **Settings → Providers**, name it, then sign in from the terminal that opens. Pick the account in the model picker; T3 Code never switches for you. Removing the provider leaves its sign-in files in `~/.t3/claude-profiles`.
 diff --git a/docs/user/token-telemetry.md b/docs/user/token-telemetry.md
 new file mode 100644
-index 0000000000..a877f4d27f
+index 0000000000..259b24c0c6
 --- /dev/null
 +++ b/docs/user/token-telemetry.md
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,35 @@
 +# Token and cache telemetry
 +
 +The telemetry bar under the composer shows how warm the prompt cache is, how much of the context window the conversation uses, and gives one-click controls to keep long threads cheap. Auto-Guard pauses background work before it runs up a large bill.
@@ -12665,10 +12603,6 @@ index 0000000000..a877f4d27f
 +2. Click **Continue in fresh thread** to open the new draft. The old thread's queue stays held until you resume it or remove those messages.
 +
 +To keep going in the same thread instead, click **Resume** in the composer. Resuming starts a new turn allowance. After a context pause, only the turn limit applies until you send a message yourself.
-+
-+## Web development defaults
-+
-+For website builds, start from the [`CLAUDE.md` template for web projects](./claude-md-web-template.md). It asks the agent for minimal diffs, targeted reads, low effort for small CSS and copy changes, short build output, and no helper agents for small tasks.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
 index 000cf47baf..b0ee446e94 100644
 --- a/docs/user/usage.md

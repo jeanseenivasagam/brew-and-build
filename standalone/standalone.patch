@@ -10847,10 +10847,10 @@ index 0000000000..d0061cb9ae
 +}
 diff --git a/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
 new file mode 100644
-index 0000000000..74d98c647c
+index 0000000000..b4b980124c
 --- /dev/null
 +++ b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
-@@ -0,0 +1,1134 @@
+@@ -0,0 +1,1216 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The panel, store and page host are real; only the desktop app's bridge is replaced.
 +import "~/index.css";
 +
@@ -10993,7 +10993,7 @@ index 0000000000..74d98c647c
 +  state: GeminiPageState;
 +  truncateAt: number | null;
 +  sendClicks: number;
-+  pastedImages: number;
++  pasted: Array<{ readonly name: string; readonly mimeType: string; readonly base64: string }>;
 +  redirectOnLoad?: ((url: string) => string) | undefined;
 +}
 +
@@ -11011,7 +11011,7 @@ index 0000000000..74d98c647c
 +    text: initial?.text ?? "",
 +    truncateAt: initial?.truncateAt ?? null,
 +    sendClicks: 0,
-+    pastedImages: 0,
++    pasted: [],
 +    redirectOnLoad: initial?.redirectOnLoad,
 +    state: {
 +      hasEditor: true,
@@ -11079,7 +11079,8 @@ index 0000000000..74d98c647c
 +    }
 +    if (code.includes('new ClipboardEvent("paste"')) {
 +      if (!sim.state.hasEditor) return false;
-+      sim.pastedImages += 1;
++      const [base64, name, mimeType] = JSON.parse(`[${/\)\(([^()]+)\)$/.exec(code)![1]}]`);
++      sim.pasted.push({ name, mimeType, base64 });
 +      sim.state = { ...sim.state, uploadCount: sim.state.uploadCount + 1 };
 +      return true;
 +    }
@@ -11432,31 +11433,31 @@ index 0000000000..74d98c647c
 +  await expect.poll(() => sim.text).toBe("Hello stale");
 +});
 +
-+it("shows a Download notice for non-image attachments and lets the user link/unlink in the header", async () => {
++it("shows a Download notice for other files and lets the user link/unlink in the header", async () => {
 +  using _state = resetGeminiState();
 +  const onFileDownload = vi.fn();
-+  const pdfFile: ChatFileAttachment = {
++  const file: ChatFileAttachment = {
 +    type: "file",
 +    id: "file-1",
-+    name: "design-spec.pdf",
-+    mimeType: "application/pdf",
++    name: "design-spec.docx",
++    mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 +    sizeBytes: 2048,
 +  };
 +  await using screen = await render(
 +    <App
 +      threadId="files-t"
-+      messageText="Check the PDF"
-+      attachments={[pdfFile]}
++      messageText="Check the file"
++      attachments={[file]}
 +      onFileDownload={onFileDownload}
 +    />,
 +  );
 +  const { sim } = await openGemini({ url: "https://gemini.google.com/app/fileschat01" });
 +
 +  await screen.getByRole("button", { name: "Send to Gemini" }).click();
-+  await expect.poll(() => sim.text).toBe("Check the PDF");
-+  await expect.element(page.getByText("Add design-spec.pdf to Gemini by hand")).toBeVisible();
++  await expect.poll(() => sim.text).toBe("Check the file");
++  await expect.element(page.getByText("Add design-spec.docx to Gemini by hand")).toBeVisible();
 +  await page.getByRole("button", { name: "Download" }).click();
-+  expect(onFileDownload).toHaveBeenCalledWith(pdfFile);
++  expect(onFileDownload).toHaveBeenCalledWith(file);
 +
 +  // Header menu shows Unlink for the now-linked chat, and Link this chat after unlinking.
 +  await screen.getByRole("button", { name: "More Gemini options" }).click();
@@ -11472,7 +11473,7 @@ index 0000000000..74d98c647c
 +  using _state = resetGeminiState();
 +  // Tiny valid 1x1 PNG data URL.
 +  const pngDataUrl =
-+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
++    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 +  await using screen = await render(
 +    <App
 +      threadId="img-t"
@@ -11494,7 +11495,7 @@ index 0000000000..74d98c647c
 +  const button = screen.getByRole("button", { name: "Send to Gemini" }).element();
 +  button.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
 +
-+  await expect.poll(() => sim.pastedImages).toBe(1);
++  await expect.poll(() => sim.pasted.length).toBe(1);
 +  await expect.poll(() => sim.text).toBe("Describe this image");
 +  expect(sim.sendClicks).toBe(0);
 +});
@@ -11851,10 +11852,10 @@ index 0000000000..74d98c647c
 +    mimeType: "image/png",
 +    sizeBytes: 67,
 +    previewUrl:
-+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=",
++      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
 +  }));
 +
-+it("adds images only up to Gemini's 10 files and lists the rest", async () => {
++it("combines too many images into numbered sheets, and never auto-sends them", async () => {
 +  using _state = resetGeminiState();
 +  await using screen = await render(
 +    <App threadId="many" messageText="Compare these" attachments={pngs(12)} />,
@@ -11862,14 +11863,93 @@ index 0000000000..74d98c647c
 +  const { sim } = await openGemini({ url: GEMINI_HOME });
 +  const button = screen.getByRole("button", { name: "Send to Gemini" }).element();
 +  button.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
-+  await expect.element(page.getByText("Gemini allows up to 10 files per message")).toBeVisible();
 +  await expect
-+    .element(page.getByText(/Send these files in a follow-up message: shot-11.png, shot-12.png\./))
++    .element(page.getByText("12 images were combined into 10 numbered sheets"))
 +    .toBeVisible();
-+  await expect.element(page.getByRole("button", { name: "Download shot-11.png" })).toBeVisible();
-+  expect(sim.pastedImages).toBe(10);
++  expect(sim.pasted.map((file) => file.name)).toEqual([
++    "sheet-1-images-1-to-2.png",
++    "sheet-2-images-3-to-4.png",
++    ...Array.from({ length: 8 }, (_, index) => `sheet-${index + 3}-image-${index + 5}.png`),
++  ]);
 +  expect(sim.text).toBe("Compare these");
 +  expect(sim.sendClicks).toBe(0);
++  expect(document.body.textContent).not.toContain("Download");
++});
++
++it("still attaches exactly 10 images", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(
++    <App threadId="ten" messageText="Compare these" attachments={pngs(10)} />,
++  );
++  const { sim } = await openGemini({ url: GEMINI_HOME });
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect.poll(() => sim.text).toBe("Compare these");
++  expect(sim.pasted).toHaveLength(10);
++  await expect.poll(() => useGeminiSendStore.getState().phase).toBe("idle");
++  expect(sim.pasted[0]!.name).toBe("shot-1.png");
++  expect(document.body.textContent).not.toContain("numbered sheet");
++});
++
++it("offers the image that cannot be read as a download, and keeps the other numbers", async () => {
++  using _state = resetGeminiState();
++  const images = pngs(12).map((image, index) =>
++    index === 6 ? { ...image, previewUrl: "data:image/png;base64,AAAA" } : image,
++  );
++  await using screen = await render(<App threadId="broken" messageText="" attachments={images} />);
++  const { sim } = await openGemini({ url: GEMINI_HOME });
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect
++    .element(page.getByText("11 images were combined into 9 numbered sheets"))
++    .toBeVisible();
++  await expect.element(page.getByText(/shot-7\.png/)).toBeVisible();
++  await expect.element(page.getByRole("button", { name: "Download" })).toBeVisible();
++  expect(sim.pasted.map((file) => file.name)).toContain("sheet-6-image-8.png");
++});
++
++const pdf = (name: string, sizeBytes = 10): ChatFileAttachment => ({
++  type: "file",
++  id: name,
++  name,
++  mimeType: "application/pdf",
++  sizeBytes,
++  previewUrl: "data:application/pdf;base64,JVBERi0xLjQ=",
++});
++
++it("attaches PDFs next to the images, and offers a too large one as a download", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(
++    <App
++      threadId="mixed"
++      messageText="Read these"
++      attachments={[...pngs(10), pdf("spec.pdf"), pdf("huge.pdf", 33 * 1024 ** 2)]}
++    />,
++  );
++  const { sim } = await openGemini({ url: GEMINI_HOME });
++  const button = screen.getByRole("button", { name: "Send to Gemini" }).element();
++  button.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
++  await expect
++    .element(page.getByText("10 images were combined into 9 numbered sheets"))
++    .toBeVisible();
++  await expect.element(page.getByText(/huge\.pdf/)).toBeVisible();
++  expect(sim.pasted).toHaveLength(10);
++  expect(sim.pasted[0]).toEqual({
++    name: "spec.pdf",
++    mimeType: "application/pdf",
++    base64: "JVBERi0xLjQ=",
++  });
++  expect(sim.text).toBe("Read these");
++  expect(sim.sendClicks).toBe(0);
++});
++
++it("offers the attachments as downloads when Gemini refuses the upload", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(
++    <App threadId="refused" messageText="Read this" attachments={pngs(12)} />,
++  );
++  await openGemini({ url: GEMINI_HOME, state: { uploadError: true } });
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect.element(page.getByRole("button", { name: "Download all 12" })).toBeVisible();
++  expect(document.body.textContent).not.toContain("numbered sheet");
 +});
 +
 +it("counts files already in Gemini's box, and asks before adding to them", async () => {
@@ -11883,8 +11963,10 @@ index 0000000000..74d98c647c
 +    .element(page.getByText(/There are unsent files in Gemini's message box/))
 +    .toBeVisible();
 +  await page.getByRole("button", { name: "Append" }).click();
-+  await expect.element(page.getByRole("button", { name: "Download all 7" })).toBeVisible();
-+  expect(sim.pastedImages).toBe(1);
++  await expect
++    .element(page.getByText("8 images were combined into 1 numbered sheet"))
++    .toBeVisible();
++  expect(sim.pasted.map((file) => file.name)).toEqual(["sheet-1-images-1-to-8.png"]);
 +  expect(sim.text).toBe("And these");
 +});
 +
@@ -11897,7 +11979,7 @@ index 0000000000..74d98c647c
 +  await screen.getByRole("button", { name: "Send to Gemini" }).click();
 +  await page.getByRole("button", { name: "Append" }).click();
 +  await expect.element(page.getByText("Gemini allows up to 10 files per message")).toBeVisible();
-+  expect(sim.pastedImages).toBe(0);
++  expect(sim.pasted).toHaveLength(0);
 +  expect(sim.text).toBe("One more");
 +});
 +
@@ -12670,7 +12752,7 @@ index 0000000000..11b6acca70
 +});
 diff --git a/apps/web/src/components/gemini/SendToGeminiButton.tsx b/apps/web/src/components/gemini/SendToGeminiButton.tsx
 new file mode 100644
-index 0000000000..0dc9b7fed7
+index 0000000000..2605e0653d
 --- /dev/null
 +++ b/apps/web/src/components/gemini/SendToGeminiButton.tsx
 @@ -0,0 +1,86 @@
@@ -12714,8 +12796,8 @@ index 0000000000..0dc9b7fed7
 +  const waiting = busy || geminiReplying;
 +
 +  const tooltip =
-+    phase === "uploading-images"
-+      ? gt`Uploading images to Gemini...`
++    phase === "uploading-files"
++      ? gt`Uploading files to Gemini...`
 +      : busy
 +        ? gt`Sending to Gemini...`
 +        : geminiReplying
@@ -13241,10 +13323,10 @@ index 0000000000..7587308cdc
 +}
 diff --git a/apps/web/src/components/gemini/geminiPageProbe.ts b/apps/web/src/components/gemini/geminiPageProbe.ts
 new file mode 100644
-index 0000000000..a44da72338
+index 0000000000..223a7de4d7
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiPageProbe.ts
-@@ -0,0 +1,291 @@
+@@ -0,0 +1,297 @@
 +import type { GeminiWebviewElement } from "./geminiWebview";
 +
 +export type GeminiSignInState = "signed-in" | "signed-out" | "unknown";
@@ -13274,7 +13356,7 @@ index 0000000000..a44da72338
 +
 +/**
 + * Shared DOM helpers evaluated inside the guest page.
-+ * Kept strictly read-only except when focusing, pasting an image, or clicking Send.
++ * Kept strictly read-only except when focusing, pasting a file, or clicking Send.
 + */
 +const PAGE_DOM_HELPERS = `
 +const isVisible = (el) => !!el && el.getClientRects().length > 0;
@@ -13480,9 +13562,15 @@ index 0000000000..a44da72338
 +  }
 +}
 +
-+export async function pasteGeminiImage(
++export interface GeminiFile {
++  readonly base64: string;
++  readonly name: string;
++  readonly mimeType: string;
++}
++
++export async function pasteGeminiFile(
 +  webview: GeminiWebviewElement,
-+  image: { readonly base64: string; readonly name: string; readonly mimeType: string },
++  attachment: GeminiFile,
 +): Promise<boolean> {
 +  if (typeof webview.executeJavaScript !== "function") return false;
 +  const script = `((base64, name, mimeType) => {
@@ -13503,7 +13591,7 @@ index 0000000000..a44da72338
 +    });
 +    editor.dispatchEvent(event);
 +    return true;
-+  })(${JSON.stringify(image.base64)}, ${JSON.stringify(image.name)}, ${JSON.stringify(image.mimeType)})`;
++  })(${JSON.stringify(attachment.base64)}, ${JSON.stringify(attachment.name)}, ${JSON.stringify(attachment.mimeType)})`;
 +  try {
 +    webview.focus?.();
 +    return Boolean(await webview.executeJavaScript(script, true));
@@ -14006,10 +14094,10 @@ index 0000000000..250c317cf6
 +}
 diff --git a/apps/web/src/components/gemini/geminiSend.ts b/apps/web/src/components/gemini/geminiSend.ts
 new file mode 100644
-index 0000000000..d61870d0b8
+index 0000000000..9c2ff356cb
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiSend.ts
-@@ -0,0 +1,1096 @@
+@@ -0,0 +1,1196 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 +import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
@@ -14044,13 +14132,15 @@ index 0000000000..d61870d0b8
 +import {
 +  clickGeminiSendButton,
 +  focusGeminiEditor,
-+  pasteGeminiImage,
++  pasteGeminiFile,
 +  probeGeminiPageState,
 +  verifyGeminiTextArrival,
++  type GeminiFile,
 +  type GeminiPageState,
 +} from "./geminiPageProbe";
 +import { detectGeminiSecrets, formatSecretTypeList } from "./geminiSecretCheck";
 +import { readGeminiSetting } from "./geminiSettings";
++import { buildImageSheet, splitIntoSheets } from "./geminiSheets";
 +import { parseGeminiTarget, type GeminiBoundTarget } from "./geminiUrls";
 +import {
 +  findThreadPage,
@@ -14077,7 +14167,7 @@ index 0000000000..d61870d0b8
 +  | "idle"
 +  | "opening"
 +  | "checking"
-+  | "uploading-images"
++  | "uploading-files"
 +  | "filling"
 +  | "sending";
 +
@@ -14103,10 +14193,12 @@ index 0000000000..d61870d0b8
 +const WAIT_STEP_MS = 100;
 +const PANEL_READY_TIMEOUT_MS = 12_000;
 +const STALE_REDIRECT_SETTLE_MS = 1_500;
-+const IMAGE_UPLOAD_TIMEOUT_MS = 30_000;
++const UPLOAD_TIMEOUT_MS = 30_000;
 +const ARRIVAL_TIMEOUT_MS = 2_500;
 +/** Gemini's own limit, images included. It drops the rest without a notice. */
 +const GEMINI_MAX_FILES = 10;
++/** The largest PDF that was tested to attach reliably. Bigger ones get a Download button. The notices name it too. */
++const MAX_ATTACHED_PDF_MB = 32;
 +/** Up to this many files each get their own Download button. */
 +const MAX_DOWNLOAD_BUTTONS = 4;
 +const MAX_LISTED_NAMES = 10;
@@ -14213,24 +14305,89 @@ index 0000000000..d61870d0b8
 +  return resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);
 +}
 +
-+async function fetchImageForPaste(
++async function fetchAttachment(
 +  environmentId: EnvironmentId,
-+  attachment: ChatImageAttachment,
-+): Promise<{ readonly base64: string; readonly name: string; readonly mimeType: string } | null> {
++  attachment: ChatImageAttachment | ChatFileAttachment,
++): Promise<Blob | null> {
 +  try {
 +    const url = await resolveAttachmentAssetUrl(environmentId, attachment);
 +    if (!url) return null;
 +    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-+    if (!response.ok) return null;
-+    const buffer = await response.arrayBuffer();
-+    return {
-+      base64: arrayBufferToBase64(buffer),
-+      name: attachment.name || "image.png",
-+      mimeType: attachment.mimeType || response.headers.get("content-type") || "image/png",
-+    };
++    return response.ok ? await response.blob() : null;
 +  } catch {
 +    return null;
 +  }
++}
++
++async function toGeminiFile(blob: Blob, name: string, mimeType: string): Promise<GeminiFile> {
++  return { base64: arrayBufferToBase64(await blob.arrayBuffer()), name, mimeType };
++}
++
++const isAttachablePdf = (file: ChatFileAttachment): boolean =>
++  (file.mimeType === "application/pdf" || /\.pdf$/i.test(file.name)) &&
++  file.sizeBytes <= MAX_ATTACHED_PDF_MB * 1024 ** 2;
++
++/** One file to add to Gemini's box, and the attachments it holds. */
++interface GeminiUpload {
++  readonly sources: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
++  readonly make: () => Promise<{
++    readonly file: GeminiFile | null;
++    readonly unreadable: ReadonlyArray<ChatImageAttachment | ChatFileAttachment>;
++    readonly shrunk?: boolean;
++  }>;
++}
++
++/** The attachment as it is. */
++function plainUpload(
++  environmentId: EnvironmentId,
++  attachment: ChatImageAttachment | ChatFileAttachment,
++): GeminiUpload {
++  return {
++    sources: [attachment],
++    make: async () => {
++      const blob = await fetchAttachment(environmentId, attachment);
++      if (!blob) return { file: null, unreadable: [attachment] };
++      const mimeType =
++        attachment.type === "file" ? "application/pdf" : attachment.mimeType || blob.type;
++      return {
++        file: await toGeminiFile(blob, attachment.name || "image.png", mimeType || "image/png"),
++        unreadable: [],
++      };
++    },
++  };
++}
++
++/** All images in order, on as many numbered sheets as there are free slots. */
++function sheetUploads(
++  environmentId: EnvironmentId,
++  images: ReadonlyArray<ChatImageAttachment>,
++  slots: number,
++): ReadonlyArray<GeminiUpload> {
++  let start = 0;
++  return splitIntoSheets(images.length, slots).map((count, index) => {
++    const first = start + 1;
++    start += count;
++    const sources = images.slice(first - 1, start);
++    const range = count === 1 ? `image-${first}` : `images-${first}-to-${start}`;
++    return {
++      sources,
++      make: async () => {
++        const { sheet, unreadable, shrunk } = await buildImageSheet(
++          sources.map((image, offset) => ({
++            number: first + offset,
++            load: () => fetchAttachment(environmentId, image),
++          })),
++        );
++        const extension = sheet?.type === "image/jpeg" ? "jpg" : "png";
++        const name = `sheet-${index + 1}-${range}.${extension}`;
++        return {
++          file: sheet && (await toGeminiFile(sheet, name, sheet.type)),
++          unreadable: unreadable.map((number) => images[number - 1]!),
++          shrunk,
++        };
++      },
++    };
++  });
 +}
 +
 +async function downloadAttachmentFallback(
@@ -14302,8 +14459,12 @@ index 0000000000..d61870d0b8
 +      description:
 +        description ??
 +        (options.textFilled
-+          ? mSource(msg("Your text was filled in Gemini. Only images attach automatically."))
-+          : mSource(msg("Only images attach automatically."))),
++          ? mSource(
++              msg(
++                "Your text was filled in Gemini. Only images and PDFs up to 32 MB attach automatically.",
++              ),
++            )
++          : mSource(msg("Only images and PDFs up to 32 MB attach automatically."))),
 +      timeout: 15_000,
 +      actionProps: {
 +        children: mSource(msg("Download")),
@@ -14321,7 +14482,9 @@ index 0000000000..d61870d0b8
 +    toastManager.add({
 +      type: "info",
 +      title: title ?? mSource(msg`Add ${{ count: files.length }} files to Gemini by hand`),
-+      description: description ?? mSource(msg`Only images attach automatically: ${{ names }}.`),
++      description:
++        description ??
++        mSource(msg`Only images and PDFs up to 32 MB attach automatically: ${{ names }}.`),
 +      timeout: 15_000,
 +      actionProps: {
 +        children: mSource(msg`Download all ${{ count: files.length }}`),
@@ -14341,9 +14504,9 @@ index 0000000000..d61870d0b8
 +      description ??
 +      (options.textFilled
 +        ? mSource(
-+            msg`Your text was filled in Gemini. Only images attach automatically: ${{ names }}.`,
++            msg`Your text was filled in Gemini. Only images and PDFs up to 32 MB attach automatically: ${{ names }}.`,
 +          )
-+        : mSource(msg`Only images attach automatically: ${{ names }}.`)),
++        : mSource(msg`Only images and PDFs up to 32 MB attach automatically: ${{ names }}.`)),
 +    timeout: 15_000,
 +    actionProps: {
 +      children: mSource(msg`Download ${{ name: shortFileLabel(last.name) }}`),
@@ -14362,6 +14525,24 @@ index 0000000000..d61870d0b8
 +        },
 +      })),
 +    },
++  });
++}
++
++function showSheetsNotice(imageCount: number, sheetCount: number, shrunk: boolean): void {
++  const limit = mSource(msg`Gemini allows up to ${{ count: GEMINI_MAX_FILES }} files per message.`);
++  toastManager.add({
++    type: "info",
++    title:
++      sheetCount === 1
++        ? mSource(msg`${{ count: imageCount }} images were combined into 1 numbered sheet`)
++        : mSource(
++            msg`${{ count: imageCount }} images were combined into ${{ sheets: sheetCount }} numbered sheets`,
++          ),
++    description: shrunk
++      ? mSource(msg`${{ limit }} The images were made smaller, so small text may be hard to read.`)
++      : limit,
++    timeout: 15_000,
++    data: { fullDescription: true },
 +  });
 +}
 +
@@ -14403,11 +14584,11 @@ index 0000000000..d61870d0b8
 +  return webview && state ? { webview, state } : null;
 +}
 +
-+async function waitForImagesUploaded(
++async function waitForUploads(
 +  webview: GeminiWebviewElement,
 +  expectedCount: number,
 +): Promise<{ readonly ready: boolean; readonly hadError: boolean }> {
-+  const deadline = Date.now() + IMAGE_UPLOAD_TIMEOUT_MS;
++  const deadline = Date.now() + UPLOAD_TIMEOUT_MS;
 +  while (Date.now() < deadline) {
 +    const state = await probeGeminiPageState(webview);
 +    if (state) {
@@ -14926,53 +15107,78 @@ index 0000000000..d61870d0b8
 +      appendMode = true;
 +    }
 +
-+    // Step 6: Paste image attachments first (if any) and wait for uploads to finish.
-+    const manualFiles: Array<ChatImageAttachment | ChatFileAttachment> = [...otherFiles];
++    // Step 6: Attach images and PDFs first (if any) and wait for uploads to finish.
++    const manualFiles: Array<ChatImageAttachment | ChatFileAttachment> = [];
 +    let overLimit = false;
-+    if (images.length > 0) {
-+      useGeminiSendStore.setState({ phase: "uploading-images" });
++    const noSheets = { images: 0, count: 0, shrunk: false };
++    let sheets = noSheets;
++    if (allAttachments.length > 0) {
++      useGeminiSendStore.setState({ phase: "uploading-files" });
++      const { environmentId } = input.threadRef;
 +      // Count again: files can be added while a question is open.
 +      const initialUploads = ((await probeGeminiPageState(webview)) ?? pageState).uploadCount;
 +      const freeSlots = Math.max(0, GEMINI_MAX_FILES - initialUploads);
-+      overLimit = images.length + otherFiles.length > freeSlots;
++      // PDFs go in whole, but always leave a slot for the images.
++      const pdfs = otherFiles
++        .filter(isAttachablePdf)
++        .slice(0, Math.max(0, freeSlots - (images.length > 0 ? 1 : 0)));
++      manualFiles.push(...otherFiles.filter((file) => !pdfs.includes(file)));
++      const imageSlots = freeSlots - pdfs.length;
++      const combine = images.length > imageSlots;
++      if (imageSlots === 0) manualFiles.push(...images);
++      const imageUploads = combine
++        ? sheetUploads(environmentId, images, imageSlots)
++        : images.map((image) => plainUpload(environmentId, image));
++      const uploads = [...pdfs.map((pdf) => plainUpload(environmentId, pdf)), ...imageUploads];
++      overLimit = uploads.length + manualFiles.length > freeSlots;
++
 +      let pastedCount = 0;
-+      const pastedImages: ChatImageAttachment[] = [];
-+      for (const image of images) {
-+        if (pastedCount >= freeSlots) {
-+          manualFiles.push(image);
-+          continue;
-+        }
-+        const fetched = await fetchImageForPaste(input.threadRef.environmentId, image);
-+        if (!fetched) {
-+          manualFiles.push(image);
-+          continue;
-+        }
++      const pasted: Array<ChatImageAttachment | ChatFileAttachment> = [];
++      for (const upload of uploads) {
++        const { file, unreadable, shrunk = false } = await upload.make();
 +        if (!onTarget()) return await stopMoved();
-+        const ok = await pasteGeminiImage(webview, fetched);
-+        if (ok) {
-+          pastedCount += 1;
-+          pastedImages.push(image);
-+        } else {
-+          manualFiles.push(image);
++        if (!file || !(await pasteGeminiFile(webview, file))) {
++          manualFiles.push(...upload.sources);
++          continue;
++        }
++        pastedCount += 1;
++        manualFiles.push(...unreadable);
++        pasted.push(...upload.sources.filter((source) => !unreadable.includes(source)));
++        if (combine && imageUploads.includes(upload)) {
++          sheets = {
++            images: sheets.images + upload.sources.length - unreadable.length,
++            count: sheets.count + 1,
++            shrunk: sheets.shrunk || shrunk,
++          };
 +        }
 +      }
 +      if (pastedCount > 0) {
-+        const uploadResult = await waitForImagesUploaded(webview, initialUploads + pastedCount);
++        const uploadResult = await waitForUploads(webview, initialUploads + pastedCount);
 +        if (!uploadResult.ready) {
 +          if (uploadResult.hadError) {
-+            manualFiles.push(...pastedImages);
++            manualFiles.push(...pasted);
++            sheets = noSheets;
 +          } else {
 +            toastManager.add({
 +              type: "info",
-+              title: mSource(msg("Images are still uploading in Gemini")),
++              title: mSource(msg("Files are still uploading in Gemini")),
 +              description: mSource(
-+                msg("Wait for the image previews to finish loading before pressing Send."),
++                msg("Wait for the previews to finish loading before pressing Send."),
 +              ),
 +            });
 +          }
 +        }
 +      }
 +    }
++
++    const showFileNotices = (filled: boolean) => {
++      if (sheets.count > 0) showSheetsNotice(sheets.images, sheets.count, sheets.shrunk);
++      showManualAttachmentsNotice(input.threadRef.environmentId, manualFiles, {
++        textFilled: filled,
++        overLimit,
++        ...(input.onFileDownload ? { onFileDownload: input.onFileDownload } : {}),
++      });
++    };
 +
 +    // Step 7: Fill text and verify it arrived intact.
 +    let textFilled = false;
@@ -14992,13 +15198,7 @@ index 0000000000..d61870d0b8
 +            msg("Your message was copied to the clipboard so you can paste it."),
 +          ),
 +        });
-+        if (manualFiles.length > 0) {
-+          showManualAttachmentsNotice(input.threadRef.environmentId, manualFiles, {
-+            textFilled: false,
-+            overLimit,
-+            ...(input.onFileDownload ? { onFileDownload: input.onFileDownload } : {}),
-+          });
-+        }
++        showFileNotices(false);
 +        return;
 +      }
 +
@@ -15026,13 +15226,7 @@ index 0000000000..d61870d0b8
 +              )
 +            : mSource(msg("Your full message was copied to the clipboard so you can paste it.")),
 +        });
-+        if (manualFiles.length > 0) {
-+          showManualAttachmentsNotice(input.threadRef.environmentId, manualFiles, {
-+            textFilled: false,
-+            overLimit,
-+            ...(input.onFileDownload ? { onFileDownload: input.onFileDownload } : {}),
-+          });
-+        }
++        showFileNotices(false);
 +        return;
 +      }
 +      textFilled = true;
@@ -15093,14 +15287,8 @@ index 0000000000..d61870d0b8
 +      });
 +    }
 +
-+    // Step 9: Show non-image file notice with Download buttons if needed.
-+    if (manualFiles.length > 0) {
-+      showManualAttachmentsNotice(input.threadRef.environmentId, manualFiles, {
-+        textFilled,
-+        overLimit,
-+        ...(input.onFileDownload ? { onFileDownload: input.onFileDownload } : {}),
-+      });
-+    }
++    // Step 9: Say what was combined, and offer what was not attached as a download.
++    showFileNotices(textFilled);
 +  } finally {
 +    useGeminiPages.setState({ sendingId: null });
 +    useGeminiSendStore.setState({ phase: "idle", threadKey: null });
@@ -15153,6 +15341,208 @@ index 0000000000..eb1d7db014
 +/** The page needs the desktop app's webview, so a web client never offers it. */
 +export function useGeminiAvailable(): boolean {
 +  return useGeminiSetting("visible") && previewBridge !== null;
++}
+diff --git a/apps/web/src/components/gemini/geminiSheets.browser.test.ts b/apps/web/src/components/gemini/geminiSheets.browser.test.ts
+new file mode 100644
+index 0000000000..add74ce4ac
+--- /dev/null
++++ b/apps/web/src/components/gemini/geminiSheets.browser.test.ts
+@@ -0,0 +1,78 @@
++import { expect, it } from "vite-plus/test";
++
++import { buildImageSheet, planSheet, splitIntoSheets } from "./geminiSheets";
++
++/** One color, with a clear strip along the bottom. */
++async function picture(color: string, width: number, height: number): Promise<Blob> {
++  const canvas = new OffscreenCanvas(width, height);
++  const context = canvas.getContext("2d")!;
++  context.fillStyle = color;
++  context.fillRect(0, 0, width, height - 10);
++  return canvas.convertToBlob({ type: "image/png" });
++}
++
++const source = (number: number, blob: Blob | null) => ({ number, load: async () => blob });
++
++async function readSheet(sheet: Blob | null) {
++  const bitmap = await createImageBitmap(sheet!);
++  const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d")!;
++  context.drawImage(bitmap, 0, 0);
++  return {
++    width: bitmap.width,
++    height: bitmap.height,
++    pixel: (x: number, y: number) => Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3)),
++  };
++}
++
++it("uses every slot, evenly and in order", () => {
++  expect(splitIntoSheets(12, 10)).toEqual([2, 2, 1, 1, 1, 1, 1, 1, 1, 1]);
++  expect(splitIntoSheets(20, 10)).toEqual(Array.from({ length: 10 }, () => 2));
++  expect(splitIntoSheets(7, 3)).toEqual([3, 2, 2]);
++  expect(splitIntoSheets(3, 1)).toEqual([3]);
++  expect(splitIntoSheets(5, 0)).toEqual([]);
++});
++
++it("keeps two full HD screenshots at full size", () => {
++  const plan = planSheet([
++    { width: 1920, height: 1080 },
++    { width: 1920, height: 1080 },
++  ]);
++  expect(plan.scale).toBe(1);
++  expect(plan.columns).toBe(1);
++});
++
++it("puts phone screenshots side by side, and stays within the largest size", () => {
++  const phones = Array.from({ length: 3 }, () => ({ width: 1179, height: 2556 }));
++  expect(planSheet(phones)).toMatchObject({ columns: 3, scale: 1 });
++  const many = planSheet(Array.from({ length: 100 }, () => ({ width: 4000, height: 3000 })));
++  expect(Math.max(many.width, many.height)).toBeLessThanOrEqual(4096);
++  expect(many.cellHeight).toBeGreaterThan(100);
++});
++
++it("draws the images in order, whole and unscaled, with white behind clear parts", async () => {
++  const red = await picture("#f00", 400, 200);
++  const blue = await picture("#00f", 100, 200);
++  const result = await buildImageSheet([source(3, red), source(4, blue)]);
++  expect(result).toMatchObject({ unreadable: [], shrunk: false });
++  const sheet = await readSheet(result.sheet);
++  // Stacked: gap 24 and label 28, then the image, then the same again.
++  expect([sheet.width, sheet.height]).toEqual([448, 24 + 2 * (28 + 200 + 24)]);
++  expect(sheet.pixel(26, 53)).toEqual([255, 0, 0]);
++  expect(sheet.pixel(422, 240)).toEqual([255, 0, 0]);
++  expect(sheet.pixel(200, 248)).toEqual([255, 255, 255]);
++  expect(sheet.pixel(74, 400)).toEqual([0, 0, 255]);
++  expect(sheet.pixel(200, 400)).toEqual([128, 128, 128]);
++});
++
++it("leaves out what it cannot read, and says which", async () => {
++  const red = await picture("#f00", 40, 40);
++  const broken = new Blob(["not an image"]);
++  const result = await buildImageSheet([source(1, broken), source(2, red), source(3, null)]);
++  expect(result.unreadable).toEqual([1, 3]);
++  expect(result.sheet).not.toBeNull();
++  expect(await buildImageSheet([source(5, broken)])).toEqual({
++    sheet: null,
++    unreadable: [5],
++    shrunk: false,
++  });
++});
+diff --git a/apps/web/src/components/gemini/geminiSheets.ts b/apps/web/src/components/gemini/geminiSheets.ts
+new file mode 100644
+index 0000000000..6551a7d8b3
+--- /dev/null
++++ b/apps/web/src/components/gemini/geminiSheets.ts
+@@ -0,0 +1,112 @@
++/** Puts several images on one numbered picture, so more of them fit in a Gemini message. */
++
++export interface SheetSource {
++  /** Its place in the message, starting at 1. Drawn above the image. */
++  readonly number: number;
++  readonly load: () => Promise<Blob | null>;
++}
++
++export interface ImageSheet {
++  /** Null when none of the images could be read. */
++  readonly sheet: Blob | null;
++  readonly unreadable: ReadonlyArray<number>;
++  /** An image lost more than half its width, so small text may be hard to read. */
++  readonly shrunk: boolean;
++}
++
++interface Size {
++  readonly width: number;
++  readonly height: number;
++}
++
++const MAX_SHEET_SIDE = 4096;
++const GAP = 24;
++/** PNG keeps text sharp. Photos get far too big in it, so those sheets become JPEG. */
++const MAX_PNG_BYTES = 15 * 1024 ** 2;
++const JPEG_QUALITY = 0.92;
++
++/** How many images go on each sheet, in order. Uses every slot, so each image stays large. */
++export function splitIntoSheets(imageCount: number, slots: number): ReadonlyArray<number> {
++  const sheets = Math.min(imageCount, slots);
++  return Array.from(
++    { length: sheets },
++    (_, index) => Math.floor(imageCount / sheets) + (index < imageCount % sheets ? 1 : 0),
++  );
++}
++
++/** The grid that shrinks the images least. When several do, the one closest to a square. */
++export function planSheet(sizes: ReadonlyArray<Size>) {
++  // Never narrower than a number label.
++  const widest = Math.max(64, ...sizes.map((size) => size.width));
++  const tallest = Math.max(...sizes.map((size) => size.height));
++  const plans = sizes.map((_, index) => {
++    const columns = index + 1;
++    const rows = Math.ceil(sizes.length / columns);
++    const cellWidth = Math.min(widest, Math.floor((MAX_SHEET_SIDE - GAP) / columns) - GAP);
++    const label = Math.max(28, Math.min(72, Math.round(cellWidth / 24)));
++    const cellHeight = Math.min(tallest, Math.floor((MAX_SHEET_SIDE - GAP) / rows) - GAP - label);
++    const width = GAP + columns * (cellWidth + GAP);
++    const height = GAP + rows * (label + cellHeight + GAP);
++    const scales = sizes.map((size) =>
++      Math.min(1, cellWidth / size.width, cellHeight / size.height),
++    );
++    return { columns, cellWidth, cellHeight, label, width, height, scale: Math.min(...scales) };
++  });
++  const skew = (plan: Size) =>
++    Math.max(plan.width, plan.height) / Math.min(plan.width, plan.height);
++  return plans.reduce((best, plan) =>
++    plan.scale > best.scale + 0.001 || (plan.scale > best.scale - 0.001 && skew(plan) < skew(best))
++      ? plan
++      : best,
++  );
++}
++
++async function readBitmap(source: SheetSource): Promise<ImageBitmap | null> {
++  try {
++    const blob = await source.load();
++    return blob && (await createImageBitmap(blob));
++  } catch {
++    return null;
++  }
++}
++
++export async function buildImageSheet(sources: ReadonlyArray<SheetSource>): Promise<ImageSheet> {
++  const loaded = await Promise.all(
++    sources.map(async (source) => ({ number: source.number, bitmap: await readBitmap(source) })),
++  );
++  const images = loaded.flatMap(({ number, bitmap }) => (bitmap ? [{ number, bitmap }] : []));
++  const unreadable = loaded.filter(({ bitmap }) => !bitmap).map(({ number }) => number);
++  if (images.length === 0) return { sheet: null, unreadable, shrunk: false };
++
++  const plan = planSheet(images.map(({ bitmap }) => bitmap));
++  const canvas = new OffscreenCanvas(plan.width, plan.height);
++  const context = canvas.getContext("2d")!;
++  context.imageSmoothingQuality = "high";
++  // Mid-gray, so the edges of both light and dark screenshots stay visible.
++  context.fillStyle = "#808080";
++  context.fillRect(0, 0, plan.width, plan.height);
++  context.font = `bold ${Math.round(plan.label * 0.8)}px sans-serif`;
++  context.textBaseline = "middle";
++  for (const [index, { number, bitmap }] of images.entries()) {
++    const x = GAP + (index % plan.columns) * (plan.cellWidth + GAP);
++    const y = GAP + Math.floor(index / plan.columns) * (plan.label + plan.cellHeight + GAP);
++    const scale = Math.min(1, plan.cellWidth / bitmap.width, plan.cellHeight / bitmap.height);
++    const width = Math.max(1, Math.round(bitmap.width * scale));
++    const height = Math.max(1, Math.round(bitmap.height * scale));
++    // The number sits above the image and never covers it.
++    context.fillStyle = "#000";
++    context.fillRect(x, y, Math.max(width, plan.label * 2), plan.label);
++    context.fillStyle = "#fff";
++    context.fillText(String(number), x + plan.label * 0.3, y + plan.label * 0.55);
++    // Behind see-through parts.
++    context.fillRect(x, y + plan.label, width, height);
++    context.drawImage(bitmap, x, y + plan.label, width, height);
++    bitmap.close();
++  }
++  const png = await canvas.convertToBlob({ type: "image/png" });
++  const sheet =
++    png.size > MAX_PNG_BYTES
++      ? await canvas.convertToBlob({ type: "image/jpeg", quality: JPEG_QUALITY })
++      : png;
++  return { sheet, unreadable, shrunk: plan.scale < 0.5 };
 +}
 diff --git a/apps/web/src/components/gemini/geminiSurfaceActions.ts b/apps/web/src/components/gemini/geminiSurfaceActions.ts
 new file mode 100644
@@ -23648,8 +24038,42 @@ index 51b95565d4..2dbfcefe19 100644
    verkit@0.4.1: {}
  
    vfile-location@5.0.3:
+diff --git a/scripts/build-desktop-artifact.test.ts b/scripts/build-desktop-artifact.test.ts
+index a0587b6363..75756e88c4 100644
+--- a/scripts/build-desktop-artifact.test.ts
++++ b/scripts/build-desktop-artifact.test.ts
+@@ -3,7 +3,7 @@ import * as NodeCrypto from "node:crypto";
+ import * as NodePath from "node:path";
+ 
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+-import { createPackageWithOptions, extractFile } from "@electron/asar";
++import { createPackageWithOptions, extractFile, listPackage } from "@electron/asar";
+ import { assert, it } from "@effect/vitest";
+ import * as ConfigProvider from "effect/ConfigProvider";
+ import * as FileSystem from "effect/FileSystem";
+@@ -572,6 +572,8 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+           "node_modules/node-pty/third_party/conpty/1.0.0/win10-arm64/OpenConsole.exe",
+           "node_modules/node-pty/prebuilds/win32-x64/pty.node",
+           "node_modules/node-pty/prebuilds/linux-x64/pty.node",
++          "node_modules/node-pty/prebuilds/win32-x64/conpty.pdb",
++          "patches/example@1.0.0.patch",
+         ];
+ 
+         for (const nativeFile of nativeFiles) {
+@@ -607,6 +609,11 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
+           ).toString(),
+           "\x7fELF",
+         );
++        const packed = listPackage(asarPath, { isPack: false });
++        assert.deepEqual(
++          packed.filter((file) => file.endsWith(".pdb") || file.includes("patches")),
++          [],
++        );
+         assert.isFalse(
+           yield* fs.exists(path.join(unpackedRoot, "node_modules/node-pty/prebuilds/win32-arm64")),
+         );
 diff --git a/scripts/build-desktop-artifact.ts b/scripts/build-desktop-artifact.ts
-index c2668e68dd..7928cbcda8 100644
+index c2668e68dd..9ccc484cd7 100644
 --- a/scripts/build-desktop-artifact.ts
 +++ b/scripts/build-desktop-artifact.ts
 @@ -65,7 +65,7 @@ import { Command, Flag } from "effect/cli";
@@ -23661,7 +24085,18 @@ index c2668e68dd..7928cbcda8 100644
  const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
  
  const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
-@@ -2928,7 +2928,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+@@ -1065,6 +1065,10 @@ export const WINDOWS_SERVER_ASAR_IGNORE_GLOBS = [
+   "**/node_modules/.bin",
+   "**/node_modules/.bin/**",
+   "**/*.map",
++  // Only the install step reads the patches, and nothing reads node-pty's debug symbols.
++  "patches",
++  "patches/**",
++  "**/node_modules/node-pty/**/*.pdb",
+ ] as const;
+ 
+ export function resolveWindowsServerAsarIgnoreGlobs(arch: typeof BuildArch.Type) {
+@@ -2928,7 +2932,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
      afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
      appId: DESKTOP_APP_ID,
      productName: resolveDesktopProductName(version),
@@ -23671,7 +24106,7 @@ index c2668e68dd..7928cbcda8 100644
      electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
      // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
      // binary as Node, and that mode still accepts inspector flags.
-@@ -2939,6 +2940,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
+@@ -2939,6 +2944,10 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
      },
      files: [
        ...DESKTOP_FILE_EXCLUSIONS,
@@ -23682,7 +24117,7 @@ index c2668e68dd..7928cbcda8 100644
        ...(platform === "mac"
          ? resolveMacFileExclusions(arch)
          : platform === "linux"
-@@ -4195,7 +4200,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
+@@ -4195,7 +4204,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
        ? path.join(stageAppDir, WINDOWS_SERVER_RESOURCE_SOURCE_DIR, WINDOWS_SERVER_ASAR_RESOURCE)
        : undefined;
    const stagePackageJson: StagePackageJson = {
@@ -23691,7 +24126,7 @@ index c2668e68dd..7928cbcda8 100644
      version: appVersion,
      buildVersion: appVersion,
      t3codeCommitHash: commitHash,
-@@ -4204,10 +4209,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
+@@ -4204,10 +4213,10 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
      private: true,
      packageManager: rootPackageJson.packageManager,
      description:

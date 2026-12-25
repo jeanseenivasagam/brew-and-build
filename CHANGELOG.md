@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.10.3 (2026-12-26)
+
+### Added
+- **More than 10 images in one Gemini message.** Gemini takes 10 files per message. When a message has more images than Gemini has room for, the app now combines them into numbered sheets, in order, and adds those. The sheets share all the free places, so each image stays as large as possible. A note says how many images went into how many sheets.
+- **PDFs go along.** PDFs on a message are now added to Gemini's box too, up to 32 MB each. Other files still get a **Download** button.
+
+### Changed
+- **Smaller app.** Files that the app never uses are left out of the package.
+
 ## 1.10.2 (2026-12-25)
 
 ### Added
