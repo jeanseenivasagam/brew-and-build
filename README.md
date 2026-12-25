@@ -118,7 +118,7 @@ Also included:
 - [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
 - [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
-- [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel with your own Google account, send messages and images with the star button, and keep one Gemini chat linked per thread.
+- [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click, and keep one Gemini chat for each thread.
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 - [Skills](docs/features.md#skills): see every skill your agents can find, edit your own, and switch off or remove the ones you do not need.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.

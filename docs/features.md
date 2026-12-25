@@ -280,11 +280,11 @@ Use Google's own Gemini web app beside your work, in the desktop app. You sign i
 **To open it:** open the right panel and choose **Gemini App**, directly below **Browser**. While that list is showing, you can also press `G`. The first time, sign in to Google as you would in a browser.
 
 - **It stays open.** There is one Gemini page for the whole app. Switching tabs or threads does not reload it, and you stay signed in after a restart.
-- **The bar above the page** has **New chat**, **Reload** and **Open in browser**, plus a **Linked** indicator when the thread is bound to a chat. The `...` menu has **Link this chat** (or **Link this Notebook**), **Open linked chat**, **Unlink** and **Clear session**, which signs you out of Gemini in this app. Clear session asks first, and your chats stay in your Google account.
-- **Send messages from your thread.** Click the four-point Gemini star in any message footer to open Gemini if hidden, fill the message into Gemini's box, verify that all text arrived, and focus it so you press Send. If Gemini's box cannot be reached or cuts text off, the full message is copied to your clipboard instead.
-- **Attachments.** Image attachments paste into Gemini and wait for upload to finish without touching your clipboard. Videos, PDFs and other files leave your text filled and show a notice with a **Download** button for each file to attach by hand.
-- **One Gemini chat per thread.** Each thread binds to its own Gemini chat or Notebook (treating `/u/<n>/` account links as the same chat). Sending from a Notebook follows its first redirect to the new chat automatically; clicking an unrelated chat in Gemini's sidebar never overwrites the link. Deleted chats clear their stale link only when you are surely signed in, and deleting a thread removes its saved link.
-- **Safety guards.** Existing unsent drafts in Gemini are never overwritten (choose **Append**, **Copy** or **Cancel**). Sending from another thread stops with a mismatch dialog so a message never goes into the wrong thread's chat silently. A light check warns on common secret patterns before filling and cancels auto-send. Sending waits while Gemini is replying or another send is running.
+- **The bar above the page** has **New chat**, **Reload** and **Open in browser**, and shows **Linked** when the open chat belongs to this thread. The `...` menu has **Link this chat** (or **Link this Notebook**), **Open linked chat**, **Unlink** and **Clear session**, which signs you out of Gemini in this app. Clear session asks first, and your chats stay in your Google account.
+- **Send a message to Gemini.** Click the star under any message. Gemini App opens if it was hidden, the message goes into Gemini's box, and you press Send. If the text cannot be filled in completely, the app copies the full message to your clipboard and tells you.
+- **Images and files.** Images on the message are added to Gemini too, and your clipboard stays as it was. For videos, PDFs and other files, a note offers a **Download** button for each one, so you can add them by hand.
+- **One Gemini chat for each thread.** A thread remembers its own Gemini chat or Notebook. When the first message in a Notebook starts a new chat, the link moves to that chat. Clicking another chat in Gemini's sidebar does not change the link. If the linked chat no longer exists, the app clears the link and says so. Deleting a thread removes its link too.
+- **Checks before anything is filled in.** If Gemini already has a draft, you choose **Append**, **Copy** or **Cancel**. If the open chat belongs to another thread, the app asks where the message should go. If the message looks like it contains a password or key, the app names the type and asks first. It waits while Gemini is replying. The check for keys knows common formats only, so look over what you send.
 - **Links to other sites** open in your normal browser.
 - **App shortcuts** such as `Ctrl+K` still work while you are in the page. Copy, paste and undo work as usual.
 
@@ -292,9 +292,9 @@ Use Google's own Gemini web app beside your work, in the desktop app. You sign i
 
 | Switch | Starts | What it does |
 | --- | --- | --- |
-| **Show Gemini App** | On | Offers Gemini App in the right panel and shows the message-footer star button. Turning it off hides both and closes the page, while keeping you signed in. |
+| **Show Gemini App** | On | Offers Gemini App in the right panel and the star under messages. Turning it off hides both and closes the page, but keeps you signed in. |
 | **Share Browser's cookies with Gemini App** | Off | Uses the Google sign-in from Browser's Default profile, so you sign in once for both. Agents that use Browser can then reach the same Google account. Leave it off to keep Gemini separate. |
-| **Auto-send messages to Gemini** | Off | Submits plain-text messages automatically when you click the star button in a matched idle chat. You can also hold `Shift+Click`. Always drops back to fill and focus for attachments, drafts, chat mismatches or secret warnings. |
+| **Auto-send messages to Gemini** | Off | Clicking the star also presses Send. You can do the same for one message with `Shift` and click. It sends text only, and only into a new chat or the chat linked to the thread. With attachments, a draft, another thread's chat or a possible key, it fills in the message and leaves Send to you. |
 
 If Google refuses to sign you in inside the app, a note says so and offers **Open in system browser**.
 

@@ -9776,7 +9776,7 @@ index 522c04b2b8..257d1ea524 100644
  import { formatShortcutLabel, shortcutLabelForCommand } from "../../keybindings";
  import { primaryServerKeybindingsAtom } from "../../state/server";
 diff --git a/apps/web/src/components/chat/TimelineAssistantRows.tsx b/apps/web/src/components/chat/TimelineAssistantRows.tsx
-index 83285b43c8..cc3b946ebe 100644
+index 83285b43c8..3aa8c917e6 100644
 --- a/apps/web/src/components/chat/TimelineAssistantRows.tsx
 +++ b/apps/web/src/components/chat/TimelineAssistantRows.tsx
 @@ -25,6 +25,7 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
@@ -9787,6 +9787,15 @@ index 83285b43c8..cc3b946ebe 100644
  import { AssistantCitationSource } from "./AssistantCitationSource";
  import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
  import { cn } from "~/lib/utils";
+@@ -280,7 +281,7 @@ function AssistantMessageMeta({
+         "flex items-center gap-2 text-xs tabular-nums transition-opacity duration-200",
+         alwaysVisible
+           ? "opacity-100"
+-          : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100",
++          : "opacity-40 pointer-coarse:opacity-100 focus-within:opacity-100 group-[:hover]/assistant:opacity-100",
+         className,
+       )}
+     >
 @@ -298,6 +299,16 @@ function AssistantMessageMeta({
        {!message.streaming && projectedItem ? (
          <AssistantReplyButton message={message} itemId={projectedItem.sourceItemId} />
@@ -9805,7 +9814,7 @@ index 83285b43c8..cc3b946ebe 100644
          <ReadAloudButton id={`${ctx.routeThreadKey}:${message.id}`} text={message.text} />
        )}
 diff --git a/apps/web/src/components/chat/TimelineUserMessageRow.tsx b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
-index 5780791292..c670f9c6b8 100644
+index 5780791292..b83472b552 100644
 --- a/apps/web/src/components/chat/TimelineUserMessageRow.tsx
 +++ b/apps/web/src/components/chat/TimelineUserMessageRow.tsx
 @@ -68,6 +68,7 @@ import {
@@ -9816,6 +9825,15 @@ index 5780791292..c670f9c6b8 100644
  import { promptLinkFor } from "../promptLinks/copyPromptLink";
  import { PierreEntryIcon } from "./PierreEntryIcon";
  import { formatBytes } from "../../lib/formatBytes";
+@@ -533,7 +534,7 @@ function AutomationMessageRow({
+       <UserMessageProjectedStatus row={row} />
+       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
+       {expanded ? (
+-        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
++        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-40 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-[:hover]:opacity-100">
+           <div className="flex shrink-0 items-center gap-2">
+             {scheduledTaskId ? (
+               <Link
 @@ -554,6 +555,12 @@ function AutomationMessageRow({
                  <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
                )}
@@ -9842,6 +9860,15 @@ index 5780791292..c670f9c6b8 100644
          {promptLink !== null && (
            <MessageCopyButton
              text={promptLink}
+@@ -1387,7 +1400,7 @@ function UserTimelineRow({
+ }
+ 
+ const ACTIONS_REVEAL_CLASS_NAME =
+-  "items-center text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100";
++  "items-center text-xs tabular-nums opacity-40 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-[:hover]:opacity-100";
+ 
+ function UserMessageIntentMarker({
+   intent,
 diff --git a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx b/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
 index 5d75e21515..ca0ea53948 100644
 --- a/apps/web/src/components/chat/TimelineWorkEntryRow.tsx
@@ -10817,10 +10844,10 @@ index 0000000000..d0061cb9ae
 +}
 diff --git a/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
 new file mode 100644
-index 0000000000..863039e6d2
+index 0000000000..ac0445ff2f
 --- /dev/null
 +++ b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
-@@ -0,0 +1,619 @@
+@@ -0,0 +1,647 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The panel, store and page host are real; only the desktop app's bridge is replaced.
 +import "~/index.css";
 +
@@ -11229,6 +11256,28 @@ index 0000000000..863039e6d2
 +  await expect.poll(() => sim.sendClicks).toBe(1);
 +});
 +
++it("never auto-sends into an open chat that was not linked to the thread", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(<App threadId="unlinked" messageText="Only for my chat" />);
++  const { sim } = await openGemini({ url: "https://gemini.google.com/app/personal001" });
++
++  const button = screen.getByRole("button", { name: "Send to Gemini" }).element();
++  button.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
++  await expect.element(page.getByText(/was not linked to the thread before/)).toBeVisible();
++  expect(sim.text).toBe("Only for my chat");
++  expect(sim.sendClicks).toBe(0);
++  expect(getGeminiThreadLink("env-1:unlinked")?.canonicalKey).toBe("chat:personal001");
++});
++
++it("auto-sends into a new chat", async () => {
++  using _state = resetGeminiState();
++  await using screen = await render(<App threadId="fresh" messageText="First message" />);
++  const { sim } = await openGemini({ url: GEMINI_HOME });
++  const button = screen.getByRole("button", { name: "Send to Gemini" }).element();
++  button.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true }));
++  await expect.poll(() => sim.sendClicks).toBe(1);
++});
++
 +it("falls back to clipboard when Gemini truncates text", async () => {
 +  using _state = resetGeminiState();
 +  const longMessage = "alpha ".repeat(80);
@@ -11265,6 +11314,12 @@ index 0000000000..863039e6d2
 +    url: "https://gemini.google.com/app/draftchat01",
 +    text: "Existing draft",
 +  });
++
++  await screen.getByRole("button", { name: "Send to Gemini" }).click();
++  await expect.element(page.getByText("Gemini already has a draft")).toBeVisible();
++  await page.getByRole("button", { name: "Cancel" }).click();
++  await expect.element(page.getByText("Gemini already has a draft")).not.toBeInTheDocument();
++  expect(getGeminiThreadLink("env-1:draft")).toBeNull();
 +
 +  await screen.getByRole("button", { name: "Send to Gemini" }).click();
 +  await expect.element(page.getByText("Gemini already has a draft")).toBeVisible();
@@ -11860,6 +11915,201 @@ index 0000000000..9a3bffc31f
 +    </div>
 +  );
 +}
+diff --git a/apps/web/src/components/gemini/MessageActionHover.browser.test.tsx b/apps/web/src/components/gemini/MessageActionHover.browser.test.tsx
+new file mode 100644
+index 0000000000..11b6acca70
+--- /dev/null
++++ b/apps/web/src/components/gemini/MessageActionHover.browser.test.tsx
+@@ -0,0 +1,189 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The timeline, styles, and star button are real; only the desktop bridge is stubbed.
++import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
++import { createRef } from "react";
++import { describe, expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { render } from "../../../test/render";
++import { MessagesTimeline } from "../chat/MessagesTimeline";
++
++vi.mock(import("../preview/previewBridge"), async (original) => ({
++  ...(await original()),
++  previewBridge: {
++    getPreviewConfig: vi.fn(async () => ({
++      partition: "persist:gemini-app",
++      webPreferences: "sandbox=true",
++      preloadUrl: "file:///preload.cjs",
++    })),
++  } as never,
++}));
++
++const ENVIRONMENT_ID = EnvironmentId.make("environment-local");
++const THREAD_ID = ThreadId.make("thread-hover-1");
++const CREATED_AT = "2026-12-25T11:43:00.000Z";
++
++function walkRules(
++  rules: CSSRuleList,
++  parentCondition: string | null,
++  matches: Array<{ selector: string; condition: string | null }>,
++) {
++  for (const rule of Array.from(rules)) {
++    if (rule instanceof CSSStyleRule) {
++      if (rule.selectorText.includes("group-\\[\\:hover\\]")) {
++        matches.push({ selector: rule.selectorText, condition: parentCondition });
++      }
++    } else if ("cssRules" in rule && rule.cssRules) {
++      const nextCondition = rule instanceof CSSMediaRule ? rule.conditionText : parentCondition;
++      walkRules(rule.cssRules as CSSRuleList, nextCondition, matches);
++    }
++  }
++}
++
++describe("Message action row hover reveal", () => {
++  it("shows subtle resting opacity, reveals to full opacity on real mouse hover without @media (hover: hover), and includes attachment-only assistant star", async () => {
++    const entries = [
++      {
++        id: "entry-user-1",
++        kind: "message" as const,
++        createdAt: CREATED_AT,
++        message: {
++          id: MessageId.make("msg-user-1"),
++          role: "user" as const,
++          text: "User question for hover check",
++          runId: null,
++          createdAt: CREATED_AT,
++          updatedAt: CREATED_AT,
++          streaming: false,
++        },
++      },
++      {
++        id: "entry-assistant-1",
++        kind: "message" as const,
++        createdAt: CREATED_AT,
++        message: {
++          id: MessageId.make("msg-assistant-1"),
++          role: "assistant" as const,
++          text: "Assistant reply for hover check",
++          runId: null,
++          createdAt: CREATED_AT,
++          updatedAt: CREATED_AT,
++          streaming: false,
++        },
++      },
++      {
++        id: "entry-user-2",
++        kind: "message" as const,
++        createdAt: CREATED_AT,
++        message: {
++          id: MessageId.make("msg-user-2"),
++          role: "user" as const,
++          text: "Send me an image",
++          runId: null,
++          createdAt: CREATED_AT,
++          updatedAt: CREATED_AT,
++          streaming: false,
++        },
++      },
++      {
++        id: "entry-assistant-attach-only",
++        kind: "message" as const,
++        createdAt: CREATED_AT,
++        message: {
++          id: MessageId.make("msg-assistant-2"),
++          role: "assistant" as const,
++          text: "",
++          attachments: [
++            {
++              type: "image" as const,
++              id: "att-1",
++              name: "shot.png",
++              mimeType: "image/png",
++              sizeBytes: 128,
++            },
++          ],
++          runId: null,
++          createdAt: CREATED_AT,
++          updatedAt: CREATED_AT,
++          streaming: false,
++        },
++      },
++    ];
++
++    const screen = await render(
++      <div className="dark h-[700px] w-[820px]" data-theme="draft-and-malt">
++        <MessagesTimeline
++          listRef={createRef()}
++          timelineEntries={entries}
++          isWorking={false}
++          latestRun={null}
++          turnDiffSummaries={[]}
++          runs={[]}
++          routeThreadKey={`environment-local:${THREAD_ID}`}
++          onOpenThread={() => {}}
++          supportsConversationRollback={false}
++          onRevertToTurnCount={() => {}}
++          isRevertingCheckpoint={false}
++          onImageExpand={() => {}}
++          activeThreadEnvironmentId={ENVIRONMENT_ID}
++          markdownCwd={undefined}
++          workspaceRoot={undefined}
++          resolvedTheme="dark"
++          timestampFormat="locale"
++          anchorMessageId={null}
++          onAnchorReady={() => {}}
++          onAnchorSizeChanged={() => {}}
++          contentInsetEndAdjustment={0}
++          emptyPlaceholderInset={0}
++          liveFollowEnabled={true}
++          onIsAtEndChange={() => {}}
++        />
++      </div>,
++    );
++
++    await expect
++      .poll(() => document.querySelectorAll('button[aria-label="Send to Gemini"]').length)
++      .toBe(4);
++
++    // Verify compiled hover rules are NOT gated behind @media (hover: hover).
++    const hoverRules: Array<{ selector: string; condition: string | null }> = [];
++    for (const sheet of Array.from(document.styleSheets)) {
++      try {
++        walkRules(sheet.cssRules, null, hoverRules);
++      } catch {
++        // Skip unreadable stylesheets.
++      }
++    }
++    const assistantHoverRule = hoverRules.find((rule) =>
++      rule.selector.includes("group-\\[\\:hover\\]\\/assistant\\:opacity-100"),
++    );
++    const userHoverRule = hoverRules.find(
++      (rule) =>
++        rule.selector.includes("group-\\[\\:hover\\]\\:opacity-100") &&
++        !rule.selector.includes("assistant"),
++    );
++    expect(assistantHoverRule).toBeDefined();
++    expect(assistantHoverRule?.condition).toBeNull();
++    expect(userHoverRule).toBeDefined();
++    expect(userHoverRule?.condition).toBeNull();
++
++    const copyButtons = [...document.querySelectorAll('button[aria-label="Copy message"]')];
++    expect(copyButtons.length).toBe(3);
++    const userActionRow = copyButtons[0]?.closest(".transition-opacity") as HTMLElement;
++    const assistantActionRow = copyButtons[1]?.closest(".transition-opacity") as HTMLElement;
++    expect(Number(getComputedStyle(userActionRow).opacity)).toBeCloseTo(0.4, 2);
++    expect(Number(getComputedStyle(assistantActionRow).opacity)).toBeCloseTo(0.4, 2);
++
++    // Real mouse hover (no click) on assistant message text reveals full opacity.
++    await page.getByText("Assistant reply for hover check").hover();
++    await expect.poll(() => Number(getComputedStyle(assistantActionRow).opacity)).toBeCloseTo(1, 2);
++    expect(document.activeElement).not.toBe(copyButtons[1]);
++
++    // Real mouse hover (no click) on user message text reveals full opacity.
++    await page.getByText("User question for hover check").hover();
++    await expect.poll(() => Number(getComputedStyle(userActionRow).opacity)).toBeCloseTo(1, 2);
++    expect(document.activeElement).not.toBe(copyButtons[0]);
++
++    await screen.unmount();
++  });
++});
 diff --git a/apps/web/src/components/gemini/SendToGeminiButton.tsx b/apps/web/src/components/gemini/SendToGeminiButton.tsx
 new file mode 100644
 index 0000000000..224aff609c
@@ -11999,10 +12249,10 @@ index 0000000000..2950f8baed
 +}
 diff --git a/apps/web/src/components/gemini/geminiLinks.test.ts b/apps/web/src/components/gemini/geminiLinks.test.ts
 new file mode 100644
-index 0000000000..e996aa84e8
+index 0000000000..99e5b50266
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiLinks.test.ts
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,114 @@
 +import { beforeEach, describe, expect, it } from "vite-plus/test";
 +
 +import {
@@ -12094,6 +12344,17 @@ index 0000000000..e996aa84e8
 +    expect(getGeminiThreadLink("env:t1")?.canonicalKey).toBe("chat:freshchat99990000");
 +  });
 +
++  it("forgets a waiting first chat when an unlinked thread is deleted", () => {
++    useGeminiLinksStore.getState().armPromotion("env:t1", "home", { sendObserved: true });
++    useGeminiLinksStore.getState().unlinkThread("env:t2");
++    expect(useGeminiLinksStore.getState().pendingPromotion?.threadKey).toBe("env:t1");
++    useGeminiLinksStore.getState().unlinkThread("env:t1");
++    useGeminiLinksStore
++      .getState()
++      .handleNavigation("https://gemini.google.com/app/newchat1234567890");
++    expect(getGeminiThreadLink("env:t1")).toBeNull();
++  });
++
 +  it("ignores expired pending promotions", () => {
 +    useGeminiLinksStore.getState().armPromotion("env:t1", "home", { sendObserved: true });
 +    const armedAt = useGeminiLinksStore.getState().pendingPromotion!.armedAt;
@@ -12108,10 +12369,10 @@ index 0000000000..e996aa84e8
 +});
 diff --git a/apps/web/src/components/gemini/geminiLinks.ts b/apps/web/src/components/gemini/geminiLinks.ts
 new file mode 100644
-index 0000000000..a1efc79025
+index 0000000000..2766203714
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiLinks.ts
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,228 @@
 +import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { ScopedThreadRef } from "@t3tools/contracts";
 +import { create } from "zustand";
@@ -12208,11 +12469,12 @@ index 0000000000..a1efc79025
 +        }),
 +      unlinkThread: (threadKey) =>
 +        set((state) => {
-+          if (!(threadKey in state.linksByThreadKey)) return state;
-+          const next = { ...state.linksByThreadKey };
-+          delete next[threadKey];
++          // A thread can wait for its first chat without having a link yet.
 +          const pendingPromotion =
 +            state.pendingPromotion?.threadKey === threadKey ? null : state.pendingPromotion;
++          if (!(threadKey in state.linksByThreadKey)) return { pendingPromotion };
++          const next = { ...state.linksByThreadKey };
++          delete next[threadKey];
 +          return { linksByThreadKey: next, pendingPromotion };
 +        }),
 +      armPromotion: (threadKey, from, options) =>
@@ -12834,10 +13096,10 @@ index 0000000000..250c317cf6
 +}
 diff --git a/apps/web/src/components/gemini/geminiSend.ts b/apps/web/src/components/gemini/geminiSend.ts
 new file mode 100644
-index 0000000000..6087ed2471
+index 0000000000..14b7795d5e
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiSend.ts
-@@ -0,0 +1,958 @@
+@@ -0,0 +1,970 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 +import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
@@ -12878,7 +13140,7 @@ index 0000000000..6087ed2471
 +} from "./geminiPageProbe";
 +import { detectGeminiSecrets, formatSecretTypeList } from "./geminiSecretCheck";
 +import { readGeminiSetting } from "./geminiSettings";
-+import { parseGeminiTarget } from "./geminiUrls";
++import { parseGeminiTarget, type GeminiBoundTarget } from "./geminiUrls";
 +import {
 +  GEMINI_HOME,
 +  GEMINI_SURFACE_ID,
@@ -13376,6 +13638,8 @@ index 0000000000..6087ed2471
 +
 +    let stayInForeignChat = false;
 +    let pendingPromotionFrom: "home" | `notebook:${string}` | null = null;
++    /** The open chat or Notebook, not linked to any thread. Linked only once the message is in. */
++    let newLinkTarget: GeminiBoundTarget | null = null;
 +
 +    // Case A: Gemini currently shows a chat or Notebook linked to a different thread.
 +    if (currentOwner !== null && currentOwner !== threadKey) {
@@ -13592,18 +13856,13 @@ index 0000000000..6087ed2471
 +      if (currentTarget.kind === "home") {
 +        pendingPromotionFrom = "home";
 +      } else if (currentTarget.kind === "notebook") {
-+        if (!threadLink) {
-+          useGeminiLinksStore.getState().linkThread(threadKey, currentTarget);
-+          threadLink = getGeminiThreadLink(threadKey);
-+        }
-+        if (threadLink?.canonicalKey === currentTarget.canonicalKey) {
++        if (!threadLink) newLinkTarget = currentTarget;
++        if (!threadLink || threadLink.canonicalKey === currentTarget.canonicalKey) {
 +          pendingPromotionFrom = currentTarget.canonicalKey;
 +        }
 +      } else if (currentTarget.kind === "chat" && !threadLink) {
-+        const owner = findGeminiLinkOwner(currentTarget.canonicalKey);
-+        if (owner === null) {
-+          useGeminiLinksStore.getState().linkThread(threadKey, currentTarget);
-+          threadLink = getGeminiThreadLink(threadKey);
++        if (findGeminiLinkOwner(currentTarget.canonicalKey) === null) {
++          newLinkTarget = currentTarget;
 +        }
 +      }
 +    }
@@ -13747,7 +14006,10 @@ index 0000000000..6087ed2471
 +      textFilled = true;
 +    }
 +
-+    // Arm tight link promotion ONLY now that content is in Gemini from this thread.
++    // Link and arm promotion ONLY now that content is in Gemini from this thread.
++    if (newLinkTarget !== null) {
++      useGeminiLinksStore.getState().linkThread(threadKey, newLinkTarget);
++    }
 +    if (pendingPromotionFrom !== null) {
 +      useGeminiLinksStore.getState().armPromotion(threadKey, pendingPromotionFrom);
 +    }
@@ -13755,9 +14017,21 @@ index 0000000000..6087ed2471
 +    // Step 8: Optional auto-send (strictly text without attachments, idle, matched, no secret, no draft).
 +    const chatMatchesThread =
 +      !stayInForeignChat &&
-+      (threadLink === null ||
++      (currentTarget.kind === "home" ||
 +        ((currentTarget.kind === "chat" || currentTarget.kind === "notebook") &&
-+          currentTarget.canonicalKey === threadLink.canonicalKey));
++          currentTarget.canonicalKey === threadLink?.canonicalKey));
++    if (wantsAutoSend && newLinkTarget !== null) {
++      // The open chat may be about something else, so the first message into it is never auto-sent.
++      toastManager.add({
++        type: "info",
++        title: mSource(msg("Message filled in Gemini")),
++        description: mSource(
++          msg(
++            "This chat was not linked to the thread before. Check it, then press Send in Gemini.",
++          ),
++        ),
++      });
++    }
 +    if (
 +      wantsAutoSend &&
 +      chatMatchesThread &&

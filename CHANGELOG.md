@@ -7,11 +7,14 @@ Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code versio
 ## 1.10.0 (2026-12-25)
 
 ### Added
-- **Send messages to Gemini with one click.** Every user and assistant message footer now has a four-point Gemini star button (hidden whenever **Show Gemini App** is off). Clicking it opens the Gemini panel if needed, fills the message into Gemini's box, checks that all the text arrived, and focuses it so you can review and send. If Gemini cannot be filled or cuts off the text, the full message is copied to your clipboard instead.
-- **Image attachments and file download notices.** Image attachments on a message paste directly into Gemini and wait until upload finishes without touching your Windows clipboard. Videos, PDFs and other files keep the text filled and show a short notice with a **Download** button for each file so you can add them by hand.
-- **One Gemini chat or Notebook per thread.** Threads bind to their own Gemini chat or Notebook (including `/u/<n>/` account links). Use the Gemini header `...` menu for **Link this chat**, **Link this Notebook**, **Open linked chat** and **Unlink**. Sending from a Notebook follows its first chat redirect automatically, stale links clear only when you are surely signed in, and deleting a thread clears its saved link.
-- **Built-in send guards.** Brew & Build never overwrites an existing draft in Gemini (**Append**, **Copy** or **Cancel**), stops on a chat mismatch when Gemini holds another thread's chat, checks outgoing text for common secret patterns before filling (naming only the type found), and waits while Gemini is replying or another send is running.
-- **Optional auto-send.** Hold `Shift+Click` on the star button, or turn on **Auto-send messages to Gemini** in **Settings > Browser > Gemini App** (off by default), to submit plain text automatically in a matched idle chat. Auto-send always drops back to fill and focus for attachments, drafts, chat mismatches or secret warnings.
+- **Send a message to Gemini.** Click the star under any message. Gemini App opens, the message goes into Gemini's box, and you press Send. If the text cannot be filled in completely, the app copies it to your clipboard and tells you.
+- **Images go along.** Images on a message are added to Gemini too. For videos, PDFs and other files, a note offers a **Download** button for each one, so you can add them by hand.
+- **One Gemini chat for each thread.** A thread remembers its own Gemini chat or Notebook. In Gemini App's `...` menu you can choose **Link this chat**, **Open linked chat** or **Unlink**. Deleting a thread also removes its link.
+- **Checks before anything is filled in.** The app never overwrites a draft in Gemini. It asks first if the open chat belongs to another thread, or if the message looks like it contains a password or key. It waits while Gemini is replying.
+- **Auto-send, off by default.** Hold `Shift` and click the star, or turn on **Auto-send messages to Gemini** in **Settings > Browser > Gemini App**. It sends text only, and only into a new chat or the chat linked to the thread.
+
+### Fixed
+- **Buttons under messages stayed invisible.** On some PCs, Copy, Fork, Reply and the time did not appear when you pointed at a message. They are now always faintly visible and brighten when you point at the message.
 
 ## 1.9.1 (2026-12-24)
 
