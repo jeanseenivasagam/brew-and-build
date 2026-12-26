@@ -4,6 +4,14 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.12.0 (2026-12-26)
+
+### Added
+- **Cross-Provider Orchestrator.** Pair a stronger **Orchestrator Model** (Planner) with a faster **Executor Model** from any enabled provider (Claude, Antigravity/Gemini, Codex, DeepSeek, OpenRouter, and other configured providers). Configure defaults under **Settings > Providers > Orchestrator** (also reachable from Settings search, `Ctrl+K`, or **Configure** in the model picker).
+- **Per-thread toggle and overrides in the model picker.** Turn **Cross-Provider Orchestrator** on or off per thread from the model picker footer, inspect the active `Planner -> Executor` pair, and override either model for that thread without changing your Settings defaults. Antigravity's built-in **Orchestrator** row stays separate and untouched.
+- **Hidden Planner-to-Executor routing.** When active, the server injects routing instructions behind the scenes so visible chat bubbles stay clean and the Planner delegates work to the chosen Executor in the same workspace via `delegate_task`.
+- **Signed-out and missing provider guard.** If the chosen Planner or Executor provider is signed out, disabled, missing, or unavailable, Settings and the model picker footer warn you and sending is blocked instead of silently falling back to another model.
+
 ## 1.11.0 (2026-12-26)
 
 ### Added

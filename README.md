@@ -108,6 +108,7 @@ Also included:
 
 - [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
 - [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
+- [Cross-Provider Orchestrator](docs/features.md#cross-provider-orchestrator): pair a Planner model with an Executor from any enabled provider, toggle it per thread in the model picker footer, and override either model per thread.
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
 - [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click. Each thread keeps its own Gemini chat, and switching between the last two is instant.
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.

@@ -3496,6 +3496,123 @@ index b476e92643..2e532bd016 100644
            });
            if (shouldResume) {
              yield* adoptClaudeSessionTaskList({
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts b/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
+index acee4e68c2..b3766b0283 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
+@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
+ import * as Stream from "effect/Stream";
+ 
+ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
++import { formatCrossProviderOrchestratorInstruction } from "@t3tools/provider-core/server/orchestrationInstructions";
+ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+ import * as EventSink from "./EventSink.ts";
+ import { withMessageReferences } from "./NotificationMailbox.ts";
+@@ -436,6 +437,27 @@ export const layer: Layer.Layer<
+             mcpAppModelContext,
+             input.threadId,
+           );
++          const steerDirective = message.context?.crossProviderOrchestrator;
++          const steerBaseText = withMessageSenderNote(
++            message,
++            projectComposerContextForProvider({
++              text: message.text,
++              records: message.context?.records ?? [],
++            }),
++          );
++          const steerText =
++            steerDirective === undefined
++              ? steerBaseText
++              : `${steerBaseText}\n\n${formatCrossProviderOrchestratorInstruction({
++                  providerInstanceId: steerDirective.executor.instanceId,
++                  model: steerDirective.executor.model,
++                  ...(steerDirective.executor.options === undefined
++                    ? {}
++                    : { options: steerDirective.executor.options }),
++                  ...(steerDirective.executorLabel === undefined
++                    ? {}
++                    : { label: steerDirective.executorLabel }),
++                })}`;
+           yield* loaded.session.value
+             .steerTurn({
+               threadId: input.threadId,
+@@ -448,13 +470,7 @@ export const layer: Layer.Layer<
+               ...(appContext.length === 0 ? {} : { appContext }),
+               message: {
+                 messageId: message.id,
+-                text: withMessageSenderNote(
+-                  message,
+-                  projectComposerContextForProvider({
+-                    text: message.text,
+-                    records: message.context?.records ?? [],
+-                  }),
+-                ),
++                text: steerText,
+                 attachments: message.attachments,
+                 createdBy: message.createdBy,
+                 creationSource: message.creationSource,
+diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+index 9d44fedc3f..c796a7793a 100644
+--- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
++++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+@@ -1,4 +1,8 @@
+ import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
++import {
++  formatCrossProviderOrchestratorDisabledInstruction,
++  formatCrossProviderOrchestratorInstruction,
++} from "@t3tools/provider-core/server/orchestrationInstructions";
+ import {
+   classifyCodexManagedError,
+   isCodexRejectedAudioInput,
+@@ -1844,10 +1848,47 @@ export const layer: Layer.Layer<
+         session,
+       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
+       // Part of the user text, so every way a turn starts carries it, after the user's own words.
+-      const userText =
++      const baseUserText =
+         run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
+           ? promptText
+           : `${promptText}\n\n${outputInstructions(run.outputSchema)}`;
++      const crossProviderDirective =
++        goalCommand || isProviderCommand(providerMessage)
++          ? undefined
++          : providerMessage.context?.crossProviderOrchestrator;
++      let crossProviderNote = "";
++      if (crossProviderDirective !== undefined) {
++        crossProviderNote = formatCrossProviderOrchestratorInstruction({
++          providerInstanceId: crossProviderDirective.executor.instanceId,
++          model: crossProviderDirective.executor.model,
++          ...(crossProviderDirective.executor.options === undefined
++            ? {}
++            : { options: crossProviderDirective.executor.options }),
++          ...(crossProviderDirective.executorLabel === undefined
++            ? {}
++            : { label: crossProviderDirective.executorLabel }),
++        });
++      } else if (!goalCommand && !isProviderCommand(providerMessage)) {
++        const previousUserRun = projection.runs
++          .filter(
++            (candidate) =>
++              candidate.ordinal < run.ordinal &&
++              candidate.userMessageId !== null &&
++              candidate.userMessageId !== providerMessage.id,
++          )
++          .toSorted((left, right) => right.ordinal - left.ordinal)[0];
++        const previousUserMessage =
++          previousUserRun?.userMessageId === undefined || previousUserRun.userMessageId === null
++            ? undefined
++            : projection.messages.find(
++                (candidate) => candidate.id === previousUserRun.userMessageId,
++              );
++        if (previousUserMessage?.context?.crossProviderOrchestrator !== undefined) {
++          crossProviderNote = formatCrossProviderOrchestratorDisabledInstruction();
++        }
++      }
++      const userText =
++        crossProviderNote.length === 0 ? baseUserText : `${baseUserText}\n\n${crossProviderNote}`;
+       // A scheduled side session can leave the last visible answer outside the conversation we resume.
+       // An undelivered send stays in the retry handoff until a prompt reaches the provider.
+       const earlierRuns = projection.runs.filter((source) => source.ordinal < followUp.ordinal);
 diff --git a/apps/server/src/orchestration-v2/usageLimitRecovery.ts b/apps/server/src/orchestration-v2/usageLimitRecovery.ts
 index 36af54e6db..770cb8d792 100644
 --- a/apps/server/src/orchestration-v2/usageLimitRecovery.ts
@@ -8999,10 +9116,10 @@ index 0000000000..423a26603c
 +  );
 +}
 diff --git a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
-index 35c964af26..92cbbe463c 100644
+index 35c964af26..5f81a34a85 100644
 --- a/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
 +++ b/apps/web/src/components/brew/CommandPaletteBrewHub.tsx
-@@ -5,15 +5,16 @@ import {
+@@ -5,15 +5,17 @@ import {
    BookOpenIcon,
    CoinsIcon,
    GaugeIcon,
@@ -9016,22 +9133,708 @@ index 35c964af26..92cbbe463c 100644
    ShieldCheckIcon,
    TimerIcon,
    UsersIcon,
++  WorkflowIcon,
 +  WrenchIcon,
  } from "lucide-react";
  
  import { BREW_HUB_GROUP, ITEM_ICON_CLASS, type CommandPaletteGroup } from "../CommandPalette.logic";
-@@ -39,7 +40,8 @@ export const BREW_FEATURE_ICONS = {
+@@ -39,7 +41,9 @@ export const BREW_FEATURE_ICONS = {
    palette: PaletteIcon,
    "refresh-cw": RefreshCwIcon,
    lifebuoy: LifeBuoyIcon,
 -  network: NetworkIcon,
 +  wrench: WrenchIcon,
++  workflow: WorkflowIcon,
 +  "graduation-cap": GraduationCapIcon,
  } satisfies Record<string, LucideIcon>;
  
  export type BrewFeatureIcon = keyof typeof BREW_FEATURE_ICONS;
+diff --git a/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx b/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx
+new file mode 100644
+index 0000000000..c114c93fd4
+--- /dev/null
++++ b/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx
+@@ -0,0 +1,183 @@
++import "~/index.css";
++
++import {
++  EnvironmentId,
++  ProviderDriverKind,
++  ProviderInstanceId,
++  type ServerProvider,
++} from "@t3tools/contracts";
++import { createModelSelection } from "@t3tools/shared/model";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++import { render } from "../../../test/render";
++import { getCustomModelOptionsByInstance } from "../../modelSelection";
++import { providerInstanceEntriesFor } from "../../providerInstances";
++import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
++import { CrossProviderOrchestratorFooter } from "./CrossProviderOrchestratorFooter";
++import { CrossProviderOrchestratorSection } from "./CrossProviderOrchestratorSection";
++import {
++  getCrossProviderOrchestratorConfig,
++  resetCrossProviderOrchestratorStoreForTests,
++  setGlobalOrchestratorExecutor,
++  setGlobalOrchestratorPlanner,
++  setThreadOrchestratorEnabled,
++  setThreadOrchestratorExecutorOverride,
++} from "./crossProviderOrchestratorStore";
++
++const ENV_ID = EnvironmentId.make("environment-local");
++const CHECKED_AT = "2026-12-26T00:00:00.000Z";
++const CLAUDE_ID = ProviderInstanceId.make("claudeAgent");
++const ANTIGRAVITY_ID = ProviderInstanceId.make("antigravity");
++
++function makeProviders(options?: { readonly antigravitySignedOut?: boolean }): ServerProvider[] {
++  return [
++    {
++      instanceId: CLAUDE_ID,
++      driver: ProviderDriverKind.make("claudeAgent"),
++      displayName: "Claude",
++      enabled: true,
++      installed: true,
++      version: "2.1.0",
++      status: "ready",
++      auth: { status: "authenticated" },
++      checkedAt: CHECKED_AT,
++      models: [
++        { slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false, capabilities: null },
++        { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false, capabilities: null },
++      ],
++      slashCommands: [],
++      skills: [],
++    },
++    {
++      instanceId: ANTIGRAVITY_ID,
++      driver: ProviderDriverKind.make("antigravity"),
++      displayName: "Antigravity",
++      enabled: true,
++      installed: true,
++      version: "1.4.0",
++      status: options?.antigravitySignedOut ? "warning" : "ready",
++      auth: { status: options?.antigravitySignedOut ? "unauthenticated" : "authenticated" },
++      checkedAt: CHECKED_AT,
++      models: [
++        { slug: "gemini-4-neon", name: "Gemini Neon", isCustom: false, capabilities: null },
++        { slug: "gemini-4-helium", name: "Gemini Helium", isCustom: false, capabilities: null },
++      ],
++      slashCommands: [],
++      skills: [],
++    },
++  ];
++}
++
++function resetOrchestratorState(): Disposable {
++  window.localStorage.clear();
++  resetCrossProviderOrchestratorStoreForTests();
++  return {
++    [Symbol.dispose]() {
++      window.localStorage.clear();
++      resetCrossProviderOrchestratorStoreForTests();
++    },
++  };
++}
++
++it("renders the Settings Orchestrator card and shows signed-out provider warnings", async () => {
++  using _reset = resetOrchestratorState();
++  setGlobalOrchestratorPlanner(createModelSelection(CLAUDE_ID, "claude-opus-4-6"));
++  setGlobalOrchestratorExecutor(createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"));
++
++  const providers = makeProviders({ antigravitySignedOut: true });
++  await using screen = await render(
++    <CrossProviderOrchestratorSection
++      environmentId={ENV_ID}
++      providers={providers}
++      readOnly={false}
++    />,
++  );
++
++  await expect.element(screen.getByText("Orchestrator Model")).toBeVisible();
++  await expect.element(screen.getByText("Executor Model")).toBeVisible();
++  const alert = screen.getByRole("alert");
++  await expect.element(alert).toBeVisible();
++  expect(alert.element().textContent).toContain(
++    "Executor model provider Antigravity is signed out.",
++  );
++
++  await userEvent.click(screen.getByRole("button", { name: "Clear Executor model" }));
++  expect(getCrossProviderOrchestratorConfig().executor).toBeNull();
++});
++
++it("toggles Cross-Provider Orchestrator in the model picker footer, applies Planner, and resets overrides", async () => {
++  using _reset = resetOrchestratorState();
++  const planner = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
++  const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
++  const overrideExecutor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium");
++  setGlobalOrchestratorPlanner(planner);
++  setGlobalOrchestratorExecutor(executor);
++
++  const providers = makeProviders();
++  const entries = providerInstanceEntriesFor(providers, DEFAULT_UNIFIED_SETTINGS, null);
++  const modelOptions = getCustomModelOptionsByInstance(DEFAULT_UNIFIED_SETTINGS, providers);
++  const onApplyPlannerSelection = vi.fn();
++  const onClosePicker = vi.fn();
++
++  await using screen = await render(
++    <CrossProviderOrchestratorFooter
++      environmentId={ENV_ID}
++      threadKey="env:thread-1"
++      providers={providers}
++      instanceEntries={entries}
++      modelOptionsByInstance={modelOptions}
++      onClosePicker={onClosePicker}
++      onApplyPlannerSelection={onApplyPlannerSelection}
++    />,
++  );
++
++  const toggle = screen.getByRole("switch", { name: "Cross-Provider Orchestrator" });
++  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
++  await userEvent.click(toggle);
++
++  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
++  expect(onApplyPlannerSelection).toHaveBeenCalledWith(planner);
++
++  setThreadOrchestratorExecutorOverride("env:thread-1", overrideExecutor);
++  await expect.element(screen.getByText("Thread override")).toBeVisible();
++  await expect.element(screen.getByRole("button", { name: /Executor: Gemini Helium/ })).toBeVisible();
++
++  // Global Executor default remains Gemini Neon.
++  expect(getCrossProviderOrchestratorConfig().executor).toEqual(executor);
++
++  await userEvent.click(screen.getByRole("button", { name: /Reset per-thread overrides/ }));
++  await expect.element(screen.getByText("Thread override")).not.toBeInTheDocument();
++  await expect.element(screen.getByRole("button", { name: /Executor: Gemini Neon/ })).toBeVisible();
++
++  await userEvent.click(screen.getByRole("button", { name: "Configure" }));
++  expect(onClosePicker).toHaveBeenCalledTimes(1);
++});
++
++it("shows a warning in the model picker footer when the configured Executor is signed out", async () => {
++  using _reset = resetOrchestratorState();
++  setGlobalOrchestratorPlanner(createModelSelection(CLAUDE_ID, "claude-opus-4-6"));
++  setGlobalOrchestratorExecutor(createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"));
++  setThreadOrchestratorEnabled("env:thread-2", true);
++
++  const providers = makeProviders({ antigravitySignedOut: true });
++  const entries = providerInstanceEntriesFor(providers, DEFAULT_UNIFIED_SETTINGS, null);
++  const modelOptions = getCustomModelOptionsByInstance(DEFAULT_UNIFIED_SETTINGS, providers);
++
++  await using _screen = await render(
++    <CrossProviderOrchestratorFooter
++      environmentId={ENV_ID}
++      threadKey="env:thread-2"
++      providers={providers}
++      instanceEntries={entries}
++      modelOptionsByInstance={modelOptions}
++      onApplyPlannerSelection={() => undefined}
++    />,
++  );
++
++  const warning = page.getByRole("alert");
++  await expect.element(warning).toBeVisible();
++  expect(warning.element().textContent).toContain(
++    "Executor model provider Antigravity is signed out.",
++  );
++});
+diff --git a/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx b/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx
+new file mode 100644
+index 0000000000..e9364d8b3f
+--- /dev/null
++++ b/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx
+@@ -0,0 +1,283 @@
++import type {
++  EnvironmentId,
++  ModelSelection,
++  ServerProvider,
++} from "@t3tools/contracts";
++import type { ComponentProps } from "react";
++import { pickModelSelection } from "@t3tools/shared/model";
++import { useNavigate } from "@tanstack/react-router";
++import {
++  AlertTriangleIcon,
++  ArrowRightIcon,
++  RotateCcwIcon,
++  Settings2Icon,
++  WorkflowIcon,
++} from "lucide-react";
++import { useGT } from "gt-react";
++
++import type { ProviderInstanceEntry } from "../../providerInstances";
++import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
++import { ProviderModelPicker } from "../chat/ProviderModelPicker";
++import { Switch } from "../ui/switch";
++import {
++  formatOptionSummary,
++  formatOrchestratorSelectionLabel,
++  resolveEffectiveOrchestratorState,
++  validateOrchestratorPair,
++} from "./crossProviderOrchestrator.logic";
++import {
++  clearThreadOrchestratorOverrides,
++  setThreadOrchestratorEnabled,
++  setThreadOrchestratorExecutorOverride,
++  setThreadOrchestratorPlannerOverride,
++  useCrossProviderOrchestratorConfig,
++  useCrossProviderOrchestratorThreadState,
++} from "./crossProviderOrchestratorStore";
++
++function RoleOverrideButton(props: {
++  readonly roleLabel: string;
++  readonly environmentId: EnvironmentId;
++  readonly selection: ModelSelection | null;
++  readonly providers: ReadonlyArray<ServerProvider>;
++  readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
++  readonly modelOptionsByInstance: ComponentProps<typeof ProviderModelPicker>["modelOptionsByInstance"];
++  readonly disabled?: boolean;
++  readonly onPick: (selection: ModelSelection) => void;
++}) {
++  const gt = useGT();
++  const fallbackEntry =
++    props.instanceEntries.find((entry) => entry.enabled && entry.snapshot.status === "ready") ??
++    props.instanceEntries.find((entry) => entry.enabled) ??
++    props.instanceEntries[0] ??
++    null;
++  const activeInstanceId = props.selection?.instanceId ?? fallbackEntry?.instanceId ?? null;
++  const effortLabel = props.selection ? formatOptionSummary(props.selection.options) : null;
++
++  if (!activeInstanceId) {
++    return (
++      <span className="truncate text-xs text-muted-foreground">
++        {props.roleLabel}: {gt`None`}
++      </span>
++    );
++  }
++
++  return (
++    <ProviderModelPicker
++      environmentId={props.environmentId}
++      activeInstanceId={activeInstanceId}
++      model={props.selection?.model ?? ""}
++      lockedProvider={null}
++      disabled={props.disabled === true}
++      instanceEntries={props.instanceEntries}
++      modelOptionsByInstance={props.modelOptionsByInstance}
++      size="xs"
++      {...(props.selection === null ? { triggerLabel: gt`Choose model` } : {})}
++      {...(effortLabel
++        ? {
++            triggerSuffix: (
++              <span className="truncate text-2xs text-muted-foreground">{effortLabel}</span>
++            ),
++          }
++        : {})}
++      triggerAriaLabel={`${props.roleLabel}: ${formatOrchestratorSelectionLabel(props.selection, props.providers)}`}
++      triggerClassName="h-6 max-w-44 rounded-md border border-border/60 bg-background/70 px-1.5 text-xs hover:bg-accent"
++      onInstanceModelChange={(instanceId, model) => {
++        props.onPick(pickModelSelection(props.selection, instanceId, model));
++      }}
++    />
++  );
++}
++
++/**
++ * Option A footer row in the composer's model picker: toggles Cross-Provider Orchestrator for
++ * the current thread, lets the user override Planner or Executor per thread, shows missing or
++ * signed-out provider warnings, and links straight to Settings > Providers#orchestrator.
++ * Keeps Antigravity's built-in Orchestrator model row untouched and clearly distinct.
++ */
++export function CrossProviderOrchestratorFooter(props: {
++  readonly environmentId: EnvironmentId;
++  readonly threadKey: string | null;
++  readonly providers: ReadonlyArray<ServerProvider>;
++  readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
++  readonly modelOptionsByInstance: ComponentProps<typeof ProviderModelPicker>["modelOptionsByInstance"];
++  readonly disabled?: boolean;
++  readonly onClosePicker?: () => void;
++  readonly onApplyPlannerSelection: (selection: ModelSelection) => void;
++}) {
++  const gt = useGT();
++  const navigate = useNavigate();
++  const config = useCrossProviderOrchestratorConfig();
++  const threadState = useCrossProviderOrchestratorThreadState(props.threadKey);
++  const effective = resolveEffectiveOrchestratorState(config, threadState);
++  const validation = validateOrchestratorPair({
++    planner: effective.planner,
++    executor: effective.executor,
++    providers: props.providers,
++  });
++
++  const openConfigure = () => {
++    props.onClosePicker?.();
++    void navigate({
++      to: "/settings/providers",
++      hash: "orchestrator",
++    });
++  };
++
++  const handleToggle = (checked: boolean) => {
++    if (!props.threadKey) return;
++    setThreadOrchestratorEnabled(props.threadKey, checked);
++    if (checked && effective.planner) {
++      props.onApplyPlannerSelection(effective.planner);
++    }
++  };
++
++  const handlePlannerOverride = (selection: ModelSelection) => {
++    if (!props.threadKey) return;
++    setThreadOrchestratorPlannerOverride(props.threadKey, selection);
++    if (effective.enabled) {
++      props.onApplyPlannerSelection(selection);
++    }
++  };
++
++  const handleExecutorOverride = (selection: ModelSelection) => {
++    if (!props.threadKey) return;
++    setThreadOrchestratorExecutorOverride(props.threadKey, selection);
++  };
++
++  const handleResetOverrides = () => {
++    if (!props.threadKey) return;
++    clearThreadOrchestratorOverrides(props.threadKey);
++    if (effective.enabled && config.planner) {
++      props.onApplyPlannerSelection(config.planner);
++    }
++  };
++
++  const plannerEntry =
++    props.instanceEntries.find((entry) => entry.instanceId === effective.planner?.instanceId) ??
++    null;
++  const executorEntry =
++    props.instanceEntries.find((entry) => entry.instanceId === effective.executor?.instanceId) ??
++    null;
++
++  const hasConfiguredPair = effective.planner !== null || effective.executor !== null;
++  const showWarning = effective.enabled && !validation.ready;
++
++  return (
++    <div
++      data-cross-orchestrator-footer="true"
++      className="grid gap-1.5 border-t border-border/70 bg-muted/25 px-3 py-2 text-xs"
++    >
++      <div className="flex items-center gap-2">
++        <Switch
++          size="sm"
++          checked={effective.enabled}
++          disabled={props.disabled === true || !props.threadKey}
++          onCheckedChange={(checked) => handleToggle(Boolean(checked))}
++          aria-label={gt`Cross-Provider Orchestrator`}
++        />
++        <WorkflowIcon aria-hidden="true" className="size-3.5 shrink-0 text-brew" />
++        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
++          {gt`Cross-Provider Orchestrator`}
++        </span>
++        {effective.hasAnyOverride && props.threadKey ? (
++          <button
++            type="button"
++            data-cross-orchestrator-reset="true"
++            onClick={handleResetOverrides}
++            aria-label={gt`Reset per-thread overrides to Settings defaults`}
++            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
++          >
++            <RotateCcwIcon aria-hidden="true" className="size-3" />
++            <span>{gt`Reset`}</span>
++          </button>
++        ) : null}
++        <button
++          type="button"
++          data-cross-orchestrator-configure="true"
++          onClick={openConfigure}
++          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
++        >
++          <Settings2Icon aria-hidden="true" className="size-3" />
++          <span>{gt`Configure`}</span>
++        </button>
++      </div>
++
++      {effective.enabled ? (
++        <div
++          data-cross-orchestrator-pair="true"
++          className="flex flex-wrap items-center gap-1.5 ps-0.5"
++        >
++          <span className="text-muted-foreground">{gt`Planner`}</span>
++          <RoleOverrideButton
++            roleLabel={gt`Planner`}
++            environmentId={props.environmentId}
++            selection={effective.planner}
++            providers={props.providers}
++            instanceEntries={props.instanceEntries}
++            modelOptionsByInstance={props.modelOptionsByInstance}
++            disabled={props.disabled === true}
++            onPick={handlePlannerOverride}
++          />
++          <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
++          <span className="text-muted-foreground">{gt`Executor`}</span>
++          <RoleOverrideButton
++            roleLabel={gt`Executor`}
++            environmentId={props.environmentId}
++            selection={effective.executor}
++            providers={props.providers}
++            instanceEntries={props.instanceEntries}
++            modelOptionsByInstance={props.modelOptionsByInstance}
++            disabled={props.disabled === true}
++            onPick={handleExecutorOverride}
++          />
++          {effective.hasAnyOverride ? (
++            <span className="rounded bg-accent px-1.5 py-0.5 text-2xs text-accent-foreground">
++              {gt`Thread override`}
++            </span>
++          ) : null}
++        </div>
++      ) : hasConfiguredPair ? (
++        <div className="flex items-center gap-1.5 truncate ps-0.5 text-muted-foreground">
++          {plannerEntry ? (
++            <ProviderInstanceIcon
++              driverKind={plannerEntry.driverKind}
++              displayName={plannerEntry.displayName}
++              badgeContent="none"
++              className="size-3 shrink-0"
++            />
++          ) : null}
++          <span className="truncate">
++            {formatOrchestratorSelectionLabel(effective.planner, props.providers)}
++          </span>
++          <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
++          {executorEntry ? (
++            <ProviderInstanceIcon
++              driverKind={executorEntry.driverKind}
++              displayName={executorEntry.displayName}
++              badgeContent="none"
++              className="size-3 shrink-0"
++            />
++          ) : null}
++          <span className="truncate">
++            {formatOrchestratorSelectionLabel(effective.executor, props.providers)}
++          </span>
++        </div>
++      ) : (
++        <div className="ps-0.5 text-muted-foreground">
++          {gt`Choose a Planner and Executor in Settings > Providers.`}
++        </div>
++      )}
++
++      {showWarning && validation.blockingMessage ? (
++        <div
++          role="alert"
++          data-cross-orchestrator-footer-warning="true"
++          className="flex items-start gap-1.5 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-warning-foreground"
++        >
++          <AlertTriangleIcon aria-hidden="true" className="mt-0.5 size-3.5 shrink-0" />
++          <span className="min-w-0 flex-1">{validation.blockingMessage}</span>
++        </div>
++      ) : null}
++    </div>
++  );
++}
+diff --git a/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx b/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx
+new file mode 100644
+index 0000000000..d79e894611
+--- /dev/null
++++ b/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx
+@@ -0,0 +1,200 @@
++import type { EnvironmentId, ModelSelection, ServerProvider } from "@t3tools/contracts";
++import { createModelSelection, pickModelSelection } from "@t3tools/shared/model";
++import { useNavigate } from "@tanstack/react-router";
++import { AlertTriangleIcon } from "lucide-react";
++import { useGT } from "gt-react";
++
++import { useEnvironmentSettings } from "../../hooks/useSettings";
++import { getCustomModelOptionsByInstance } from "../../modelSelection";
++import { providerInstanceEntriesFor } from "../../providerInstances";
++import { ProviderModelPicker } from "../chat/ProviderModelPicker";
++import { TraitsPicker } from "../chat/TraitsPicker";
++import {
++  SETTINGS_PICKER_TRIGGER_CLASSNAME,
++  SettingResetButton,
++  SettingsRow,
++  SettingsSection,
++} from "../settings/settingsLayout";
++import { useSearchableSetting } from "../settings/settingsSearch";
++import {
++  type CrossProviderOrchestratorRole,
++  validateOrchestratorPair,
++} from "./crossProviderOrchestrator.logic";
++import {
++  setGlobalOrchestratorExecutor,
++  setGlobalOrchestratorPlanner,
++  useCrossProviderOrchestratorConfig,
++} from "./crossProviderOrchestratorStore";
++
++function OrchestratorModelPickerControl(props: {
++  readonly role: CrossProviderOrchestratorRole;
++  readonly environmentId: EnvironmentId;
++  readonly selection: ModelSelection | null;
++  readonly providers: ReadonlyArray<ServerProvider>;
++  readonly readOnly: boolean;
++  readonly onChange: (selection: ModelSelection | null) => void;
++}) {
++  const gt = useGT();
++  const navigate = useNavigate();
++  const settings = useEnvironmentSettings(props.environmentId);
++  const entries = providerInstanceEntriesFor(props.providers, settings, null);
++  const fallbackEntry =
++    entries.find((entry) => entry.enabled && entry.snapshot.status === "ready") ??
++    entries.find((entry) => entry.enabled) ??
++    entries[0] ??
++    null;
++  const activeInstanceId = props.selection?.instanceId ?? fallbackEntry?.instanceId ?? null;
++  const activeModel = props.selection?.model ?? "";
++  const modelOptions = getCustomModelOptionsByInstance(
++    settings,
++    props.providers,
++    props.selection?.instanceId,
++    props.selection?.model,
++  );
++  const activeEntry = entries.find((entry) => entry.instanceId === props.selection?.instanceId);
++
++  if (!activeInstanceId) {
++    return (
++      <span className="text-sm text-muted-foreground">
++        {gt`No enabled providers`}
++      </span>
++    );
++  }
++
++  return (
++    <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
++      <ProviderModelPicker
++        environmentId={props.environmentId}
++        activeInstanceId={activeInstanceId}
++        model={activeModel}
++        lockedProvider={null}
++        disabled={props.readOnly}
++        instanceEntries={entries}
++        modelOptionsByInstance={modelOptions}
++        triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
++        {...(props.selection === null ? { triggerLabel: gt`Choose model` } : {})}
++        onOpenProviderSetup={(instanceId) => {
++          void navigate({
++            to: "/settings/providers",
++            search: { environmentId: props.environmentId, instanceId },
++          });
++        }}
++        onInstanceModelChange={(instanceId, model) => {
++          props.onChange(pickModelSelection(props.selection, instanceId, model));
++        }}
++      />
++      {props.selection && activeEntry ? (
++        <TraitsPicker
++          provider={activeEntry.driverKind}
++          models={activeEntry.models}
++          model={props.selection.model}
++          modelOptions={props.selection.options ?? []}
++          closeOnClick={false}
++          allowPromptInjectedEffort={false}
++          triggerClassName={SETTINGS_PICKER_TRIGGER_CLASSNAME}
++          onModelOptionsChange={(options) => {
++            if (props.readOnly || !props.selection) return;
++            props.onChange(
++              createModelSelection(props.selection.instanceId, props.selection.model, options),
++            );
++          }}
++        />
++      ) : null}
++    </div>
++  );
++}
++
++/**
++ * Antigravity-style Orchestrator card in Settings > Providers, supporting any enabled provider
++ * for both Planner (Orchestrator Model) and Executor roles.
++ */
++export function CrossProviderOrchestratorSection(props: {
++  readonly environmentId: EnvironmentId;
++  readonly providers: ReadonlyArray<ServerProvider>;
++  readonly readOnly: boolean;
++}) {
++  const gt = useGT();
++  const searchableSetting = useSearchableSetting();
++  const config = useCrossProviderOrchestratorConfig();
++  const validation = validateOrchestratorPair({
++    planner: config.planner,
++    executor: config.executor,
++    providers: props.providers,
++  });
++  const activeWarnings = validation.issues.filter((issue) => issue.reason !== "unset");
++
++  return (
++    <SettingsSection
++      {...searchableSetting("orchestrator")}
++      description={gt`Pair a stronger Planner model with a faster Executor from any enabled provider. Toggle it per thread in the model picker footer.`}
++    >
++      <SettingsRow
++        id="orchestrator-planner-model"
++        title={gt`Orchestrator Model`}
++        description={gt`Plans the work, makes design decisions, and reviews the result. You can also override it per thread from the model picker.`}
++        resetAction={
++          !props.readOnly && config.planner !== null ? (
++            <SettingResetButton
++              ariaLabel={gt`Clear Orchestrator model`}
++              onClick={() => setGlobalOrchestratorPlanner(null)}
++            />
++          ) : null
++        }
++        control={
++          <OrchestratorModelPickerControl
++            role="planner"
++            environmentId={props.environmentId}
++            selection={config.planner}
++            providers={props.providers}
++            readOnly={props.readOnly}
++            onChange={setGlobalOrchestratorPlanner}
++          />
++        }
++      />
++
++      <SettingsRow
++        id="orchestrator-executor-model"
++        title={gt`Executor Model`}
++        description={gt`Carries out the plan: searches, edits, builds, and tests in the same workspace via delegated tasks.`}
++        resetAction={
++          !props.readOnly && config.executor !== null ? (
++            <SettingResetButton
++              ariaLabel={gt`Clear Executor model`}
++              onClick={() => setGlobalOrchestratorExecutor(null)}
++            />
++          ) : null
++        }
++        control={
++          <OrchestratorModelPickerControl
++            role="executor"
++            environmentId={props.environmentId}
++            selection={config.executor}
++            providers={props.providers}
++            readOnly={props.readOnly}
++            onChange={setGlobalOrchestratorExecutor}
++          />
++        }
++      />
++
++      {activeWarnings.length > 0 ? (
++        <div
++          role="alert"
++          data-cross-orchestrator-warning="true"
++          className="flex items-start gap-2.5 border-t border-border/70 bg-warning/10 px-4 py-3 text-xs text-warning-foreground"
++        >
++          <AlertTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
++          <div className="min-w-0 space-y-1">
++            <div className="font-medium text-foreground">
++              {gt`Provider attention needed`}
++            </div>
++            {activeWarnings.map((issue) => (
++              <p key={`${issue.role}:${issue.reason}`} className="text-muted-foreground">
++                {issue.message}
++              </p>
++            ))}
++          </div>
++        </div>
++      ) : null}
++    </SettingsSection>
++  );
++}
 diff --git a/apps/web/src/components/brew/brewFeatures.json b/apps/web/src/components/brew/brewFeatures.json
-index 2492ce3cb1..ce48047f33 100644
+index 2492ce3cb1..238f68f77c 100644
 --- a/apps/web/src/components/brew/brewFeatures.json
 +++ b/apps/web/src/components/brew/brewFeatures.json
 @@ -44,15 +44,6 @@
@@ -9050,10 +9853,19 @@ index 2492ce3cb1..ce48047f33 100644
    {
      "id": "send-keys",
      "icon": "keyboard",
-@@ -98,6 +89,24 @@
+@@ -98,6 +89,33 @@
      "docs": "more-accounts-and-models",
      "open": { "type": "settings", "to": "/settings/providers", "anchor": "providers" }
    },
++  {
++    "id": "cross-provider-orchestrator",
++    "icon": "workflow",
++    "title": "Cross-Provider Orchestrator",
++    "summary": "Pair a Planner model with an Executor from any provider.",
++    "where": "Model picker and Settings → Providers",
++    "docs": "cross-provider-orchestrator",
++    "open": { "type": "settings", "to": "/settings/providers", "anchor": "orchestrator" }
++  },
 +  {
 +    "id": "tools",
 +    "icon": "wrench",
@@ -9156,6 +9968,835 @@ index 1a3020de89..7db1fdefbd 100644
      toastManager.add({
        type: "info",
        title: m(msg("Open a thread to see the cheat sheet.")),
+diff --git a/apps/web/src/components/brew/crossProviderOrchestrator.logic.test.ts b/apps/web/src/components/brew/crossProviderOrchestrator.logic.test.ts
+new file mode 100644
+index 0000000000..cd97c236e0
+--- /dev/null
++++ b/apps/web/src/components/brew/crossProviderOrchestrator.logic.test.ts
+@@ -0,0 +1,249 @@
++import {
++  ProviderDriverKind,
++  ProviderInstanceId,
++  type ServerProvider,
++} from "@t3tools/contracts";
++import { createModelSelection } from "@t3tools/shared/model";
++import { beforeEach, describe, expect, it } from "vite-plus/test";
++
++import {
++  buildCrossProviderOrchestratorDirective,
++  EMPTY_ORCHESTRATOR_CONFIG,
++  formatOrchestratorSelectionLabel,
++  parseStoredOrchestratorConfig,
++  resolveEffectiveOrchestratorState,
++  serializeOrchestratorConfig,
++  validateOrchestratorPair,
++} from "./crossProviderOrchestrator.logic";
++import {
++  clearThreadOrchestratorOverrides,
++  getCrossProviderOrchestratorConfig,
++  getCrossProviderOrchestratorThreadState,
++  migrateThreadOrchestratorState,
++  resetCrossProviderOrchestratorStoreForTests,
++  setGlobalOrchestratorExecutor,
++  setGlobalOrchestratorPlanner,
++  setThreadOrchestratorEnabled,
++  setThreadOrchestratorExecutorOverride,
++  setThreadOrchestratorPlannerOverride,
++} from "./crossProviderOrchestratorStore";
++
++const CHECKED_AT = "2026-12-26T00:00:00.000Z";
++
++function makeProvider(overrides: {
++  readonly instanceId: ProviderInstanceId;
++  readonly driver: ServerProvider["driver"];
++  readonly displayName: string;
++  readonly enabled?: boolean;
++  readonly installed?: boolean;
++  readonly status?: ServerProvider["status"];
++  readonly auth?: ServerProvider["auth"];
++  readonly models?: ServerProvider["models"];
++}): ServerProvider {
++  return {
++    instanceId: overrides.instanceId,
++    driver: overrides.driver,
++    displayName: overrides.displayName,
++    enabled: overrides.enabled ?? true,
++    installed: overrides.installed ?? true,
++    version: "1.0.0",
++    status: overrides.status ?? "ready",
++    auth: overrides.auth ?? { status: "authenticated" },
++    checkedAt: CHECKED_AT,
++    models: overrides.models ?? [],
++    slashCommands: [],
++    skills: [],
++  };
++}
++
++const CLAUDE_ID = ProviderInstanceId.make("claudeAgent");
++const ANTIGRAVITY_ID = ProviderInstanceId.make("antigravity");
++const CODEX_ID = ProviderInstanceId.make("codex");
++const DEEPSEEK_ID = ProviderInstanceId.make("pi-deepseek");
++
++const PROVIDERS: ReadonlyArray<ServerProvider> = [
++  makeProvider({
++    instanceId: CLAUDE_ID,
++    driver: ProviderDriverKind.make("claudeAgent"),
++    displayName: "Claude",
++    models: [
++      { slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false, capabilities: null },
++      { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false, capabilities: null },
++    ],
++  }),
++  makeProvider({
++    instanceId: ANTIGRAVITY_ID,
++    driver: ProviderDriverKind.make("antigravity"),
++    displayName: "Antigravity",
++    models: [
++      { slug: "gemini-4-neon", name: "Gemini Neon", isCustom: false, capabilities: null },
++      { slug: "gemini-4-helium", name: "Gemini Helium", isCustom: false, capabilities: null },
++    ],
++  }),
++  makeProvider({
++    instanceId: CODEX_ID,
++    driver: ProviderDriverKind.make("codex"),
++    displayName: "Codex",
++    auth: { status: "unauthenticated" },
++    status: "warning",
++    models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
++  }),
++  makeProvider({
++    instanceId: DEEPSEEK_ID,
++    driver: ProviderDriverKind.make("pi"),
++    displayName: "DeepSeek",
++    enabled: false,
++    models: [{ slug: "deepseek-chat", name: "DeepSeek Chat", isCustom: false, capabilities: null }],
++  }),
++];
++
++describe("crossProviderOrchestrator.logic", () => {
++  it("resolves global defaults and per-thread overrides independently", () => {
++    const plannerDefault = createModelSelection(CLAUDE_ID, "claude-opus-4-6", [
++      { id: "effort", value: "high" },
++    ]);
++    const executorDefault = createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium");
++    const executorOverride = createModelSelection(CLAUDE_ID, "claude-sonnet-4-6");
++
++    const fromDefaults = resolveEffectiveOrchestratorState(
++      { planner: plannerDefault, executor: executorDefault },
++      { enabled: true },
++    );
++    expect(fromDefaults.enabled).toBe(true);
++    expect(fromDefaults.planner).toEqual(plannerDefault);
++    expect(fromDefaults.executor).toEqual(executorDefault);
++    expect(fromDefaults.hasAnyOverride).toBe(false);
++
++    const withOverride = resolveEffectiveOrchestratorState(
++      { planner: plannerDefault, executor: executorDefault },
++      { enabled: true, executorOverride },
++    );
++    expect(withOverride.planner).toEqual(plannerDefault);
++    expect(withOverride.executor).toEqual(executorOverride);
++    expect(withOverride.hasPlannerOverride).toBe(false);
++    expect(withOverride.hasExecutorOverride).toBe(true);
++    expect(withOverride.hasAnyOverride).toBe(true);
++  });
++
++  it("validates ready cross-provider pairs in both directions", () => {
++    const claudeToAg = validateOrchestratorPair({
++      planner: createModelSelection(CLAUDE_ID, "claude-opus-4-6"),
++      executor: createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"),
++      providers: PROVIDERS,
++    });
++    expect(claudeToAg.ready).toBe(true);
++    expect(claudeToAg.issues).toEqual([]);
++    expect(claudeToAg.blockingMessage).toBeNull();
++
++    const agToClaude = validateOrchestratorPair({
++      planner: createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"),
++      executor: createModelSelection(CLAUDE_ID, "claude-sonnet-4-6"),
++      providers: PROVIDERS,
++    });
++    expect(agToClaude.ready).toBe(true);
++    expect(agToClaude.issues).toEqual([]);
++  });
++
++  it("reports signed-out, disabled, missing, and unset provider states without fallback", () => {
++    const signedOut = validateOrchestratorPair({
++      planner: createModelSelection(CLAUDE_ID, "claude-opus-4-6"),
++      executor: createModelSelection(CODEX_ID, "gpt-5.4"),
++      providers: PROVIDERS,
++    });
++    expect(signedOut.ready).toBe(false);
++    expect(signedOut.executor.ok).toBe(false);
++    if (!signedOut.executor.ok) {
++      expect(signedOut.executor.reason).toBe("signed_out");
++      expect(signedOut.executor.message).toContain("Codex is signed out");
++    }
++
++    const disabled = validateOrchestratorPair({
++      planner: createModelSelection(DEEPSEEK_ID, "deepseek-chat"),
++      executor: createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"),
++      providers: PROVIDERS,
++    });
++    expect(disabled.ready).toBe(false);
++    if (!disabled.planner.ok) {
++      expect(disabled.planner.reason).toBe("disabled");
++      expect(disabled.planner.message).toContain("DeepSeek is disabled");
++    }
++
++    const missing = validateOrchestratorPair({
++      planner: createModelSelection(ProviderInstanceId.make("missing-one"), "foo"),
++      executor: null,
++      providers: PROVIDERS,
++    });
++    expect(missing.ready).toBe(false);
++    expect(missing.issues).toHaveLength(2);
++    expect(missing.issues[0]?.reason).toBe("missing");
++    expect(missing.issues[1]?.reason).toBe("unset");
++  });
++
++  it("builds directives and labels cleanly", () => {
++    const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon", [
++      { id: "thinkingLevel", value: "medium" },
++    ]);
++    expect(formatOrchestratorSelectionLabel(executor, PROVIDERS)).toBe("Gemini Neon (Medium)");
++    expect(formatOrchestratorSelectionLabel(null, PROVIDERS)).toBe("Not set");
++
++    const directive = buildCrossProviderOrchestratorDirective(executor, PROVIDERS);
++    expect(directive.executor).toEqual(executor);
++    expect(directive.executorLabel).toBe("Antigravity / Gemini Neon (Medium)");
++  });
++
++  it("round-trips serialized config safely", () => {
++    const config = {
++      planner: createModelSelection(CLAUDE_ID, "claude-opus-4-6", [
++        { id: "effort", value: "high" },
++      ]),
++      executor: createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium"),
++    };
++    const roundTripped = parseStoredOrchestratorConfig(serializeOrchestratorConfig(config));
++    expect(roundTripped).toEqual(config);
++    expect(parseStoredOrchestratorConfig("not-json")).toEqual(EMPTY_ORCHESTRATOR_CONFIG);
++  });
++});
++
++describe("crossProviderOrchestratorStore", () => {
++  beforeEach(() => {
++    if (typeof window !== "undefined") {
++      window.localStorage.clear();
++    }
++    resetCrossProviderOrchestratorStoreForTests();
++  });
++
++  it("persists global config, per-thread overrides, reset, and draft-to-thread migration", () => {
++    const planner = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
++    const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
++    const override = createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium");
++
++    setGlobalOrchestratorPlanner(planner);
++    setGlobalOrchestratorExecutor(executor);
++    expect(getCrossProviderOrchestratorConfig()).toEqual({ planner, executor });
++
++    setThreadOrchestratorEnabled("draft:1", true);
++    setThreadOrchestratorExecutorOverride("draft:1", override);
++    setThreadOrchestratorPlannerOverride("draft:1", executor);
++    expect(getCrossProviderOrchestratorThreadState("draft:1")).toEqual({
++      enabled: true,
++      plannerOverride: executor,
++      executorOverride: override,
++    });
++
++    // Global config stays unchanged when per-thread overrides are applied.
++    expect(getCrossProviderOrchestratorConfig()).toEqual({ planner, executor });
++
++    migrateThreadOrchestratorState("draft:1", "env-local:thread-42");
++    expect(getCrossProviderOrchestratorThreadState("draft:1")).toEqual({ enabled: false });
++    expect(getCrossProviderOrchestratorThreadState("env-local:thread-42")).toEqual({
++      enabled: true,
++      plannerOverride: executor,
++      executorOverride: override,
++    });
++
++    clearThreadOrchestratorOverrides("env-local:thread-42");
++    expect(getCrossProviderOrchestratorThreadState("env-local:thread-42")).toEqual({
++      enabled: true,
++    });
++  });
++});
+diff --git a/apps/web/src/components/brew/crossProviderOrchestrator.logic.ts b/apps/web/src/components/brew/crossProviderOrchestrator.logic.ts
+new file mode 100644
+index 0000000000..290fbe51cc
+--- /dev/null
++++ b/apps/web/src/components/brew/crossProviderOrchestrator.logic.ts
+@@ -0,0 +1,349 @@
++import type {
++  CrossProviderOrchestratorDirective,
++  ModelSelection,
++  ProviderInstanceId,
++  ProviderOptionSelection,
++  ServerProvider,
++} from "@t3tools/contracts";
++import { createModelSelection } from "@t3tools/shared/model";
++import { mSource, msg } from "gt-react";
++
++export type CrossProviderOrchestratorRole = "planner" | "executor";
++
++export interface CrossProviderOrchestratorConfig {
++  readonly planner: ModelSelection | null;
++  readonly executor: ModelSelection | null;
++}
++
++export interface CrossProviderOrchestratorThreadState {
++  readonly enabled: boolean;
++  readonly plannerOverride?: ModelSelection | null;
++  readonly executorOverride?: ModelSelection | null;
++}
++
++export const EMPTY_ORCHESTRATOR_CONFIG: CrossProviderOrchestratorConfig = {
++  planner: null,
++  executor: null,
++};
++
++export const DEFAULT_ORCHESTRATOR_THREAD_STATE: CrossProviderOrchestratorThreadState = {
++  enabled: false,
++};
++
++export interface EffectiveOrchestratorState {
++  readonly enabled: boolean;
++  readonly planner: ModelSelection | null;
++  readonly executor: ModelSelection | null;
++  readonly hasPlannerOverride: boolean;
++  readonly hasExecutorOverride: boolean;
++  readonly hasAnyOverride: boolean;
++}
++
++export type OrchestratorTargetIssueReason =
++  | "unset"
++  | "missing"
++  | "disabled"
++  | "not_installed"
++  | "signed_out"
++  | "unavailable";
++
++export interface OrchestratorTargetValidationOk {
++  readonly ok: true;
++  readonly provider: ServerProvider;
++  readonly providerLabel: string;
++  readonly modelName: string;
++  readonly summaryLabel: string;
++}
++
++export interface OrchestratorTargetValidationIssue {
++  readonly ok: false;
++  readonly reason: OrchestratorTargetIssueReason;
++  readonly role: CrossProviderOrchestratorRole;
++  readonly provider?: ServerProvider;
++  readonly providerLabel: string | null;
++  readonly message: string;
++}
++
++export type OrchestratorTargetValidation =
++  | OrchestratorTargetValidationOk
++  | OrchestratorTargetValidationIssue;
++
++export interface OrchestratorPairValidation {
++  readonly ready: boolean;
++  readonly planner: OrchestratorTargetValidation;
++  readonly executor: OrchestratorTargetValidation;
++  readonly issues: ReadonlyArray<OrchestratorTargetValidationIssue>;
++  readonly blockingMessage: string | null;
++}
++
++export function resolveEffectiveOrchestratorState(
++  config: CrossProviderOrchestratorConfig,
++  threadState: CrossProviderOrchestratorThreadState | undefined,
++): EffectiveOrchestratorState {
++  const hasPlannerOverride =
++    threadState?.plannerOverride !== undefined && threadState.plannerOverride !== null;
++  const hasExecutorOverride =
++    threadState?.executorOverride !== undefined && threadState.executorOverride !== null;
++  return {
++    enabled: threadState?.enabled === true,
++    planner: hasPlannerOverride ? (threadState?.plannerOverride ?? null) : config.planner,
++    executor: hasExecutorOverride ? (threadState?.executorOverride ?? null) : config.executor,
++    hasPlannerOverride,
++    hasExecutorOverride,
++    hasAnyOverride: hasPlannerOverride || hasExecutorOverride,
++  };
++}
++
++export function providerDisplayLabel(provider: ServerProvider): string {
++  if (provider.displayName && provider.displayName.trim().length > 0) {
++    return provider.displayName.trim();
++  }
++  const driver = provider.driver;
++  return driver.length > 0 ? driver[0]!.toUpperCase() + driver.slice(1) : provider.instanceId;
++}
++
++export function formatOptionSummary(
++  options: ReadonlyArray<ProviderOptionSelection> | undefined,
++): string | null {
++  if (!options || options.length === 0) return null;
++  for (const option of options) {
++    if (
++      option.id === "reasoningEffort" ||
++      option.id === "effort" ||
++      option.id === "thinkingLevel" ||
++      option.id === "thinking"
++    ) {
++      if (typeof option.value === "string" && option.value.trim().length > 0) {
++        const trimmed = option.value.trim();
++        return trimmed[0]!.toUpperCase() + trimmed.slice(1);
++      }
++      if (typeof option.value === "boolean") {
++        return option.value ? mSource(msg("Thinking On")) : mSource(msg("Thinking Off"));
++      }
++    }
++  }
++  return null;
++}
++
++export function resolveModelDisplayName(
++  selection: ModelSelection,
++  providers: ReadonlyArray<ServerProvider>,
++): string {
++  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
++  const matched = provider?.models.find((model) => model.slug === selection.model);
++  return matched?.name ?? selection.model;
++}
++
++export function formatOrchestratorSelectionLabel(
++  selection: ModelSelection | null,
++  providers: ReadonlyArray<ServerProvider>,
++): string {
++  if (!selection) return mSource(msg("Not set"));
++  const modelName = resolveModelDisplayName(selection, providers);
++  const effort = formatOptionSummary(selection.options);
++  return effort ? `${modelName} (${effort})` : modelName;
++}
++
++function roleLabel(role: CrossProviderOrchestratorRole): string {
++  return role === "planner" ? mSource(msg("Orchestrator model")) : mSource(msg("Executor model"));
++}
++
++export function validateOrchestratorTarget(
++  role: CrossProviderOrchestratorRole,
++  selection: ModelSelection | null,
++  providers: ReadonlyArray<ServerProvider>,
++): OrchestratorTargetValidation {
++  const title = roleLabel(role);
++  if (!selection) {
++    return {
++      ok: false,
++      reason: "unset",
++      role,
++      providerLabel: null,
++      message: mSource(
++        msg`${{ title }} is not configured yet. Choose a model in Settings > Providers.`,
++      ),
++    };
++  }
++  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
++  if (!provider) {
++    return {
++      ok: false,
++      reason: "missing",
++      role,
++      providerLabel: selection.instanceId,
++      message: mSource(
++        msg`${{ title }} provider "${{ id: selection.instanceId }}" is missing. Pick an available provider.`,
++      ),
++    };
++  }
++  const providerLabel = providerDisplayLabel(provider);
++  if (!provider.enabled) {
++    return {
++      ok: false,
++      reason: "disabled",
++      role,
++      provider,
++      providerLabel,
++      message: mSource(
++        msg`${{ title }} provider ${{ providerLabel }} is disabled. Enable it or choose another model.`,
++      ),
++    };
++  }
++  if (!provider.installed) {
++    return {
++      ok: false,
++      reason: "not_installed",
++      role,
++      provider,
++      providerLabel,
++      message: mSource(
++        msg`${{ title }} provider ${{ providerLabel }} is not installed. Install it or choose another model.`,
++      ),
++    };
++  }
++  if (provider.auth.status === "unauthenticated") {
++    return {
++      ok: false,
++      reason: "signed_out",
++      role,
++      provider,
++      providerLabel,
++      message: mSource(
++        msg`${{ title }} provider ${{ providerLabel }} is signed out. Sign in above or choose another model.`,
++      ),
++    };
++  }
++  if (provider.status === "error" || provider.status === "disabled") {
++    const detail = provider.message ? ` (${provider.message})` : "";
++    return {
++      ok: false,
++      reason: "unavailable",
++      role,
++      provider,
++      providerLabel,
++      message: mSource(
++        msg`${{ title }} provider ${{ providerLabel }} is unavailable${{ detail }}. Check its setup or choose another model.`,
++      ),
++    };
++  }
++  const modelName = resolveModelDisplayName(selection, providers);
++  const summaryLabel = formatOrchestratorSelectionLabel(selection, providers);
++  return {
++    ok: true,
++    provider,
++    providerLabel,
++    modelName,
++    summaryLabel,
++  };
++}
++
++export function validateOrchestratorPair(input: {
++  readonly planner: ModelSelection | null;
++  readonly executor: ModelSelection | null;
++  readonly providers: ReadonlyArray<ServerProvider>;
++}): OrchestratorPairValidation {
++  const planner = validateOrchestratorTarget("planner", input.planner, input.providers);
++  const executor = validateOrchestratorTarget("executor", input.executor, input.providers);
++  const issues: Array<OrchestratorTargetValidationIssue> = [];
++  if (!planner.ok) issues.push(planner);
++  if (!executor.ok) issues.push(executor);
++  return {
++    ready: planner.ok && executor.ok,
++    planner,
++    executor,
++    issues,
++    blockingMessage: issues[0]?.message ?? null,
++  };
++}
++
++export function buildCrossProviderOrchestratorDirective(
++  executor: ModelSelection,
++  providers: ReadonlyArray<ServerProvider>,
++): CrossProviderOrchestratorDirective {
++  const provider = providers.find((candidate) => candidate.instanceId === executor.instanceId);
++  const modelName = resolveModelDisplayName(executor, providers);
++  const providerLabel = provider ? providerDisplayLabel(provider) : executor.instanceId;
++  const effort = formatOptionSummary(executor.options);
++  const label = effort
++    ? `${providerLabel} / ${modelName} (${effort})`
++    : `${providerLabel} / ${modelName}`;
++  return {
++    executor: createModelSelection(executor.instanceId, executor.model, executor.options),
++    executorLabel: label,
++  };
++}
++
++function parseOptionSelection(raw: unknown): ProviderOptionSelection | null {
++  if (typeof raw !== "object" || raw === null) return null;
++  const record = raw as Record<string, unknown>;
++  if (typeof record.id !== "string" || record.id.trim().length === 0) return null;
++  if (typeof record.value !== "string" && typeof record.value !== "boolean") return null;
++  return { id: record.id.trim(), value: record.value };
++}
++
++export function parseStoredModelSelection(raw: unknown): ModelSelection | null {
++  if (typeof raw !== "object" || raw === null) return null;
++  const record = raw as Record<string, unknown>;
++  if (typeof record.instanceId !== "string" || record.instanceId.trim().length === 0) return null;
++  if (typeof record.model !== "string" || record.model.trim().length === 0) return null;
++  const rawOptions = Array.isArray(record.options) ? record.options : undefined;
++  const options = rawOptions
++    ?.map(parseOptionSelection)
++    .filter((item): item is ProviderOptionSelection => item !== null);
++  return createModelSelection(
++    record.instanceId.trim() as ProviderInstanceId,
++    record.model.trim(),
++    options && options.length > 0 ? options : undefined,
++  );
++}
++
++export function parseStoredOrchestratorConfig(raw: string | null): CrossProviderOrchestratorConfig {
++  if (!raw) return EMPTY_ORCHESTRATOR_CONFIG;
++  try {
++    const parsed = JSON.parse(raw) as unknown;
++    if (typeof parsed !== "object" || parsed === null) return EMPTY_ORCHESTRATOR_CONFIG;
++    const record = parsed as Record<string, unknown>;
++    return {
++      planner: parseStoredModelSelection(record.planner),
++      executor: parseStoredModelSelection(record.executor),
++    };
++  } catch {
++    return EMPTY_ORCHESTRATOR_CONFIG;
++  }
++}
++
++export function serializeOrchestratorConfig(config: CrossProviderOrchestratorConfig): string {
++  return JSON.stringify({
++    planner: config.planner,
++    executor: config.executor,
++  });
++}
++
++export function parseStoredOrchestratorThreads(
++  raw: string | null,
++): Record<string, CrossProviderOrchestratorThreadState> {
++  if (!raw) return {};
++  try {
++    const parsed = JSON.parse(raw) as unknown;
++    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
++    const out: Record<string, CrossProviderOrchestratorThreadState> = {};
++    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
++      if (typeof value !== "object" || value === null) continue;
++      const entry = value as Record<string, unknown>;
++      const enabled = entry.enabled === true;
++      const plannerOverride = parseStoredModelSelection(entry.plannerOverride);
++      const executorOverride = parseStoredModelSelection(entry.executorOverride);
++      if (enabled || plannerOverride || executorOverride) {
++        out[key] = {
++          enabled,
++          ...(plannerOverride ? { plannerOverride } : {}),
++          ...(executorOverride ? { executorOverride } : {}),
++        };
++      }
++    }
++    return out;
++  } catch {
++    return {};
++  }
++}
+diff --git a/apps/web/src/components/brew/crossProviderOrchestratorStore.ts b/apps/web/src/components/brew/crossProviderOrchestratorStore.ts
+new file mode 100644
+index 0000000000..d02824a976
+--- /dev/null
++++ b/apps/web/src/components/brew/crossProviderOrchestratorStore.ts
+@@ -0,0 +1,213 @@
++import type { ModelSelection } from "@t3tools/contracts";
++import { useSyncExternalStore } from "react";
++
++import {
++  type CrossProviderOrchestratorConfig,
++  type CrossProviderOrchestratorThreadState,
++  DEFAULT_ORCHESTRATOR_THREAD_STATE,
++  EMPTY_ORCHESTRATOR_CONFIG,
++  parseStoredOrchestratorConfig,
++  parseStoredOrchestratorThreads,
++  serializeOrchestratorConfig,
++} from "./crossProviderOrchestrator.logic";
++
++export const CROSS_PROVIDER_ORCHESTRATOR_CONFIG_KEY = "t3code:brew-cross-orchestrator:v1";
++export const CROSS_PROVIDER_ORCHESTRATOR_THREADS_KEY = "t3code:brew-cross-orchestrator-threads:v1";
++const MAX_STORED_THREADS = 200;
++
++type Listener = () => void;
++
++let cachedConfig: CrossProviderOrchestratorConfig | null = null;
++let cachedThreads: Record<string, CrossProviderOrchestratorThreadState> | null = null;
++const listeners = new Set<Listener>();
++
++function safeGetItem(key: string): string | null {
++  try {
++    return typeof window === "undefined" ? null : window.localStorage.getItem(key);
++  } catch {
++    return null;
++  }
++}
++
++function safeSetItem(key: string, value: string): void {
++  try {
++    if (typeof window !== "undefined") {
++      window.localStorage.setItem(key, value);
++    }
++  } catch {
++    // Ignore storage quota / privacy mode errors.
++  }
++}
++
++function emit(): void {
++  for (const listener of listeners) {
++    listener();
++  }
++}
++
++function subscribe(listener: Listener): () => void {
++  listeners.add(listener);
++  return () => {
++    listeners.delete(listener);
++  };
++}
++
++export function getCrossProviderOrchestratorConfig(): CrossProviderOrchestratorConfig {
++  if (cachedConfig === null) {
++    cachedConfig = parseStoredOrchestratorConfig(
++      safeGetItem(CROSS_PROVIDER_ORCHESTRATOR_CONFIG_KEY),
++    );
++  }
++  return cachedConfig;
++}
++
++function getAllThreadStates(): Record<string, CrossProviderOrchestratorThreadState> {
++  if (cachedThreads === null) {
++    cachedThreads = parseStoredOrchestratorThreads(
++      safeGetItem(CROSS_PROVIDER_ORCHESTRATOR_THREADS_KEY),
++    );
++  }
++  return cachedThreads;
++}
++
++export function getCrossProviderOrchestratorThreadState(
++  threadKey: string | null | undefined,
++): CrossProviderOrchestratorThreadState {
++  if (!threadKey) return DEFAULT_ORCHESTRATOR_THREAD_STATE;
++  return getAllThreadStates()[threadKey] ?? DEFAULT_ORCHESTRATOR_THREAD_STATE;
++}
++
++function persistConfig(next: CrossProviderOrchestratorConfig): void {
++  cachedConfig = next;
++  safeSetItem(CROSS_PROVIDER_ORCHESTRATOR_CONFIG_KEY, serializeOrchestratorConfig(next));
++  emit();
++}
++
++function persistThreads(next: Record<string, CrossProviderOrchestratorThreadState>): void {
++  const keys = Object.keys(next);
++  let bounded = next;
++  if (keys.length > MAX_STORED_THREADS) {
++    bounded = {};
++    for (const key of keys.slice(keys.length - MAX_STORED_THREADS)) {
++      bounded[key] = next[key]!;
++    }
++  }
++  cachedThreads = bounded;
++  safeSetItem(CROSS_PROVIDER_ORCHESTRATOR_THREADS_KEY, JSON.stringify(bounded));
++  emit();
++}
++
++export function setGlobalOrchestratorPlanner(selection: ModelSelection | null): void {
++  const current = getCrossProviderOrchestratorConfig();
++  persistConfig({ ...current, planner: selection });
++}
++
++export function setGlobalOrchestratorExecutor(selection: ModelSelection | null): void {
++  const current = getCrossProviderOrchestratorConfig();
++  persistConfig({ ...current, executor: selection });
++}
++
++export function setThreadOrchestratorEnabled(threadKey: string, enabled: boolean): void {
++  const all = getAllThreadStates();
++  const prev = all[threadKey] ?? DEFAULT_ORCHESTRATOR_THREAD_STATE;
++  const nextEntry: CrossProviderOrchestratorThreadState = {
++    ...prev,
++    enabled,
++  };
++  const nextAll = { ...all };
++  if (!nextEntry.enabled && !nextEntry.plannerOverride && !nextEntry.executorOverride) {
++    delete nextAll[threadKey];
++  } else {
++    nextAll[threadKey] = nextEntry;
++  }
++  persistThreads(nextAll);
++}
++
++export function setThreadOrchestratorPlannerOverride(
++  threadKey: string,
++  selection: ModelSelection | null,
++): void {
++  const all = getAllThreadStates();
++  const prev = all[threadKey] ?? DEFAULT_ORCHESTRATOR_THREAD_STATE;
++  const nextEntry: CrossProviderOrchestratorThreadState = {
++    enabled: prev.enabled,
++    ...(selection ? { plannerOverride: selection } : {}),
++    ...(prev.executorOverride ? { executorOverride: prev.executorOverride } : {}),
++  };
++  const nextAll = { ...all };
++  if (!nextEntry.enabled && !nextEntry.plannerOverride && !nextEntry.executorOverride) {
++    delete nextAll[threadKey];
++  } else {
++    nextAll[threadKey] = nextEntry;
++  }
++  persistThreads(nextAll);
++}
++
++export function setThreadOrchestratorExecutorOverride(
++  threadKey: string,
++  selection: ModelSelection | null,
++): void {
++  const all = getAllThreadStates();
++  const prev = all[threadKey] ?? DEFAULT_ORCHESTRATOR_THREAD_STATE;
++  const nextEntry: CrossProviderOrchestratorThreadState = {
++    enabled: prev.enabled,
++    ...(prev.plannerOverride ? { plannerOverride: prev.plannerOverride } : {}),
++    ...(selection ? { executorOverride: selection } : {}),
++  };
++  const nextAll = { ...all };
++  if (!nextEntry.enabled && !nextEntry.plannerOverride && !nextEntry.executorOverride) {
++    delete nextAll[threadKey];
++  } else {
++    nextAll[threadKey] = nextEntry;
++  }
++  persistThreads(nextAll);
++}
++
++export function clearThreadOrchestratorOverrides(threadKey: string): void {
++  const all = getAllThreadStates();
++  const prev = all[threadKey];
++  if (!prev) return;
++  const nextAll = { ...all };
++  if (prev.enabled) {
++    nextAll[threadKey] = { enabled: true };
++  } else {
++    delete nextAll[threadKey];
++  }
++  persistThreads(nextAll);
++}
++
++export function migrateThreadOrchestratorState(fromKey: string, toKey: string): void {
++  if (!fromKey || !toKey || fromKey === toKey) return;
++  const all = getAllThreadStates();
++  const source = all[fromKey];
++  if (!source) return;
++  const nextAll = { ...all };
++  delete nextAll[fromKey];
++  nextAll[toKey] = source;
++  persistThreads(nextAll);
++}
++
++/** Test-only helper to clear cached state when tests reset localStorage. */
++export function resetCrossProviderOrchestratorStoreForTests(): void {
++  cachedConfig = null;
++  cachedThreads = null;
++  emit();
++}
++
++export function useCrossProviderOrchestratorConfig(): CrossProviderOrchestratorConfig {
++  return useSyncExternalStore(
++    subscribe,
++    getCrossProviderOrchestratorConfig,
++    () => EMPTY_ORCHESTRATOR_CONFIG,
++  );
++}
++
++export function useCrossProviderOrchestratorThreadState(
++  threadKey: string | null | undefined,
++): CrossProviderOrchestratorThreadState {
++  return useSyncExternalStore(
++    subscribe,
++    () => getCrossProviderOrchestratorThreadState(threadKey),
++    () => DEFAULT_ORCHESTRATOR_THREAD_STATE,
++  );
++}
 diff --git a/apps/web/src/components/chat/ChatRightPanel.tsx b/apps/web/src/components/chat/ChatRightPanel.tsx
 index 98e9e9caf5..b080595d58 100644
 --- a/apps/web/src/components/chat/ChatRightPanel.tsx
@@ -9219,6 +10860,206 @@ index 98e9e9caf5..b080595d58 100644
          mode="sheet"
          inlineSize={inlineSize}
          layoutControls={layoutControls}
+diff --git a/apps/web/src/components/chat/ComposerControlsBar.tsx b/apps/web/src/components/chat/ComposerControlsBar.tsx
+index a155da887a..bfa5307055 100644
+--- a/apps/web/src/components/chat/ComposerControlsBar.tsx
++++ b/apps/web/src/components/chat/ComposerControlsBar.tsx
+@@ -3,7 +3,8 @@ import type { PromptUltrathink } from "./TraitsPicker";
+ import type { ProviderInstanceEntry } from "../../providerInstances";
+ import { type AppModelOption } from "../../modelSelection";
+ import { useGT, useMessages } from "gt-react";
+-import { CircleAlertIcon } from "lucide-react";
++import { AlertTriangleIcon, CircleAlertIcon, WorkflowIcon } from "lucide-react";
++import { createModelSelection } from "@t3tools/shared/model";
+ import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
+ import { ComposerControl } from "./ComposerControl";
+ import {
+@@ -31,6 +32,18 @@ import {
+ } from "./ComposerModelEffort";
+ import type { useComposerProviderModel } from "./useComposerProviderModel";
+ import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
++import { composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
++import { CrossProviderOrchestratorFooter } from "../brew/CrossProviderOrchestratorFooter";
++import {
++  formatOrchestratorSelectionLabel,
++  resolveEffectiveOrchestratorState,
++  validateOrchestratorPair,
++} from "../brew/crossProviderOrchestrator.logic";
++import {
++  setThreadOrchestratorPlannerOverride,
++  useCrossProviderOrchestratorConfig,
++  useCrossProviderOrchestratorThreadState,
++} from "../brew/crossProviderOrchestratorStore";
+ 
+ /**
+  * The composer footer controls: the model picker (which also holds effort, speed and
+@@ -167,6 +180,87 @@ export function ComposerControlsBar(props: {
+     onPromptEdit,
+   });
+   const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
++  const composerTarget =
++    routeKind === "draft" ? (draftId ?? null) : (routeThreadRef ?? null);
++  const orchestratorThreadKey = composerTarget ? composerTargetKey(composerTarget) : null;
++  const serverProviders = providerInstanceEntries.map((entry) => entry.snapshot);
++  const orchestratorConfig = useCrossProviderOrchestratorConfig();
++  const orchestratorThreadState = useCrossProviderOrchestratorThreadState(orchestratorThreadKey);
++  const effectiveOrchestrator = resolveEffectiveOrchestratorState(
++    orchestratorConfig,
++    orchestratorThreadState,
++  );
++  const orchestratorValidation = effectiveOrchestrator.enabled
++    ? validateOrchestratorPair({
++        planner: effectiveOrchestrator.planner,
++        executor: effectiveOrchestrator.executor,
++        providers: serverProviders,
++      })
++    : null;
++  const applyOrchestratorPlannerSelection = useStableCallback((selection: ModelSelection) => {
++    onProviderModelSelect(selection.instanceId, selection.model, { focusComposer: false });
++    if (composerTarget && selection.options && selection.options.length > 0) {
++      useComposerDraftStore.getState().setModelSelection(composerTarget, selection, {
++        explicit: true,
++        replaceOptions: true,
++      });
++      if (routeKind === "server") {
++        applyRouteThreadModelPick();
++      }
++    }
++  });
++  const handleModelPickerSelect = useStableCallback(
++    (
++      instanceId: ProviderInstanceId,
++      model: string,
++      options?: { focusComposer?: boolean },
++    ) => {
++      onProviderModelSelect(instanceId, model, options);
++      if (effectiveOrchestrator.enabled && orchestratorThreadKey) {
++        setThreadOrchestratorPlannerOverride(
++          orchestratorThreadKey,
++          createModelSelection(instanceId, model),
++        );
++      }
++    },
++  );
++  const orchestratorTriggerDetail = effectiveOrchestrator.enabled
++    ? orchestratorValidation && !orchestratorValidation.ready
++      ? (orchestratorValidation.blockingMessage ?? gt`Cross-Provider Orchestrator needs attention`)
++      : gt`Cross-Provider Orchestrator: Executor ${{
++          model: formatOrchestratorSelectionLabel(
++            effectiveOrchestrator.executor,
++            serverProviders,
++          ),
++        }}`
++    : null;
++  const orchestratorTriggerSuffix = effectiveOrchestrator.enabled ? (
++    <span
++      data-cross-orchestrator-badge="true"
++      className={cn(
++        "flex shrink-0 items-center gap-1 text-xs",
++        orchestratorValidation && !orchestratorValidation.ready
++          ? "text-warning-foreground"
++          : "text-brew",
++      )}
++    >
++      {orchestratorValidation && !orchestratorValidation.ready ? (
++        <AlertTriangleIcon aria-hidden="true" className="size-3" />
++      ) : (
++        <WorkflowIcon aria-hidden="true" className="size-3" />
++      )}
++    </span>
++  ) : null;
++  const combinedTriggerDetail = [effort.detail, orchestratorTriggerDetail]
++    .filter(Boolean)
++    .join(" · ") || null;
++  const combinedTriggerSuffix =
++    effort.suffix || orchestratorTriggerSuffix ? (
++      <span className="flex shrink-0 items-center gap-1.5">
++        {effort.suffix}
++        {orchestratorTriggerSuffix}
++      </span>
++    ) : null;
+   const restingBlockDefs = showModeBlock
+     ? [
+         {
+@@ -199,7 +293,7 @@ export function ComposerControlsBar(props: {
+       multipleModelSelections={multipleModelSelections}
+       onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
+       selectedModelSelection={selectedModelSelection}
+-      onProviderModelSelect={onProviderModelSelect}
++      onProviderModelSelect={handleModelPickerSelect}
+       activeInstanceId={
+         providerCatalogPending
+           ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
+@@ -221,8 +315,8 @@ export function ComposerControlsBar(props: {
+         MODEL_TRIGGER_STATES,
+         composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
+       )}
+-      triggerSuffix={effort.suffix}
+-      triggerDetail={effort.detail}
++      triggerSuffix={combinedTriggerSuffix}
++      triggerDetail={combinedTriggerDetail}
+       triggerShortcuts={
+         pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
+       }
+@@ -233,6 +327,18 @@ export function ComposerControlsBar(props: {
+           runtimeMode={compatibleRuntimeMode}
+           runtimeModeOptions={compatibleRuntimeModeOptions}
+           onRuntimeModeChange={handleRuntimeModeChange}
++          crossProviderOrchestrator={
++            <CrossProviderOrchestratorFooter
++              environmentId={environmentId}
++              threadKey={orchestratorThreadKey}
++              providers={serverProviders}
++              instanceEntries={providerInstanceEntries}
++              modelOptionsByInstance={modelOptionsByInstance}
++              disabled={providerCatalogPending || isSendBusy}
++              onClosePicker={() => onModelPickerOpenChange(false)}
++              onApplyPlannerSelection={applyOrchestratorPlannerSelection}
++            />
++          }
+         />
+       }
+       terminalOpen={terminalOpen}
+diff --git a/apps/web/src/components/chat/ComposerModelEffort.tsx b/apps/web/src/components/chat/ComposerModelEffort.tsx
+index 33da913e8c..2f6f03a2dc 100644
+--- a/apps/web/src/components/chat/ComposerModelEffort.tsx
++++ b/apps/web/src/components/chat/ComposerModelEffort.tsx
+@@ -802,22 +802,26 @@ function PermissionsMenu(props: {
+   );
+ }
+ 
+-/** The model picker's footer: speed stays one click away, permissions sit one menu deeper. */
++/** The model picker's footer: Cross-Provider Orchestrator row, speed controls, and permissions menu. */
+ export function ComposerPickerFooter(props: {
+   traits: TraitsSelectionInput | null;
+   runtimeMode: RuntimeMode;
+   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
+   onRuntimeModeChange: (mode: RuntimeMode) => void;
++  crossProviderOrchestrator?: ReactNode;
+ }) {
+   return (
+-    <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
+-      {props.traits ? <SpeedControl traits={props.traits} /> : null}
+-      {props.traits ? <UltracodeControl traits={props.traits} /> : null}
+-      <PermissionsMenu
+-        runtimeMode={props.runtimeMode}
+-        options={props.runtimeModeOptions}
+-        onChange={props.onRuntimeModeChange}
+-      />
++    <div className="grid">
++      {props.crossProviderOrchestrator ?? null}
++      <div className="flex flex-wrap items-center gap-2 border-t border-border/70 bg-muted/40 px-3 py-2">
++        {props.traits ? <SpeedControl traits={props.traits} /> : null}
++        {props.traits ? <UltracodeControl traits={props.traits} /> : null}
++        <PermissionsMenu
++          runtimeMode={props.runtimeMode}
++          options={props.runtimeModeOptions}
++          onChange={props.onRuntimeModeChange}
++        />
++      </div>
+     </div>
+   );
+ }
 diff --git a/apps/web/src/components/chat/McpAppFrame.browser.test.tsx b/apps/web/src/components/chat/McpAppFrame.browser.test.tsx
 index 3277b5f2e3..e80a5255bf 100644
 --- a/apps/web/src/components/chat/McpAppFrame.browser.test.tsx
@@ -11016,6 +12857,110 @@ index 14e3baca2b..eb7cf7d6a9 100644
        {
          command: "/btw",
          when: gt`A side question that should not grow this thread.`,
+diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
+index 0300834d3f..5e807265b7 100644
+--- a/apps/web/src/components/chat/useComposerSend.ts
++++ b/apps/web/src/components/chat/useComposerSend.ts
+@@ -83,6 +83,16 @@ import { announceThreadJumpHeld, type ThreadJumpHold } from "./threadJumpGuard";
+ import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
+ import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
+ import { buildThreadRouteParams } from "../../threadRoutes";
++import {
++  buildCrossProviderOrchestratorDirective,
++  resolveEffectiveOrchestratorState,
++  validateOrchestratorPair,
++} from "../brew/crossProviderOrchestrator.logic";
++import {
++  getCrossProviderOrchestratorConfig,
++  getCrossProviderOrchestratorThreadState,
++  migrateThreadOrchestratorState,
++} from "../brew/crossProviderOrchestratorStore";
+ import {
+   beginBackgroundDraftSubmissionByRef,
+   clearBackgroundDraftSubmissionByRef,
+@@ -1202,11 +1212,48 @@ export function useComposerSend(input: ComposerSendInput) {
+         return;
+       }
+     }
++    const orchestratorTargetKey = composerTargetKey(composerDraftTarget);
++    const effectiveOrchestrator = resolveEffectiveOrchestratorState(
++      getCrossProviderOrchestratorConfig(),
++      getCrossProviderOrchestratorThreadState(orchestratorTargetKey),
++    );
++    const liveServerProviders = providerInstanceEntries.map((entry) => entry.snapshot);
++    let crossProviderOrchestratorDirective:
++      | ReturnType<typeof buildCrossProviderOrchestratorDirective>
++      | undefined;
++    if (effectiveOrchestrator.enabled && multipleModelSelections === null) {
++      const orchestratorValidation = validateOrchestratorPair({
++        planner: effectiveOrchestrator.planner ?? ctxSelectedModelSelection,
++        executor: effectiveOrchestrator.executor,
++        providers: liveServerProviders,
++      });
++      if (!orchestratorValidation.ready || effectiveOrchestrator.executor === null) {
++        toastManager.add({
++          type: "warning",
++          title: m(msg("Cross-Provider Orchestrator is not ready")),
++          description:
++            orchestratorValidation.blockingMessage ??
++            m(msg("Choose a valid Planner and Executor in Settings > Providers.")),
++          actionProps: {
++            children: m(msg("Configure")),
++            onClick: () => {
++              void navigate({ to: "/settings/providers", hash: "orchestrator" });
++            },
++          },
++        });
++        return;
++      }
++      crossProviderOrchestratorDirective = buildCrossProviderOrchestratorDirective(
++        effectiveOrchestrator.executor,
++        liveServerProviders,
++      );
++    }
++
+     // Records bind attachments by the id each side knows: the local id for the optimistic
+     // row, the upload id (or local id on the data-URL path) on the wire; the server
+     // rebinds them to the persisted id.
+-    const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) =>
+-      buildMessageContext({
++    const buildOutgoingMessageContext = (attachmentIds: ReadonlyArray<string>) => {
++      const baseContext = buildMessageContext({
+         terminalContexts: composerTerminalContextsSnapshot,
+         reviewComments: composerReviewCommentsSnapshot,
+         previewAnnotations: composerPreviewAnnotationsSnapshot,
+@@ -1218,6 +1265,18 @@ export function useComposerSend(input: ComposerSendInput) {
+           attachmentId: attachmentIds[index] ?? attachment.id,
+         })),
+       });
++      if (crossProviderOrchestratorDirective === undefined) return baseContext;
++      return baseContext === undefined
++        ? {
++            version: 1 as const,
++            crossProviderOrchestrator: crossProviderOrchestratorDirective,
++            records: [],
++          }
++        : {
++            ...baseContext,
++            crossProviderOrchestrator: crossProviderOrchestratorDirective,
++          };
++    };
+     const outgoingMessageContext = buildOutgoingMessageContext(
+       composerAttachmentsSnapshot.map((attachment) => attachment.id),
+     );
+@@ -1779,6 +1838,12 @@ export function useComposerSend(input: ComposerSendInput) {
+         failure = startResult;
+       } else {
+         turnStartSucceeded = true;
++        if (isLocalDraftThread) {
++          migrateThreadOrchestratorState(
++            orchestratorTargetKey,
++            scopedThreadKey(scopeThreadRef(environmentId, threadIdForSend)),
++          );
++        }
+         if (isSkillReloadCommand(trimmed)) {
+           void refreshProviders({
+             environmentId,
 diff --git a/apps/web/src/components/composerInlineTokenPaste.test.ts b/apps/web/src/components/composerInlineTokenPaste.test.ts
 index fdb655ed50..b9d30fc34a 100644
 --- a/apps/web/src/components/composerInlineTokenPaste.test.ts
@@ -16994,6 +18939,32 @@ index 53caffe682..662e8cc9bc 100644
        <SettingsSection id="browser-recordings" title={gt`Recordings`}>
          <SettingsUnavailableGroup message={desktopOnlyMessage}>
            <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
+diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
+index af929d34f4..c1146806e0 100644
+--- a/apps/web/src/components/settings/ProviderSettingsPanel.tsx
++++ b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
+@@ -107,6 +107,7 @@ import { ProviderInstanceCard } from "./ProviderInstanceCard";
+ import { useSecretSources } from "./SecretSourceInput";
+ import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
+ import { UsageProviderSettings } from "./UsageProviderSettings";
++import { CrossProviderOrchestratorSection } from "../brew/CrossProviderOrchestratorSection";
+ import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
+ import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
+ import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
+@@ -1211,6 +1212,13 @@ export function EnvironmentProviderSettings({
+         </SettingsGroup>
+       </SettingsSection>
+ 
++      <CrossProviderOrchestratorSection
++        key={`cross-orchestrator:${environmentId}`}
++        environmentId={environmentId}
++        providers={serverProviders}
++        readOnly={readOnly}
++      />
++
+       <UsageProviderSettings
+         key={environmentId}
+         environmentId={environmentId}
 diff --git a/apps/web/src/components/settings/SkillFileDialogs.tsx b/apps/web/src/components/settings/SkillFileDialogs.tsx
 new file mode 100644
 index 0000000000..ed42e1a56b
@@ -18260,7 +20231,7 @@ index b45f2927a0..dbde02bfd4 100644
        const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
        const searchPaths = searchSettings(
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index abff0b9767..96fb516b67 100644
+index abff0b9767..c804b029c9 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -101,6 +101,9 @@ export interface SettingsSearchAvailability {
@@ -18294,7 +20265,24 @@ index abff0b9767..96fb516b67 100644
    },
    {
      id: "update-track",
-@@ -1349,6 +1352,16 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1294,6 +1297,16 @@ const SETTINGS_SEARCH_ITEMS = [
+       ),
+     ],
+   },
++  {
++    id: "orchestrator",
++    title: msg("Orchestrator"),
++    to: "/settings/providers",
++    searchTerms: [
++      msg(
++        "cross provider orchestrator planner executor models claude antigravity gemini codex deepseek openrouter delegate routing pair",
++      ),
++    ],
++  },
+   {
+     id: "usage-providers",
+     title: msg("Usage providers"),
+@@ -1349,6 +1362,16 @@ const SETTINGS_SEARCH_ITEMS = [
        msg("import mcp servers claude codex grok cursor kiro antigravity config"),
      ],
    },
@@ -18311,7 +20299,7 @@ index abff0b9767..96fb516b67 100644
    {
      id: "agent-browser-access",
      title: msg("Agent browser access"),
-@@ -1461,6 +1474,27 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1461,6 +1484,27 @@ const SETTINGS_SEARCH_ITEMS = [
      to: "/settings/browser",
      searchTerms: [msg("agent opens browser device simulator pop into view hide")],
    },
@@ -18339,7 +20327,7 @@ index abff0b9767..96fb516b67 100644
    {
      id: "automatic-pull",
      title: msg("Automatically pull"),
-@@ -1949,7 +1983,8 @@ export function settingsForThisPlatform(
+@@ -1949,7 +1993,8 @@ export function settingsForThisPlatform(
    return items.filter(
      (item) =>
        (isElectron || item.desktopOnly !== true) &&
@@ -24922,6 +26910,40 @@ index f964261709..a7c38526f0 100644
    [WS_METHODS.workflowsCancel]: AuthOrchestrationOperateScope,
    // The server runs this file: saving it is running code there, as a terminal does.
    [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
+diff --git a/packages/contracts/src/composerContext.ts b/packages/contracts/src/composerContext.ts
+index 4f23797e24..d34e7cc0f5 100644
+--- a/packages/contracts/src/composerContext.ts
++++ b/packages/contracts/src/composerContext.ts
+@@ -15,6 +15,7 @@ import {
+   TurnItemId,
+ } from "./baseSchemas.ts";
+ import { GUEST_MESSAGE_MAX_LENGTH, GUEST_NAME_MAX_LENGTH } from "./guestShare.ts";
++import { ModelSelection } from "./modelSelection.ts";
+ 
+ /** Image and file records reference `ChatAttachment` ids, never bytes. */
+ 
+@@ -327,10 +328,21 @@ export const GuestMessageAttribution = Schema.Struct({
+ });
+ export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
+ 
++/**
++ * Optional Cross-Provider Orchestrator target riding on a user message.
++ * Read on the server to inject Planner-to-Executor routing instructions without polluting the chat bubble.
++ */
++export const CrossProviderOrchestratorDirective = Schema.Struct({
++  executor: ModelSelection,
++  executorLabel: Schema.optional(TrimmedNonEmptyString),
++});
++export type CrossProviderOrchestratorDirective = typeof CrossProviderOrchestratorDirective.Type;
++
+ /** Structured context riding on a user message. Undecodable records are dropped, not fatal. */
+ export const OrchestrationMessageContext = Schema.Struct({
+   version: Schema.Literal(1),
+   guest: Schema.optional(GuestMessageAttribution),
++  crossProviderOrchestrator: Schema.optional(CrossProviderOrchestratorDirective),
+   records: Schema.Array(Schema.Unknown)
+     .check(
+       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),
 diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
 index dc4eee5b6d..a895542c1b 100644
 --- a/packages/contracts/src/index.ts
@@ -25299,6 +27321,129 @@ index a1c3c0ba47..81795f4c40 100644
  });
  export type WorkUsageReport = typeof WorkUsageReport.Type;
  
+diff --git a/packages/provider-core/src/server/orchestrationInstructions.test.ts b/packages/provider-core/src/server/orchestrationInstructions.test.ts
+index 89cc4986bc..4539516fdb 100644
+--- a/packages/provider-core/src/server/orchestrationInstructions.test.ts
++++ b/packages/provider-core/src/server/orchestrationInstructions.test.ts
+@@ -1,6 +1,8 @@
+ import { assert, describe, it } from "@effect/vitest";
+ 
+ import {
++  formatCrossProviderOrchestratorDisabledInstruction,
++  formatCrossProviderOrchestratorInstruction,
+   stripT3PromptInstructions,
+   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
+   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
+@@ -173,4 +175,40 @@ describe("T3 device instructions", () => {
+     const prose = "Why does <t3_code_instructions> show up in chat?";
+     assert.equal(stripT3PromptInstructions(prose), prose);
+   });
++
++  it("formats and strips Cross-Provider Orchestrator routing instructions cleanly", () => {
++    const active = formatCrossProviderOrchestratorInstruction({
++      providerInstanceId: "antigravity:default",
++      model: "gemini-4-neon",
++      options: [{ id: "thinkingLevel", value: "high" }],
++      label: "Antigravity / Gemini Neon (High)",
++    });
++    assert.include(active, "<brew_orchestrator_routing>");
++    assert.include(active, "</brew_orchestrator_routing>");
++    assert.include(
++      active,
++      '"providerInstanceId":"antigravity:default","model":"gemini-4-neon","options":{"thinkingLevel":"high"}',
++    );
++    assert.include(active, 'isolation="shared"');
++    assert.notInclude(active, "\u2014");
++    assert.notInclude(active, "\u2013");
++
++    const disabled = formatCrossProviderOrchestratorDisabledInstruction();
++    assert.include(disabled, "Cross-Provider Orchestrator is now off");
++
++    const wrappedAcp = t3AcpPromptWithInstructions({
++      prompt: `Build the settings card.\n\n${active}`,
++      state: {
++        interactionMode: "default",
++        hasT3Mcp: true,
++        hasDeviceTools: false,
++        hasBrowserTools: false,
++      },
++    });
++    assert.equal(stripT3PromptInstructions(wrappedAcp), "Build the settings card.");
++    assert.equal(
++      stripT3PromptInstructions(`Keep going.\n\n${disabled}`),
++      "Keep going.",
++    );
++  });
+ });
+diff --git a/packages/provider-core/src/server/orchestrationInstructions.ts b/packages/provider-core/src/server/orchestrationInstructions.ts
+index 2176212fb9..4d09e6e860 100644
+--- a/packages/provider-core/src/server/orchestrationInstructions.ts
++++ b/packages/provider-core/src/server/orchestrationInstructions.ts
+@@ -154,6 +154,52 @@ const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
+ // buildRuntimeInstructions' block always opens with this and is always the prompt's last block.
+ const T3_RUNTIME_INSTRUCTIONS =
+   /^\s*<runtime_info>In case you're asked: you are running in T3 Code/;
++const BREW_ORCHESTRATOR_ROUTING_BLOCK =
++  /\s*<brew_orchestrator_routing>[\s\S]*?<\/brew_orchestrator_routing>\s*/g;
++
++export interface CrossProviderOrchestratorRoutingTarget {
++  readonly providerInstanceId: string;
++  readonly model: string;
++  readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
++  readonly label?: string;
++}
++
++/**
++ * Formats the hidden routing note appended to a Planner turn when Cross-Provider Orchestrator
++ * is enabled. Stripped by `stripT3PromptInstructions` if a provider ever replays the prompt.
++ */
++export function formatCrossProviderOrchestratorInstruction(
++  target: CrossProviderOrchestratorRoutingTarget,
++): string {
++  const optionsMap: Record<string, string | boolean> = {};
++  for (const option of target.options ?? []) {
++    optionsMap[option.id] = option.value;
++  }
++  const targetPayload = {
++    providerInstanceId: target.providerInstanceId,
++    model: target.model,
++    ...(Object.keys(optionsMap).length > 0 ? { options: optionsMap } : {}),
++  };
++  const labelSuffix = target.label ? ` (${target.label})` : "";
++  return [
++    "<brew_orchestrator_routing>",
++    `Cross-Provider Orchestrator is active for this thread. You are the Planner. Your configured Executor is ${target.model} on provider instance "${target.providerInstanceId}"${labelSuffix}.`,
++    "- Handle planning, design decisions, clarifying questions, tiny direct fixes, and final verification yourself.",
++    `- Delegate implementation, codebase searches, file edits, builds, and test runs via delegate_task with target=${JSON.stringify(targetPayload)} and isolation="shared" (unless the user explicitly asks for a separate worktree).`,
++    "- The target above is already configured by the user, so you do not need to call orchestrator_capabilities to discover it.",
++    "- If the configured Executor fails or is unavailable, report the error to the user. Never silently switch models or fall back to native subagents.",
++    "</brew_orchestrator_routing>",
++  ].join("\n");
++}
++
++/** Emitted once when a thread turns Cross-Provider Orchestrator off after an earlier turn used it. */
++export function formatCrossProviderOrchestratorDisabledInstruction(): string {
++  return [
++    "<brew_orchestrator_routing>",
++    "Cross-Provider Orchestrator is now off for this thread. Handle the work directly yourself unless the user explicitly asks you to delegate.",
++    "</brew_orchestrator_routing>",
++  ].join("\n");
++}
+ 
+ /** Whether text opens like T3's prompt envelope, before its end has been seen. */
+ export function startsWithT3PromptInstructions(text: string): boolean {
+@@ -164,8 +210,9 @@ export function startsWithT3PromptInstructions(text: string): boolean {
+ export function stripT3PromptInstructions(text: string): string {
+   if (T3_RUNTIME_INSTRUCTIONS.test(text)) return "";
+   const match = T3_PROMPT_INSTRUCTIONS_ENVELOPE.exec(text);
+-  if (match === null) return text;
+-  return match[1] ?? match[2] ?? "";
++  const unwrapped = match === null ? text : (match[1] ?? match[2] ?? "");
++  if (!unwrapped.includes("<brew_orchestrator_routing>")) return unwrapped;
++  return unwrapped.replace(BREW_ORCHESTRATOR_ROUTING_BLOCK, "").trim();
+ }
+ 
+ const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
 diff --git a/packages/shared/package.json b/packages/shared/package.json
 index f442f9fc05..b2f830b6de 100644
 --- a/packages/shared/package.json

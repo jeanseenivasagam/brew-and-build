@@ -4,7 +4,7 @@ What Brew & Build adds to the [T3 Code](https://github.com/pingdotgg/t3code) app
 
 ## All features in one place
 
-Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 14 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 15 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
 
 <!-- features:start -->
 | Feature | What it does | Where |
@@ -19,6 +19,7 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
 | [Cost by project](#cost-by-project) | Tokens and cost per project and thread. | Usage → Cost → Project |
 | [More accounts and models](#more-accounts-and-models) | Add a second account without signing out. | Settings → Providers |
+| [Cross-Provider Orchestrator](#cross-provider-orchestrator) | Pair a Planner model with an Executor from any provider. | Model picker and Settings → Providers |
 | [Tools](#tools) | Add MCP servers for your agents to use. | Settings → Tools |
 | [Skills](#skills) | Find your agents' skills, switch them off. | Settings → Tools |
 | [Draft & Malt theme](#draft--malt-theme) | Warm light and dark, one-click switch. | Settings → Appearance |
@@ -234,6 +235,16 @@ You can use models from OpenRouter, DeepSeek or Google AI Studio with your own k
 **Gemini (Google AI Studio)**, through Antigravity: open the Antigravity provider in **Settings → Providers**, choose **Gemini API key** as the sign-in, and enter your key.
 
 **Where keys are kept.** A value marked as sensitive is stored in its own file on your PC, apart from your settings, and is not shown again in the app. Brew & Build does not encrypt that file, so anyone who can read your Windows user folder can read the key. A value you do not mark as sensitive is saved as plain text in your settings.
+
+## Cross-Provider Orchestrator
+
+Pair a stronger **Orchestrator Model** (Planner) with a faster **Executor Model** across any enabled providers, such as Claude planning with Antigravity/Gemini executing, or Antigravity planning with Claude executing.
+
+- **Configure defaults** in **Settings → Providers → Orchestrator** (also reachable from Settings search, `Ctrl+K`, or **Configure** in the model picker footer). Pick any model and effort/thinking level from any enabled provider.
+- **Toggle per thread** in the model picker footer. Turning **Cross-Provider Orchestrator** on switches the thread to your Planner model, shows the active `Planner -> Executor` pair, and lets you override either model for that thread without changing your Settings defaults. Use **Reset** to return the thread to your defaults.
+- **Clean chat history.** Routing instructions are injected on the server side only, so your visible user messages stay clean and the Planner delegates work to your Executor in the same workspace via `delegate_task`.
+- **No silent fallbacks.** If a chosen Planner or Executor provider is signed out, disabled, missing, or unavailable, Settings and the model picker footer show a warning and sending is blocked until you sign in or pick another model.
+- **Separate from Antigravity Orchestrator.** Antigravity's own built-in **Orchestrator** row in the model list stays untouched and distinct.
 
 ## Gemini App
 
