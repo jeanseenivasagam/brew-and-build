@@ -113,7 +113,7 @@ Also included:
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 - [Skills](docs/features.md#skills): see every skill your agents can find, edit your own, and switch off or remove the ones you do not need.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.
-- [Side chats](docs/features.md#side-chats): ask something on the side, and find the chat again later.
+- [Side chats](docs/features.md#side-chats): ask something on the side, expand saved ones under their thread in the sidebar, rename them, and find them by title in sidebar search.
 - [Connect your phone](docs/features.md#connect-your-phone) over your own Wi-Fi or Tailscale.
 
 Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew`, for the [full list](docs/features.md).

@@ -8029,7 +8029,7 @@ index d5e0a698c2..e1aeb6a01d 100644
  
  const isGlobalPullRequests = (ref: ScopedThreadRef) =>
 diff --git a/apps/web/src/components/RightPanelTabs.browser.test.tsx b/apps/web/src/components/RightPanelTabs.browser.test.tsx
-index 5c627b1037..b987c46bf1 100644
+index 5c627b1037..9ead91a5c5 100644
 --- a/apps/web/src/components/RightPanelTabs.browser.test.tsx
 +++ b/apps/web/src/components/RightPanelTabs.browser.test.tsx
 @@ -20,19 +20,34 @@ vi.mock(import("../localApi"), async (original) => ({
@@ -8069,7 +8069,7 @@ index 5c627b1037..b987c46bf1 100644
      } as never,
    };
  });
-@@ -123,6 +138,137 @@ function releaseThumbButton(
+@@ -123,6 +138,170 @@ function releaseThumbButton(
  
  const STAYS_PUT = { focusMoved: false, routerMoved: false };
  
@@ -8202,12 +8202,45 @@ index 5c627b1037..b987c46bf1 100644
 +    await page.getByRole("menuitem", { name: /^Check the copy/ }).click();
 +    expect(given.onOpenSideChat).toHaveBeenCalledExactlyOnceWith("saved-new");
 +  });
++
++  it("shows a chevron on Side chat in Open a surface only when saved side chats exist", async () => {
++    await using screen = await render(launcher({ ...props(), sideChats: [] }));
++    expect(screen.container.querySelector('[data-testid="side-chat-launcher-chevron"]')).toBeNull();
++
++    await screen.rerender(launcher(props()));
++    expect(
++      screen.container.querySelector('[data-testid="side-chat-launcher-chevron"]'),
++    ).not.toBeNull();
++  });
++
++  it("marks side chats already open in a tab with an Open label in Saved side chats", async () => {
++    const openSideChatSurface: RightPanelSurface = {
++      id: "thread:saved-new",
++      kind: "thread",
++      threadId: ThreadId.make("saved-new"),
++    };
++    const given = props();
++    await using screen = await render(
++      panel(openSideChatSurface, [DIFF_SURFACE, openSideChatSurface], given),
++    );
++    await openAddMenu(screen);
++    await expect.element(page.getByRole("menuitem", { name: "Side chat S" })).toBeVisible();
++    await userEvent.keyboard("s");
++    await expect.element(newSideChat).toBeVisible();
++
++    const openItem = page.getByRole("menuitem", { name: /^Check the copy/ }).element();
++    const closedItem = page.getByRole("menuitem", { name: /^Older question/ }).element();
++    expect(openItem.querySelector('[data-testid="side-chat-open-label"]')?.textContent).toBe(
++      "Open",
++    );
++    expect(closedItem.querySelector('[data-testid="side-chat-open-label"]')).toBeNull();
++  });
 +});
 +
  describe("right panel thumb buttons", () => {
    it("go back and forward in the active browser tab instead of the app router", async () => {
      const actions: string[] = [];
-@@ -253,6 +399,27 @@ describe("preview file tab context menu", () => {
+@@ -253,6 +432,27 @@ describe("preview file tab context menu", () => {
  });
  
  describe("side chat tab", () => {
@@ -8236,7 +8269,7 @@ index 5c627b1037..b987c46bf1 100644
      const sideChat: RightPanelSurface = {
        id: "thread:side-chat-1",
 diff --git a/apps/web/src/components/RightPanelTabs.tsx b/apps/web/src/components/RightPanelTabs.tsx
-index a30422e3e2..39e11c01fe 100644
+index a30422e3e2..fd4227a40e 100644
 --- a/apps/web/src/components/RightPanelTabs.tsx
 +++ b/apps/web/src/components/RightPanelTabs.tsx
 @@ -7,7 +7,7 @@ import {
@@ -8287,11 +8320,12 @@ index a30422e3e2..39e11c01fe 100644
    onAddTerminal: () => void;
    onAddDiff: () => void;
    onAddFiles: () => void;
-@@ -391,10 +402,17 @@ function RightPanelEmptyState(props: {
+@@ -391,10 +402,18 @@ function RightPanelEmptyState(props: {
    subagentsAvailable: boolean;
    sideChatAvailable: boolean;
    sideChatDisabledReason: string | null;
 +  sideChats: ReadonlyArray<SideChatListEntry>;
++  openSideChatIds: ReadonlySet<ThreadId>;
 +  onOpenSideChat: ((threadId: ThreadId) => void) | undefined;
  }) {
    const gt = useGT();
@@ -8305,7 +8339,7 @@ index a30422e3e2..39e11c01fe 100644
  
    const actions = [
      {
-@@ -405,6 +423,7 @@ function RightPanelEmptyState(props: {
+@@ -405,6 +424,7 @@ function RightPanelEmptyState(props: {
        disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
        onClick: props.onAddBrowser,
      },
@@ -8313,7 +8347,7 @@ index a30422e3e2..39e11c01fe 100644
      {
        label: msg("Terminal"),
        icon: TerminalSquare,
-@@ -476,10 +495,10 @@ function RightPanelEmptyState(props: {
+@@ -476,10 +496,10 @@ function RightPanelEmptyState(props: {
              description: msg("Ask a side question while this thread keeps working."),
              icon: MessagesSquare,
              shortcut: "S",
@@ -8326,7 +8360,7 @@ index a30422e3e2..39e11c01fe 100644
            },
          ]
        : []),
-@@ -583,6 +602,13 @@ function RightPanelEmptyState(props: {
+@@ -583,6 +603,13 @@ function RightPanelEmptyState(props: {
                >
                  <button
                    type="button"
@@ -8340,7 +8374,23 @@ index a30422e3e2..39e11c01fe 100644
                    onPointerEnter={"onPreload" in action ? action.onPreload : undefined}
                    onFocus={"onPreload" in action ? action.onPreload : undefined}
                    onClick={action.onClick}
-@@ -631,6 +657,34 @@ function RightPanelEmptyState(props: {
+@@ -601,6 +628,15 @@ function RightPanelEmptyState(props: {
+                   >
+                     {messages(action.label)}
+                   </span>
++                  {action.label === "Side chat" && listsSideChats ? (
++                    <span
++                      aria-hidden
++                      data-testid="side-chat-launcher-chevron"
++                      className="-mr-1 inline-flex size-6 shrink-0 items-center justify-center text-muted-foreground"
++                    >
++                      <ChevronDown className="size-3.5" />
++                    </span>
++                  ) : null}
+                   <Kbd>{action.shortcut}</Kbd>
+                 </button>
+                 {action.label === "Browser" && props.browserProfiles.length > 1 ? (
+@@ -631,6 +667,35 @@ function RightPanelEmptyState(props: {
                      </MenuPopup>
                    </Menu>
                  ) : null}
@@ -8364,6 +8414,7 @@ index a30422e3e2..39e11c01fe 100644
 +                    >
 +                      <SideChatMenuItems
 +                        sideChats={props.sideChats}
++                        openThreadIds={props.openSideChatIds}
 +                        canStart={canStartSideChat}
 +                        focusStart
 +                        onStart={onAddSideChat}
@@ -8375,7 +8426,7 @@ index a30422e3e2..39e11c01fe 100644
                </div>
              ) : (
                <DisabledReasonTooltip
-@@ -683,6 +737,8 @@ function surfaceTitle(
+@@ -683,6 +748,8 @@ function surfaceTitle(
        return resolve(msg("Linked items"));
      case "subagents":
        return resolve(msg("Subagents"));
@@ -8384,7 +8435,7 @@ index a30422e3e2..39e11c01fe 100644
      case "issue":
        // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
        return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
-@@ -785,6 +841,8 @@ function SurfaceIcon({
+@@ -785,6 +852,8 @@ function SurfaceIcon({
        );
      case "pull-requests":
        return <PullRequestGlyph.link className="size-3 shrink-0" />;
@@ -8393,7 +8444,7 @@ index a30422e3e2..39e11c01fe 100644
      case "subagents":
        return (
          <>
-@@ -838,8 +896,10 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
+@@ -838,8 +907,10 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
  }
  
  const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
@@ -8404,7 +8455,7 @@ index a30422e3e2..39e11c01fe 100644
  const selectSideChatTabTitle = (shell: EnvironmentThreadShell | null) =>
    shell === null
      ? null
-@@ -1124,6 +1184,14 @@ function RightPanelTab(
+@@ -1124,6 +1195,14 @@ function RightPanelTab(
    const sideChatTitle = useAtomValue(sideChatShellAtom, selectSideChatTabTitle);
    const title = sideChatTitle ?? props.title;
    const sideChatState = useAtomValue(sideChatShellAtom, sideChatTabState);
@@ -8419,7 +8470,7 @@ index a30422e3e2..39e11c01fe 100644
    const subagentsTabState =
      surface.kind !== "subagents" ||
      props.subagentsStatus === null ||
-@@ -1137,7 +1205,18 @@ function RightPanelTab(
+@@ -1137,7 +1216,18 @@ function RightPanelTab(
    const tabActivityState = sideChatState ?? subagentsTabState;
    const content = (
      <>
@@ -8439,7 +8490,7 @@ index a30422e3e2..39e11c01fe 100644
          <SurfaceIcon
            surface={surface}
            previewUrl={props.previewUrl}
-@@ -1301,6 +1380,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1301,6 +1391,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
      endId: string;
    } | null>(null);
    const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
@@ -8448,17 +8499,20 @@ index a30422e3e2..39e11c01fe 100644
    const [tabScrollState, setTabScrollState] = useState({
      hasOverflow: false,
      canScrollLeft: false,
-@@ -1362,6 +1443,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1362,6 +1454,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
      });
    };
  
 +  const { onAddSideChat, onOpenSideChat, sideChats = [] } = props;
 +  const canStartSideChat = props.sideChatAvailable === true && !props.sideChatDisabledReason;
 +  const listsSideChats = onOpenSideChat !== undefined && sideChats.length > 0;
++  const openSideChatIds = new Set<ThreadId>(
++    props.surfaces.flatMap((surface) => (surface.kind === "thread" ? [surface.threadId] : [])),
++  );
    const addSurfaceActions = [
      {
        label: msg("Browser"),
-@@ -1371,6 +1455,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1371,6 +1469,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
        disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
        onClick: props.onAddBrowser,
      },
@@ -8466,7 +8520,7 @@ index a30422e3e2..39e11c01fe 100644
      {
        label: msg("Terminal"),
        icon: TerminalSquare,
-@@ -1439,7 +1524,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1439,7 +1538,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
              label: msg("Side chat"),
              icon: MessagesSquare,
              shortcut: "S",
@@ -8475,7 +8529,7 @@ index a30422e3e2..39e11c01fe 100644
              disabledReason:
                props.sideChatDisabledReason ?? messages(SURFACE_DISABLED_REASONS.sideChat),
              onClick: props.onAddSideChat,
-@@ -1500,6 +1585,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1500,6 +1599,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
      if (!action) return;
      event.preventDefault();
      event.stopPropagation();
@@ -8491,7 +8545,7 @@ index a30422e3e2..39e11c01fe 100644
      setAddSurfaceMenuOpen(false);
      action.onClick();
    };
-@@ -1898,6 +1992,41 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1898,6 +2006,42 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                            </MenuSub>
                          );
                        }
@@ -8521,6 +8575,7 @@ index a30422e3e2..39e11c01fe 100644
 +                            <MenuSubPopup className="w-72">
 +                              <SideChatMenuItems
 +                                sideChats={sideChats}
++                                openThreadIds={openSideChatIds}
 +                                canStart={canStartSideChat}
 +                                focusStart={sideChatSubmenuByKey}
 +                                onStart={onAddSideChat}
@@ -8533,7 +8588,7 @@ index a30422e3e2..39e11c01fe 100644
                        return (
                          <SurfaceMenuItem
                            key={action.label}
-@@ -1984,6 +2113,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -1984,6 +2128,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
              onAddBrowser={props.onAddBrowser}
              onAddBrowserInProfile={props.onAddBrowserInProfile}
              browserProfiles={browserProfiles}
@@ -8541,15 +8596,329 @@ index a30422e3e2..39e11c01fe 100644
              onAddTerminal={props.onAddTerminal}
              onAddDiff={props.onAddDiff}
              onAddFiles={props.onAddFiles}
-@@ -2002,6 +2132,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
+@@ -2002,6 +2147,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
              subagentsAvailable={props.subagentsAvailable === true}
              sideChatAvailable={props.sideChatAvailable === true}
              sideChatDisabledReason={props.sideChatDisabledReason ?? null}
 +            sideChats={sideChats}
++            openSideChatIds={openSideChatIds}
 +            onOpenSideChat={onOpenSideChat}
            />
          ) : (
            props.children
+diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
+index 00df0acc59..80c4a6c209 100644
+--- a/apps/web/src/components/Sidebar.tsx
++++ b/apps/web/src/components/Sidebar.tsx
+@@ -80,6 +80,7 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
+ 
+ import { ArrowUpLeftIcon, ChevronDownIcon, PlusIcon } from "lucide-react";
+ import {
++  Fragment,
+   memo,
+   useEffect,
+   useLayoutEffect,
+@@ -146,6 +147,10 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
+ import { registerAdvanceToNextThread } from "../advanceToNextThread";
+ import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
+ import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
++import { resolveThreadOpenRoute } from "../lib/sideChatPane";
++import type { SideChatListEntry } from "./chat/sideChatList.logic";
++import { SidebarSearchSideChatList } from "./sidebar/SidebarSideChats";
++import { buildSidebarSearchWithSideChats } from "./sidebar/sidebarSideChats.logic";
+ import { useClientSettings } from "../hooks/useSettings";
+ import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
+ import { useLocalStorage } from "../hooks/useLocalStorage";
+@@ -1597,7 +1602,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+       // Keep the unvirtualized sidebar search list bounded when a query matches a large project name.
+       titleLimit: 50,
+     });
+-  const threadSearchResults = [...threadTitleResults, ...threadContentResults];
++  const { groups: threadSearchGroups, entries: threadSearchEntries } = isSearchingThreads
++    ? buildSidebarSearchWithSideChats({
++        titleResults: threadTitleResults,
++        contentResults: threadContentResults,
++        searchCandidates,
++        allThreads: threads,
++        query: threadSearchQuery,
++      })
++    : { groups: [], entries: [] };
+   // Only rows listed for their messages show one, and open find on it.
+   const threadSearchMatchByKey = new Map(
+     threadContentResults.flatMap((thread) => {
+@@ -1611,9 +1624,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+   );
+   const searchResultKeys = showRecentSearches
+     ? recentSearches
+-    : threadSearchResults.map((thread) =>
+-        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+-      );
++    : threadSearchEntries.map((entry) => entry.key);
+ 
+   // The highlight follows its thread, so rows that arrive late do not move
+   // it under Enter; a new query starts at the top.
+@@ -1735,6 +1746,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+     changeThreadSearch("");
+   };
++  const openSidebarSideChat = useStableCallback(
++    (parentRef: ScopedThreadRef, sideChatId: ThreadId) => {
++      const sideChatRef = scopeThreadRef(parentRef.environmentId, sideChatId);
++      const shell = readThreadShell(sideChatRef) ?? {
++        lineage: {
++          sideChat: true as const,
++          parentThreadId: parentRef.threadId,
++          relationshipToParent: null,
++          rootThreadId: parentRef.threadId,
++        },
++      };
++      const routeRef = resolveThreadOpenRoute(sideChatRef, shell, false);
++      void navigateToThread(routeRef);
++    },
++  );
++
+   const selectThreadSearchResult = (thread: EnvironmentThreadShell) => {
+     useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+     const ref = scopeThreadRef(thread.environmentId, thread.id);
+@@ -1746,6 +1773,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     navigateToThread(ref);
+     if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
+   };
++  const selectSideChatSearchResult = (
++    parentThread: EnvironmentThreadShell,
++    sideChat: SideChatListEntry,
++  ) => {
++    useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
++    openSidebarSideChat(
++      scopeThreadRef(parentThread.environmentId, parentThread.id),
++      sideChat.threadId,
++    );
++  };
+   const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+     if (event.key === "Escape" && !showThreadList) {
+@@ -1774,8 +1811,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+         changeThreadSearch(recentSearches[activeSearchResultIndex]!);
+         return;
+       }
+-      const result = threadSearchResults[activeSearchResultIndex];
+-      if (result) selectThreadSearchResult(result);
++      const entry = threadSearchEntries[activeSearchResultIndex];
++      if (entry?.kind === "thread") selectThreadSearchResult(entry.thread);
++      else if (entry?.kind === "side-chat")
++        selectSideChatSearchResult(entry.parentThread, entry.sideChat);
+     }
+   };
+ 
+@@ -1786,6 +1825,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     setRenamingTitle(title);
+     renamingOriginalTitleRef.current = title;
+   });
++  const handleSideChatContextMenu = useStableCallback(
++    (
++      sideChatRef: ScopedThreadRef,
++      title: string,
++      position: { x: number; y: number },
++      source: ContextMenuSource,
++    ) => {
++      const api = readLocalApi();
++      if (!api) return;
++      const canOperate = readEnvironmentScope(
++        sideChatRef.environmentId,
++        AuthOrchestrationOperateScope,
++      );
++      void (async () => {
++        const clicked = await settlePromise(() =>
++          api.contextMenu.show(
++            [{ id: "rename", label: gt`Rename`, disabled: !canOperate }],
++            position,
++            source,
++          ),
++        );
++        if (clicked._tag === "Failure" || clicked.value !== "rename") return;
++        startThreadRename(sideChatRef, title);
++      })();
++    },
++  );
+   const cancelThreadRename = () => setRenamingThreadRef(null);
+   const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
+     const originalTitle = renamingOriginalTitleRef.current;
+@@ -3874,7 +3939,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+             </>
+           ) : null}
+           {isSearchingThreads ? (
+-            threadSearchResults.length > 0 ? (
++            threadSearchGroups.length > 0 ? (
+               <DndContext
+                 sensors={dndSensors}
+                 autoScroll={false}
+@@ -3889,58 +3954,77 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                   aria-label={gt`Thread search results`}
+                   className="flex flex-col gap-px"
+                 >
+-                  {threadSearchResults.map((thread, index) => {
++                  {threadSearchGroups.map(({ thread, matchingSideChats, entryIndex }) => {
+                     const threadKey = scopedThreadKey(
+                       scopeThreadRef(thread.environmentId, thread.id),
+                     );
+-                    const isHighlighted = activeSearchResultIndex === index;
++                    const isHighlighted = activeSearchResultIndex === entryIndex;
+                     return (
+-                      <SidebarSearchResultRow
+-                        isSettled={settledThreadKeys.has(threadKey)}
+-                        key={threadKey}
+-                        thread={thread}
+-                        project={
+-                          projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
+-                        }
+-                        projectIconFallbacks={projectIconFallbacksByKey.get(
+-                          `${thread.environmentId}:${thread.projectId}`,
+-                        )}
+-                        projectDisplayName={
+-                          projectDisplayNameByKey.get(
++                      <Fragment key={threadKey}>
++                        <SidebarSearchResultRow
++                          isSettled={settledThreadKeys.has(threadKey)}
++                          thread={thread}
++                          project={
++                            projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null
++                          }
++                          projectIconFallbacks={projectIconFallbacksByKey.get(
+                             `${thread.environmentId}:${thread.projectId}`,
+-                          ) ?? null
+-                        }
+-                        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+-                        environmentMachine={
+-                          environmentMachineById.get(thread.environmentId) ?? "server"
+-                        }
+-                        providerEntryByInstanceId={
+-                          providerEntriesByEnvironment.get(thread.environmentId) ??
+-                          EMPTY_PROVIDER_ENTRIES
+-                        }
+-                        isHighlighted={isHighlighted}
+-                        isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
+-                        scrollIntoView={isHighlighted && scrollActiveSearchResult}
+-                        isRouteActive={routeRowThreadKey === threadKey}
+-                        resultId={threadSearchResultId(index)}
+-                        searchMatch={
+-                          threadSearchMatchByKey.get(
+-                            threadSearchMatchKey({
+-                              environmentId: thread.environmentId,
+-                              threadId: thread.id,
+-                            }),
+-                          ) ?? null
+-                        }
+-                        searchQuery={threadSearchQuery}
+-                        searchMatchQuery={threadSearch.query}
+-                        onHighlight={() => {
+-                          if (activeSearchResultIndex === index) return;
+-                          highlightSearchResult(index, false);
+-                        }}
+-                        onSelect={() => selectThreadSearchResult(thread)}
+-                        onContextMenu={handleSearchResultContextMenu}
+-                        onFileDropThreads={handleFileDrop}
+-                      />
++                          )}
++                          projectDisplayName={
++                            projectDisplayNameByKey.get(
++                              `${thread.environmentId}:${thread.projectId}`,
++                            ) ?? null
++                          }
++                          environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
++                          environmentMachine={
++                            environmentMachineById.get(thread.environmentId) ?? "server"
++                          }
++                          providerEntryByInstanceId={
++                            providerEntriesByEnvironment.get(thread.environmentId) ??
++                            EMPTY_PROVIDER_ENTRIES
++                          }
++                          isHighlighted={isHighlighted}
++                          isKeyboardHighlighted={isHighlighted && isKeyboardSearchHighlight}
++                          scrollIntoView={isHighlighted && scrollActiveSearchResult}
++                          isRouteActive={routeRowThreadKey === threadKey}
++                          resultId={threadSearchResultId(entryIndex)}
++                          searchMatch={
++                            threadSearchMatchByKey.get(
++                              threadSearchMatchKey({
++                                environmentId: thread.environmentId,
++                                threadId: thread.id,
++                              }),
++                            ) ?? null
++                          }
++                          searchQuery={threadSearchQuery}
++                          searchMatchQuery={threadSearch.query}
++                          onHighlight={() => {
++                            if (activeSearchResultIndex === entryIndex) return;
++                            highlightSearchResult(entryIndex, false);
++                          }}
++                          onSelect={() => selectThreadSearchResult(thread)}
++                          onContextMenu={handleSearchResultContextMenu}
++                          onFileDropThreads={handleFileDrop}
++                        />
++                        {matchingSideChats.length > 0 ? (
++                          <li role="presentation" className="list-none">
++                            <SidebarSearchSideChatList
++                              parentThread={thread}
++                              sideChats={matchingSideChats}
++                              startEntryIndex={entryIndex + 1}
++                              activeIndex={activeSearchResultIndex}
++                              isKeyboardHighlight={isKeyboardSearchHighlight}
++                              scrollActiveResult={scrollActiveSearchResult}
++                              resultIdFor={threadSearchResultId}
++                              onHighlight={(idx) => {
++                                if (activeSearchResultIndex === idx) return;
++                                highlightSearchResult(idx, false);
++                              }}
++                              onSelect={(sideChat) => selectSideChatSearchResult(thread, sideChat)}
++                            />
++                          </li>
++                        ) : null}
++                      </Fragment>
+                     );
+                   })}
+                 </ul>
+@@ -4068,6 +4152,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                           : isCard
+                             ? "card"
+                             : "slim";
++                      const renamingSideChatId =
++                        renamingThreadRef !== null &&
++                        renamingThreadRef.environmentId === thread.environmentId &&
++                        readThreadShell(renamingThreadRef)?.lineage.parentThreadId === thread.id
++                          ? renamingThreadRef.threadId
++                          : null;
+                       return (
+                         <MemoSortableThreadRow
+                           key={threadKey}
+@@ -4162,8 +4252,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                           onCommitRename={commitThreadRename}
+                           onCancelRename={cancelThreadRename}
+                           isRenaming={renamingThreadKey === threadKey}
+-                          renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
++                          renamingSideChatId={renamingSideChatId}
++                          renamingTitle={
++                            renamingThreadKey === threadKey || renamingSideChatId !== null
++                              ? renamingTitle
++                              : ""
++                          }
+                           onContextMenu={handleThreadContextMenu}
++                          onSideChatContextMenu={handleSideChatContextMenu}
+                           onSettle={attemptSettleStable}
+                           onActionSweepStart={startActionSweep}
+                           onUnsettle={attemptUnsettle}
+@@ -4172,6 +4268,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                           onUnpin={attemptUnpin}
+                           onAcknowledgeWoke={acknowledgeWoke}
+                           onFileDropThreads={handleFileDrop}
++                          onOpenSideChat={openSidebarSideChat}
++                          openSideChatRouteId={
++                            routeRowThreadKey === threadKey && routeThreadKey !== threadKey
++                              ? (routeThreadRef?.threadId ?? null)
++                              : null
++                          }
+                         />
+                       );
+                     };
 diff --git a/apps/web/src/components/UpdatingOverlay.browser.test.tsx b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
 new file mode 100644
 index 0000000000..9306e01cfb
@@ -9286,10 +9655,10 @@ index c22532acd9..d66cae3a4d 100644
        return (
 diff --git a/apps/web/src/components/chat/SideChatMenuItems.tsx b/apps/web/src/components/chat/SideChatMenuItems.tsx
 new file mode 100644
-index 0000000000..d00dca2f14
+index 0000000000..8b5c296048
 --- /dev/null
 +++ b/apps/web/src/components/chat/SideChatMenuItems.tsx
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,82 @@
 +import type { ThreadId } from "@t3tools/contracts";
 +import { T, useGT } from "gt-react";
 +import { Plus } from "lucide-react";
@@ -9310,6 +9679,7 @@ index 0000000000..d00dca2f14
 +/** What Side chat (S) offers once the thread has side chats: a new one, then the saved ones. */
 +export function SideChatMenuItems(props: {
 +  readonly sideChats: ReadonlyArray<SideChatListEntry>;
++  readonly openThreadIds?: ReadonlySet<ThreadId>;
 +  readonly canStart: boolean;
 +  /** Opened with S or from the empty panel, which leaves focus on the popup: Enter then starts one. */
 +  readonly focusStart: boolean;
@@ -9344,25 +9714,59 @@ index 0000000000..d00dca2f14
 +        <MenuGroupLabel>
 +          <T>Saved side chats</T>
 +        </MenuGroupLabel>
-+        {props.sideChats.map((sideChat) => (
-+          <MenuItem key={sideChat.threadId} onClick={() => props.onOpen(sideChat.threadId)}>
-+            <span className="min-w-0 truncate" dir={textDirection(sideChat.title)}>
-+              {sideChat.title || gt`Side chat`}
-+            </span>
-+            <MenuItemDetail>
-+              <RelativeTime timestamp={new Date(sideChat.openedAt).toISOString()} />
-+            </MenuItemDetail>
-+          </MenuItem>
-+        ))}
++        {props.sideChats.map((sideChat) => {
++          const isOpen = props.openThreadIds?.has(sideChat.threadId) === true;
++          return (
++            <MenuItem key={sideChat.threadId} onClick={() => props.onOpen(sideChat.threadId)}>
++              <span className="min-w-0 truncate" dir={textDirection(sideChat.title)}>
++                {sideChat.title || gt`Side chat`}
++              </span>
++              <MenuItemDetail>
++                <span className="inline-flex items-center gap-1.5">
++                  {isOpen ? (
++                    <span
++                      className="text-2xs text-muted-foreground"
++                      data-testid="side-chat-open-label"
++                    >
++                      <T>Open</T>
++                    </span>
++                  ) : null}
++                  <RelativeTime timestamp={new Date(sideChat.openedAt).toISOString()} />
++                </span>
++              </MenuItemDetail>
++            </MenuItem>
++          );
++        })}
 +      </MenuGroup>
 +    </>
 +  );
 +}
 diff --git a/apps/web/src/components/chat/SideThreadPane.tsx b/apps/web/src/components/chat/SideThreadPane.tsx
-index 7fcf620636..76e7f2c3f3 100644
+index 7fcf620636..89ce2250f8 100644
 --- a/apps/web/src/components/chat/SideThreadPane.tsx
 +++ b/apps/web/src/components/chat/SideThreadPane.tsx
-@@ -26,7 +26,6 @@ import { useEffect, useState, type ReactNode } from "react";
+@@ -20,13 +20,25 @@ import {
+ import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
+ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+ import { T, useGT, useMessages } from "gt-react";
+-import { ArrowLeftIcon, ArrowUpRightIcon, SquareIcon, Trash2Icon, XIcon } from "lucide-react";
+-import { useEffect, useState, type ReactNode } from "react";
++import {
++  ArrowLeftIcon,
++  ArrowUpRightIcon,
++  PencilIcon,
++  SquareIcon,
++  Trash2Icon,
++  XIcon,
++} from "lucide-react";
++import {
++  useEffect,
++  useRef,
++  useState,
++  type KeyboardEvent as ReactKeyboardEvent,
++  type ReactNode,
++} from "react";
+ 
  import { useClosedViewStore } from "../../closedViewStore";
  import { useComposerDraftStore } from "../../composerDraftStore";
  import { ComposerHandleContext } from "../../composerHandleContext";
@@ -9370,7 +9774,7 @@ index 7fcf620636..76e7f2c3f3 100644
  import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
  import type { SideChatParentPanel } from "../../lib/sideChatPane";
  import { readLocalApi } from "../../localApi";
-@@ -58,6 +57,7 @@ import { toastManager } from "../ui/toast";
+@@ -58,6 +70,7 @@ import { toastManager } from "../ui/toast";
  import { AgentElapsed } from "./AgentElapsed";
  import { BackgroundThreadContext } from "./backgroundThread";
  import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
@@ -9378,7 +9782,14 @@ index 7fcf620636..76e7f2c3f3 100644
  import { closeThreadFindIn } from "./threadFindStore";
  import {
    projectionToTimingSource,
-@@ -204,7 +204,7 @@ export default function SideThreadPane(props: {
+@@ -200,15 +213,68 @@ export default function SideThreadPane(props: {
+     orchestrationEnvironment.stopWorkflow.permissionAtom(parentRef.environmentId),
+   );
+   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
++  const updateThreadMetadata = useAtomCommand(threadEnvironment.updateMetadata, {
++    reportFailure: false,
++  });
+   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
    const stopWorkflowCommand = useAtomCommand(orchestrationEnvironment.stopWorkflow, {
      reportFailure: false,
    });
@@ -9386,8 +9797,62 @@ index 7fcf620636..76e7f2c3f3 100644
 +  const savedUnder = useAtomValue(savedSideChatParentTitleAtom(scopedThreadKey(threadRef)));
    const [deleting, setDeleting] = useState(false);
    const [stopping, setStopping] = useState(false);
++  const [renamingForId, setRenamingForId] = useState<string | null>(null);
++  const [renamingTitle, setRenamingTitle] = useState("");
++  const renameSettledRef = useRef(false);
++  const renaming = renamingForId === threadId;
    // Closing an unused side chat deletes it, which would leave the link unreadable.
-@@ -220,20 +220,19 @@ export default function SideThreadPane(props: {
+   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
++  const startRename = () => {
++    if (!canOperate || shell === null) return;
++    renameSettledRef.current = false;
++    setRenamingTitle(shell.title);
++    setRenamingForId(threadId);
++  };
++  const cancelRename = () => {
++    renameSettledRef.current = true;
++    setRenamingForId(null);
++  };
++  const commitRename = () => {
++    renameSettledRef.current = true;
++    setRenamingForId(null);
++    if (!canOperate || shell === null) return;
++    const trimmed = renamingTitle.trim();
++    if (trimmed.length === 0) {
++      toastManager.add({ type: "warning", title: gt`Thread title cannot be empty` });
++      return;
++    }
++    if (trimmed === shell.title) return;
++    void (async () => {
++      const result = await updateThreadMetadata({
++        environmentId: parentRef.environmentId,
++        input: { threadId, title: trimmed },
++      });
++      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
++        const error = squashAtomCommandFailure(result);
++        toastManager.add({
++          type: "error",
++          title: gt`Failed to rename side chat`,
++          ...(error instanceof Error ? { description: error.message } : {}),
++        });
++      }
++    })();
++  };
++  const handleRenameKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
++    event.stopPropagation();
++    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
++    if (event.key === "Enter") {
++      event.preventDefault();
++      commitRename();
++    } else if (event.key === "Escape") {
++      event.preventDefault();
++      cancelRename();
++    }
++  };
+   const addToChat = () => {
+     if (!canAddToChat) return;
+     useComposerDraftStore
+@@ -220,20 +286,19 @@ export default function SideThreadPane(props: {
  
    const deleteSideChat = async () => {
      if (!canOperate || shell === null || deleting) return;
@@ -9421,7 +9886,56 @@ index 7fcf620636..76e7f2c3f3 100644
      setDeleting(true);
      const result = await deleteThread({
        environmentId: parentRef.environmentId,
-@@ -369,23 +368,39 @@ export default function SideThreadPane(props: {
+@@ -348,9 +413,45 @@ export default function SideThreadPane(props: {
+     >
+       {isSideChat ? (
+         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pr-1 pl-3">
+-          <h2 className="min-w-0 flex-1 truncate text-xs font-medium" dir={textDirection(title)}>
+-            {title}
+-          </h2>
++          {renaming ? (
++            <input
++              autoFocus
++              value={renamingTitle}
++              dir="auto"
++              aria-label={gt`Side chat title`}
++              data-testid="side-chat-header-rename-input"
++              onChange={(event) => setRenamingTitle(event.target.value)}
++              onFocus={(event) => event.currentTarget.select()}
++              onKeyDown={handleRenameKeyDown}
++              onBlur={() => {
++                if (!renameSettledRef.current) commitRename();
++              }}
++              className="min-w-0 flex-1 rounded-sm bg-card px-1 text-xs font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
++            />
++          ) : (
++            <h2
++              className="min-w-0 flex-1 truncate text-xs font-medium"
++              dir={textDirection(title)}
++              onDoubleClick={startRename}
++            >
++              {title}
++            </h2>
++          )}
++          <SharedTooltipTrigger
++            render={
++              <Button
++                variant="ghost"
++                size="icon-xs"
++                aria-label={gt`Rename side chat`}
++                disabled={!canOperate || shell === null || renaming}
++                onClick={startRename}
++              >
++                <PencilIcon />
++              </Button>
++            }
++            label={gt`Rename side chat`}
++            side="bottom"
++          />
+           <SharedTooltipTrigger
+             render={
+               <Button
+@@ -369,23 +470,39 @@ export default function SideThreadPane(props: {
              }
              side="bottom"
            />
@@ -10299,10 +10813,10 @@ index 1981c8217c..e3ab837aa9 100644
        input.history.hasMoreHistory ||
 diff --git a/apps/web/src/components/chat/sideChatList.logic.test.ts b/apps/web/src/components/chat/sideChatList.logic.test.ts
 new file mode 100644
-index 0000000000..216cb9e059
+index 0000000000..60dc98319a
 --- /dev/null
 +++ b/apps/web/src/components/chat/sideChatList.logic.test.ts
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,52 @@
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 +import { describe, expect, it } from "vite-plus/test";
 +
@@ -10337,10 +10851,11 @@ index 0000000000..216cb9e059
 +    ]);
 +  });
 +
-+  it("leaves out empty side chats, other threads and removed ones", () => {
++  it("leaves out empty, archived, other threads and removed ones", () => {
 +    expect(
 +      listSavedSideChats([
 +        sideChat("empty", DAY, { latestUserMessageAt: null }),
++        sideChat("archived", DAY, { archivedAt: "2026-01-02T00:00:00.000Z" }),
 +        sideChat("subagent", DAY, { lineage: { parentThreadId: "parent" } }),
 +        null,
 +      ]),
@@ -10356,10 +10871,10 @@ index 0000000000..216cb9e059
 +});
 diff --git a/apps/web/src/components/chat/sideChatList.logic.ts b/apps/web/src/components/chat/sideChatList.logic.ts
 new file mode 100644
-index 0000000000..735e00a6d9
+index 0000000000..43f78dc197
 --- /dev/null
 +++ b/apps/web/src/components/chat/sideChatList.logic.ts
-@@ -0,0 +1,49 @@
+@@ -0,0 +1,52 @@
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 +import { sideChatHasStarted } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 +import type { ThreadId } from "@t3tools/contracts";
@@ -10375,7 +10890,10 @@ index 0000000000..735e00a6d9
 +
 +/** A side chat with a message, which stays when its tab closes. The server deletes an empty one. */
 +export const isSavedSideChat = (shell: EnvironmentThreadShell | null) =>
-+  shell !== null && shell.lineage.sideChat === true && sideChatHasStarted(shell);
++  shell !== null &&
++  shell.archivedAt == null &&
++  shell.lineage.sideChat === true &&
++  sideChatHasStarted(shell);
 +
 +/** The saved side chats among `shells`, most recently opened first. */
 +export const listSavedSideChats = (
@@ -18209,11 +18727,735 @@ index 0000000000..5e07d8bbec
 +    }
 +  }
 +});
+diff --git a/apps/web/src/components/sidebar/SidebarSideChats.browser.test.tsx b/apps/web/src/components/sidebar/SidebarSideChats.browser.test.tsx
+new file mode 100644
+index 0000000000..e8c16d903e
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarSideChats.browser.test.tsx
+@@ -0,0 +1,227 @@
++import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
++import { EnvironmentId, ThreadId, type ContextMenuSource, type ScopedThreadRef } from "@t3tools/contracts";
++import { useState } from "react";
++import { describe, expect, it, vi } from "vite-plus/test";
++import { userEvent } from "vite-plus/test/browser";
++
++import { render } from "../../../test/render";
++import { I18nProvider } from "../../i18n/I18nProvider";
++import { attachSidebarTree } from "../../lib/sidebarTree";
++import { useRightPanelStore } from "../../rightPanelStore";
++import type { SideChatListEntry } from "../chat/sideChatList.logic";
++import { SharedTooltipProvider } from "../ui/shared-tooltip";
++import {
++  resetSidebarSideChatExpandedCache,
++  SidebarSideChatList,
++  SidebarSideChatPill,
++  toggleSidebarSideChatExpanded,
++  useSidebarSideChatExpanded,
++} from "./SidebarSideChats";
++import { SIDEBAR_EXPANDED_SIDE_CHATS_KEY } from "./sidebarSideChats.logic";
++
++const ENV_ID = EnvironmentId.make("env-local");
++const PARENT_ID = ThreadId.make("parent-1");
++const PARENT_REF = scopeThreadRef(ENV_ID, PARENT_ID);
++const PARENT_KEY = scopedThreadKey(PARENT_REF);
++const BASE_TIME = Date.parse("2026-12-26T12:00:00.000Z");
++
++function makeEntries(count: number): SideChatListEntry[] {
++  return Array.from({ length: count }, (_, index) => ({
++    threadId: ThreadId.make(`side-${index + 1}`),
++    title: `Side chat ${index + 1}`,
++    openedAt: BASE_TIME - index * 60_000,
++  }));
++}
++
++function Harness(props: {
++  readonly entries: ReadonlyArray<SideChatListEntry>;
++  readonly parentIsActive?: boolean;
++  readonly onParentClick?: () => void;
++  readonly onOpenSideChat: (parentRef: ScopedThreadRef, sideChatId: ThreadId) => void;
++  readonly onCommitRename?: (sideChatRef: ScopedThreadRef, title: string) => void;
++  readonly onSideChatContextMenu?: (
++    sideChatRef: ScopedThreadRef,
++    title: string,
++    position: { x: number; y: number },
++    source: ContextMenuSource,
++  ) => void;
++}) {
++  const expanded = useSidebarSideChatExpanded(PARENT_KEY, props.entries.length > 0);
++  const [renamingId, setRenamingId] = useState<ThreadId | null>(null);
++  const [renamingTitle, setRenamingTitle] = useState("");
++  const controlsId = `sidebar-side-chats-${PARENT_KEY}`;
++  return (
++    <I18nProvider>
++      <SharedTooltipProvider>
++        <ul ref={attachSidebarTree}>
++          <li data-thread-item={PARENT_KEY}>
++            <div
++              role="button"
++              tabIndex={0}
++              data-sidebar-row={PARENT_KEY}
++              onClick={props.onParentClick}
++            >
++              <span>Main thread</span>
++              <SidebarSideChatPill
++                count={props.entries.length}
++                expanded={expanded}
++                controlsId={controlsId}
++                onToggle={() => toggleSidebarSideChatExpanded(PARENT_KEY)}
++              />
++            </div>
++            {expanded ? (
++              <SidebarSideChatList
++                id={controlsId}
++                environmentId={ENV_ID}
++                parentThreadId={PARENT_ID}
++                parentThreadKey={PARENT_KEY}
++                parentIsActive={props.parentIsActive ?? true}
++                openSideChatRouteId={null}
++                sideChats={props.entries}
++                onOpenSideChat={props.onOpenSideChat}
++                renamingSideChatId={renamingId}
++                renamingTitle={renamingTitle}
++                onStartRename={(ref, title) => {
++                  setRenamingId(ref.threadId);
++                  setRenamingTitle(title);
++                }}
++                onRenameTitleChange={setRenamingTitle}
++                onCommitRename={(ref, title) => {
++                  setRenamingId(null);
++                  props.onCommitRename?.(ref, title);
++                }}
++                onCancelRename={() => setRenamingId(null)}
++                onSideChatContextMenu={(ref, title, pos, src) => {
++                  props.onSideChatContextMenu?.(ref, title, pos, src);
++                  setRenamingId(ref.threadId);
++                  setRenamingTitle(title);
++                }}
++              />
++            ) : null}
++          </li>
++        </ul>
++      </SharedTooltipProvider>
++    </I18nProvider>
++  );
++}
++
++function cleanupSideChatTestState() {
++  const stack = new DisposableStack();
++  stack.defer(() => {
++    window.localStorage.removeItem(SIDEBAR_EXPANDED_SIDE_CHATS_KEY);
++    resetSidebarSideChatExpandedCache();
++    useRightPanelStore.getState().removeThread(PARENT_REF);
++  });
++  return stack;
++}
++
++describe("SidebarSideChats", () => {
++  it("toggles the nested list from the pill without clicking the parent, and remembers open state after remount", async () => {
++    using _cleanup = cleanupSideChatTestState();
++    const onParentClick = vi.fn();
++    const onOpenSideChat = vi.fn();
++    const entries = makeEntries(7);
++
++    const first = await render(
++      <Harness
++        entries={entries}
++        onParentClick={onParentClick}
++        onOpenSideChat={onOpenSideChat}
++      />,
++    );
++    expect(first.container.querySelector('[data-testid="sidebar-side-chat-list"]')).toBeNull();
++
++    const pill = first.getByTestId("sidebar-side-chat-pill");
++    await pill.click();
++    expect(onParentClick).not.toHaveBeenCalled();
++
++    const items = first.container.querySelectorAll('[data-testid="sidebar-side-chat-item"]');
++    expect(items).toHaveLength(5);
++    expect(first.getByTestId("sidebar-side-chat-more").element().textContent).toContain(
++      "Show 2 more",
++    );
++
++    await first.getByTestId("sidebar-side-chat-more").click();
++    expect(
++      first.container.querySelectorAll('[data-testid="sidebar-side-chat-item"]'),
++    ).toHaveLength(7);
++    expect(first.container.querySelector('[data-testid="sidebar-side-chat-more"]')).toBeNull();
++
++    await first[Symbol.asyncDispose]();
++
++    // Simulate an app restart by clearing the in-memory cache while keeping localStorage.
++    resetSidebarSideChatExpandedCache();
++    await using second = await render(
++      <Harness entries={entries} onOpenSideChat={onOpenSideChat} />,
++    );
++    expect(second.container.querySelector('[data-testid="sidebar-side-chat-list"]')).not.toBeNull();
++  });
++
++  it("highlights the currently open side chat and opens a clicked or keyboard-activated item", async () => {
++    using _cleanup = cleanupSideChatTestState();
++    const entries = makeEntries(3);
++    const onOpenSideChat = vi.fn();
++    toggleSidebarSideChatExpanded(PARENT_KEY);
++    useRightPanelStore.getState().openThread(PARENT_REF, entries[1]!.threadId);
++
++    await using screen = await render(
++      <Harness entries={entries} parentIsActive onOpenSideChat={onOpenSideChat} />,
++    );
++
++    const items = [...screen.container.querySelectorAll<HTMLButtonElement>('[data-testid="sidebar-side-chat-item"]')];
++    expect(items).toHaveLength(3);
++    expect(items[0]?.dataset.open).toBeUndefined();
++    expect(items[1]?.dataset.open).toBe("true");
++    expect(items[1]?.getAttribute("aria-current")).toBe("true");
++
++    await screen.getByRole("button", { name: /Side chat 3/ }).click();
++    expect(onOpenSideChat).toHaveBeenCalledExactlyOnceWith(PARENT_REF, entries[2]!.threadId);
++
++    // Keyboard tree navigation from parent thread down into nested side chat and Enter to open.
++    const parentRow = screen.container.querySelector<HTMLElement>(`[data-sidebar-row="${PARENT_KEY}"]`)!;
++    parentRow.focus();
++    await userEvent.keyboard("{ArrowDown}{Enter}");
++    expect(onOpenSideChat).toHaveBeenLastCalledWith(PARENT_REF, entries[0]!.threadId);
++  });
++
++  it("renames a side chat inline from its context menu and supports Escape cancel", async () => {
++    using _cleanup = cleanupSideChatTestState();
++    const entries = makeEntries(2);
++    const onOpenSideChat = vi.fn();
++    const onCommitRename = vi.fn();
++    const onSideChatContextMenu = vi.fn();
++    toggleSidebarSideChatExpanded(PARENT_KEY);
++
++    await using screen = await render(
++      <Harness
++        entries={entries}
++        onOpenSideChat={onOpenSideChat}
++        onCommitRename={onCommitRename}
++        onSideChatContextMenu={onSideChatContextMenu}
++      />,
++    );
++
++    const firstRow = screen.getByRole("button", { name: /Side chat 1/ }).element();
++    firstRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
++    expect(onSideChatContextMenu).toHaveBeenCalledTimes(1);
++
++    const input = screen.getByTestId("sidebar-side-chat-rename-input");
++    await expect.element(input).toBeVisible();
++    await userEvent.fill(input, "Renamed side question");
++    await userEvent.keyboard("{Enter}");
++    expect(onCommitRename).toHaveBeenCalledExactlyOnceWith(
++      scopeThreadRef(ENV_ID, entries[0]!.threadId),
++      "Renamed side question",
++    );
++
++    // Escape cancels without committing.
++    const secondRow = screen.getByRole("button", { name: /Side chat 2/ }).element();
++    secondRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
++    const secondInput = screen.getByTestId("sidebar-side-chat-rename-input");
++    await expect.element(secondInput).toBeVisible();
++    await userEvent.fill(secondInput, "Discarded title");
++    await userEvent.keyboard("{Escape}");
++    expect(onCommitRename).toHaveBeenCalledTimes(1);
++    expect(screen.container.querySelector('[data-testid="sidebar-side-chat-rename-input"]')).toBeNull();
++  });
++});
+diff --git a/apps/web/src/components/sidebar/SidebarSideChats.tsx b/apps/web/src/components/sidebar/SidebarSideChats.tsx
+new file mode 100644
+index 0000000000..7e5fd0f3f0
+--- /dev/null
++++ b/apps/web/src/components/sidebar/SidebarSideChats.tsx
+@@ -0,0 +1,462 @@
++import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import type {
++  ContextMenuSource,
++  EnvironmentId,
++  ScopedThreadRef,
++  ThreadId,
++} from "@t3tools/contracts";
++import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
++import * as Schema from "effect/Schema";
++import { msg, n, part, plural, T, useGT, useMessages, Var } from "gt-react";
++import { MessagesSquareIcon } from "lucide-react";
++import {
++  useRef,
++  useState,
++  useSyncExternalStore,
++  type KeyboardEvent as ReactKeyboardEvent,
++} from "react";
++
++import { contextMenuSourceOf } from "../../contextMenuSource";
++import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
++import { useNowMinute } from "../../hooks/useNowMinute";
++import { cn } from "~/lib/utils";
++import { useRightPanelStore } from "../../rightPanelStore";
++import { readEnvironmentScope } from "../../state/session";
++import { textDirection } from "~/textDirection";
++import { formatRelativeTime } from "../../timestampFormat";
++import type { SideChatListEntry } from "../chat/sideChatList.logic";
++import { SharedTooltipTrigger } from "../ui/shared-tooltip";
++import {
++  isSideChatOpenInSidebar,
++  SIDEBAR_EXPANDED_SIDE_CHATS_KEY,
++  sliceVisibleSideChats,
++  toggleExpandedSideChatKey,
++} from "./sidebarSideChats.logic";
++
++const ExpandedKeysSchema = Schema.Array(Schema.String);
++const EMPTY_KEYS: ReadonlyArray<string> = [];
++
++let cachedExpandedKeys: ReadonlyArray<string> | null = null;
++const expandedListeners = new Set<() => void>();
++
++function readExpandedKeys(): ReadonlyArray<string> {
++  if (cachedExpandedKeys !== null) return cachedExpandedKeys;
++  try {
++    cachedExpandedKeys =
++      getLocalStorageItem(SIDEBAR_EXPANDED_SIDE_CHATS_KEY, ExpandedKeysSchema) ?? EMPTY_KEYS;
++  } catch {
++    cachedExpandedKeys = EMPTY_KEYS;
++  }
++  return cachedExpandedKeys;
++}
++
++function subscribeExpandedKeys(listener: () => void): () => void {
++  expandedListeners.add(listener);
++  const onStorage = (event: StorageEvent) => {
++    if (event.key !== null && event.key !== SIDEBAR_EXPANDED_SIDE_CHATS_KEY) return;
++    cachedExpandedKeys = null;
++    listener();
++  };
++  if (typeof window !== "undefined") {
++    window.addEventListener("storage", onStorage);
++  }
++  return () => {
++    expandedListeners.delete(listener);
++    if (typeof window !== "undefined") {
++      window.removeEventListener("storage", onStorage);
++    }
++  };
++}
++
++export function toggleSidebarSideChatExpanded(threadKey: string): void {
++  const next = toggleExpandedSideChatKey(readExpandedKeys(), threadKey);
++  cachedExpandedKeys = next;
++  try {
++    setLocalStorageItem(SIDEBAR_EXPANDED_SIDE_CHATS_KEY, next, ExpandedKeysSchema);
++  } catch {
++    // Keep the in-memory toggle if storage is full or unavailable.
++  }
++  for (const listener of expandedListeners) listener();
++}
++
++export function resetSidebarSideChatExpandedCache(): void {
++  cachedExpandedKeys = null;
++}
++
++export function useSidebarSideChatExpanded(threadKey: string, enabled: boolean): boolean {
++  return useSyncExternalStore(
++    enabled ? subscribeExpandedKeys : () => () => {},
++    () => (enabled ? readExpandedKeys().includes(threadKey) : false),
++    () => false,
++  );
++}
++
++function SideChatCompactTime(props: { readonly openedAt: number }) {
++  const nowMinute = useNowMinute();
++  const messages = useMessages();
++  if (props.openedAt <= 0) return null;
++  const parts = formatRelativeTime(
++    new Date(props.openedAt).toISOString(),
++    Date.parse(`${nowMinute}:00.000Z`),
++    messages,
++  );
++  if (parts === null) return null;
++  return (
++    <span className="shrink-0 text-2xs text-secondary-label tabular-nums">
++      {parts.suffix === null ? messages(msg({ context: "relative time" })`now`) : parts.value}
++    </span>
++  );
++}
++
++/** Compact pill showing how many saved side chats a thread has, toggling the nested list. */
++export function SidebarSideChatPill(props: {
++  readonly count: number;
++  readonly expanded: boolean;
++  readonly controlsId: string;
++  readonly onToggle: () => void;
++}) {
++  const gt = useGT();
++  const countLabel = gt`${plural(
++    { count: props.count },
++    {
++      one: part`${n} saved side chat`,
++      other: part`${n} saved side chats`,
++    },
++  )}`;
++  const tooltipLabel = props.expanded
++    ? gt`${{ countLabel }} (click to hide)`
++    : gt`${{ countLabel }} (click to show)`;
++
++  return (
++    <SharedTooltipTrigger
++      side="top"
++      label={tooltipLabel}
++      render={
++        <button
++          type="button"
++          data-testid="sidebar-side-chat-pill"
++          aria-expanded={props.expanded}
++          aria-controls={props.controlsId}
++          aria-label={countLabel}
++          onPointerDown={(event) => event.stopPropagation()}
++          onClick={(event) => {
++            event.preventDefault();
++            event.stopPropagation();
++            props.onToggle();
++          }}
++          onDoubleClick={(event) => event.stopPropagation()}
++          onKeyDown={(event) => {
++            if (event.key === "Enter" || event.key === " ") event.stopPropagation();
++          }}
++          className={cn(
++            "inline-flex h-4 shrink-0 cursor-pointer items-center gap-1 rounded-sm px-1 text-2xs font-medium tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
++            props.expanded
++              ? "bg-sidebar-foreground/12 text-sidebar-foreground"
++              : "bg-sidebar-foreground/6 text-secondary-label hover:bg-sidebar-foreground/12 hover:text-sidebar-foreground",
++          )}
++        />
++      }
++    >
++      <MessagesSquareIcon aria-hidden className="size-2.5 shrink-0" />
++      <span>{props.count}</span>
++    </SharedTooltipTrigger>
++  );
++}
++
++function SideChatRenameInput(props: {
++  readonly title: string;
++  readonly onTitleChange: (title: string) => void;
++  readonly onCommit: () => void;
++  readonly onCancel: () => void;
++}) {
++  const settledRef = useRef(false);
++  const gt = useGT();
++  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
++    event.stopPropagation();
++    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
++    if (event.key === "Enter") {
++      event.preventDefault();
++      settledRef.current = true;
++      props.onCommit();
++    } else if (event.key === "Escape") {
++      event.preventDefault();
++      settledRef.current = true;
++      props.onCancel();
++    }
++  };
++  return (
++    <input
++      autoFocus
++      value={props.title}
++      dir="auto"
++      aria-label={gt`Side chat title`}
++      data-testid="sidebar-side-chat-rename-input"
++      onChange={(event) => props.onTitleChange(event.target.value)}
++      onFocus={(event) => event.currentTarget.select()}
++      onKeyDown={handleKeyDown}
++      onBlur={() => {
++        if (!settledRef.current) props.onCommit();
++      }}
++      onClick={(event) => event.stopPropagation()}
++      onDoubleClick={(event) => event.stopPropagation()}
++      onPointerDown={(event) => event.stopPropagation()}
++      className="min-w-0 flex-1 rounded-sm bg-card px-1 text-xs font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
++    />
++  );
++}
++
++/** Nested saved side chats list rendered inside a thread's own `<li>` below the card or slim row. */
++export function SidebarSideChatList(props: {
++  readonly id: string;
++  readonly environmentId: EnvironmentId;
++  readonly parentThreadId: ThreadId;
++  readonly parentThreadKey: string;
++  readonly parentIsActive: boolean;
++  readonly openSideChatRouteId: ThreadId | null;
++  readonly sideChats: ReadonlyArray<SideChatListEntry>;
++  readonly indent?: "default" | "folder" | "outline";
++  readonly onOpenSideChat: (parentRef: ScopedThreadRef, sideChatId: ThreadId) => void;
++  readonly renamingSideChatId?: ThreadId | null | undefined;
++  readonly renamingTitle?: string | undefined;
++  readonly onStartRename?: ((threadRef: ScopedThreadRef, title: string) => void) | undefined;
++  readonly onRenameTitleChange?: ((title: string) => void) | undefined;
++  readonly onCommitRename?: ((threadRef: ScopedThreadRef, title: string) => void) | undefined;
++  readonly onCancelRename?: (() => void) | undefined;
++  readonly onSideChatContextMenu?:
++    | ((
++        sideChatRef: ScopedThreadRef,
++        title: string,
++        position: { x: number; y: number },
++        source: ContextMenuSource,
++      ) => void)
++    | undefined;
++}) {
++  const gt = useGT();
++  const [showAll, setShowAll] = useState(false);
++  const { visible, hiddenCount } = sliceVisibleSideChats(props.sideChats, showAll);
++  const panelState = useRightPanelStore((state) => {
++    if (!props.parentIsActive) return null;
++    const panel = state.byThreadKey[props.parentThreadKey];
++    if (!panel?.isOpen || !panel.activeSurfaceId?.startsWith("thread:")) return null;
++    return panel.activeSurfaceId;
++  });
++  const parentRef = scopeThreadRef(props.environmentId, props.parentThreadId);
++  const indent = props.indent ?? "default";
++
++  return (
++    <div
++      id={props.id}
++      role="group"
++      aria-label={gt`Saved side chats`}
++      data-testid="sidebar-side-chat-list"
++      className={cn(
++        "relative mt-0.5 mb-1 flex flex-col gap-0.5",
++        indent === "folder" ? "ps-9" : indent === "outline" ? "ps-4" : "ps-5",
++      )}
++      onPointerDown={(event) => event.stopPropagation()}
++      onClick={(event) => event.stopPropagation()}
++      onDoubleClick={(event) => event.stopPropagation()}
++      onContextMenu={(event) => event.stopPropagation()}
++    >
++      <span
++        aria-hidden
++        className={cn(
++          "pointer-events-none absolute top-0.5 bottom-1 w-px bg-sidebar-foreground/15",
++          indent === "folder" ? "start-7" : indent === "outline" ? "start-2" : "start-3",
++        )}
++      />
++      {visible.map((sideChat) => {
++        const sideChatRef = scopeThreadRef(props.environmentId, sideChat.threadId);
++        const sideChatKey = scopedThreadKey(sideChatRef);
++        const isRenaming = props.renamingSideChatId === sideChat.threadId;
++        const isOpen = isSideChatOpenInSidebar({
++          parentActive: props.parentIsActive,
++          openSideChatRouteId: props.openSideChatRouteId,
++          panelIsOpen: panelState !== null,
++          panelActiveSurfaceId: panelState,
++          sideChatId: sideChat.threadId,
++        });
++        const title = sideChat.title || gt`Side chat`;
++        if (isRenaming) {
++          return (
++            <div
++              key={sideChat.threadId}
++              data-sidebar-row={`side-chat:${sideChatKey}`}
++              data-sidebar-parent={props.parentThreadKey}
++              data-testid="sidebar-side-chat-item"
++              className="flex h-7 w-full min-w-0 items-center gap-2 rounded-md bg-sidebar-row-active px-2 text-xs"
++            >
++              <MessagesSquareIcon
++                aria-hidden
++                className="size-3 shrink-0 text-sidebar-foreground/80"
++              />
++              <SideChatRenameInput
++                title={props.renamingTitle ?? title}
++                onTitleChange={(next) => props.onRenameTitleChange?.(next)}
++                onCommit={() => props.onCommitRename?.(sideChatRef, props.renamingTitle ?? title)}
++                onCancel={() => props.onCancelRename?.()}
++              />
++            </div>
++          );
++        }
++        return (
++          <button
++            key={sideChat.threadId}
++            type="button"
++            data-sidebar-row={`side-chat:${sideChatKey}`}
++            data-sidebar-parent={props.parentThreadKey}
++            data-testid="sidebar-side-chat-item"
++            data-open={isOpen ? "true" : undefined}
++            aria-current={isOpen ? "true" : undefined}
++            onClick={() => props.onOpenSideChat(parentRef, sideChat.threadId)}
++            onDoubleClick={(event) => {
++              if (
++                !props.onStartRename ||
++                event.metaKey ||
++                event.ctrlKey ||
++                event.shiftKey ||
++                event.altKey ||
++                !readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
++              ) {
++                return;
++              }
++              event.preventDefault();
++              event.stopPropagation();
++              props.onStartRename(sideChatRef, sideChat.title);
++            }}
++            onKeyDown={(event) => {
++              if (
++                event.key === "F2" &&
++                props.onStartRename &&
++                readEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope)
++              ) {
++                event.preventDefault();
++                event.stopPropagation();
++                props.onStartRename(sideChatRef, sideChat.title);
++              }
++            }}
++            onContextMenu={(event) => {
++              if (!props.onSideChatContextMenu) return;
++              event.preventDefault();
++              event.stopPropagation();
++              props.onSideChatContextMenu(
++                sideChatRef,
++                sideChat.title,
++                { x: event.clientX, y: event.clientY },
++                contextMenuSourceOf(event),
++              );
++            }}
++            className={cn(
++              "group/side-chat-row flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
++              isOpen
++                ? "bg-sidebar-row-active font-medium text-sidebar-foreground light:ring-1 light:ring-inset light:ring-sidebar-border/70"
++                : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
++            )}
++          >
++            <MessagesSquareIcon
++              aria-hidden
++              className={cn(
++                "size-3 shrink-0",
++                isOpen
++                  ? "text-sidebar-foreground/80"
++                  : "text-icon-muted group-hover/side-chat-row:text-sidebar-foreground/80",
++              )}
++            />
++            <span className="min-w-0 flex-1 truncate" dir={textDirection(title)}>
++              {title}
++            </span>
++            <SideChatCompactTime openedAt={sideChat.openedAt} />
++          </button>
++        );
++      })}
++      {hiddenCount > 0 ? (
++        <button
++          type="button"
++          data-sidebar-row={`side-chat-more:${props.parentThreadKey}`}
++          data-sidebar-parent={props.parentThreadKey}
++          data-testid="sidebar-side-chat-more"
++          onClick={() => setShowAll(true)}
++          className="flex h-6 w-full cursor-pointer items-center rounded-md px-2 text-left text-2xs text-secondary-label outline-none transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
++        >
++          <T>
++            Show <Var>{hiddenCount}</Var> more
++          </T>
++        </button>
++      ) : null}
++    </div>
++  );
++}
++
++const scrollHighlightedOptionIntoView = (node: HTMLButtonElement | null) => {
++  node?.scrollIntoView({ block: "nearest" });
++};
++
++/** Matching side chat titles nested under their parent thread in sidebar search results. */
++export function SidebarSearchSideChatList(props: {
++  readonly parentThread: EnvironmentThreadShell;
++  readonly sideChats: ReadonlyArray<SideChatListEntry>;
++  readonly startEntryIndex: number;
++  readonly activeIndex: number;
++  readonly isKeyboardHighlight: boolean;
++  readonly scrollActiveResult: boolean;
++  readonly resultIdFor: (index: number) => string;
++  readonly onHighlight: (index: number) => void;
++  readonly onSelect: (sideChat: SideChatListEntry) => void;
++}) {
++  const gt = useGT();
++  return (
++    <div
++      data-testid="sidebar-search-side-chat-list"
++      className="relative mt-0.5 mb-1 flex flex-col gap-0.5 ps-5"
++    >
++      <span
++        aria-hidden
++        className="pointer-events-none absolute start-3 top-0.5 bottom-1 w-px bg-sidebar-foreground/15"
++      />
++      {props.sideChats.map((sideChat, offset) => {
++        const entryIndex = props.startEntryIndex + offset;
++        const isHighlighted = props.activeIndex === entryIndex;
++        const title = sideChat.title || gt`Side chat`;
++        return (
++          <button
++            key={sideChat.threadId}
++            ref={isHighlighted && props.scrollActiveResult ? scrollHighlightedOptionIntoView : undefined}
++            id={props.resultIdFor(entryIndex)}
++            type="button"
++            role="option"
++            tabIndex={-1}
++            aria-selected={isHighlighted}
++            data-testid="sidebar-search-side-chat-item"
++            onMouseMove={() => props.onHighlight(entryIndex)}
++            onPointerDown={(event) => event.preventDefault()}
++            onClick={() => props.onSelect(sideChat)}
++            className={cn(
++              "group/side-chat-row flex h-7 w-full min-w-0 cursor-pointer items-center gap-2 rounded-md px-2 text-left text-xs outline-none",
++              isHighlighted
++                ? "bg-sidebar-row-active text-sidebar-foreground"
++                : "text-sidebar-muted-foreground hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
++              isHighlighted && props.isKeyboardHighlight && "ring-2 ring-inset ring-ring",
++              isHighlighted &&
++                "forced-colors:outline-solid forced-colors:outline-2 forced-colors:-outline-offset-2",
++            )}
++          >
++            <MessagesSquareIcon
++              aria-hidden
++              className={cn(
++                "size-3 shrink-0",
++                isHighlighted
++                  ? "text-sidebar-foreground/80"
++                  : "text-icon-muted group-hover/side-chat-row:text-sidebar-foreground/80",
++              )}
++            />
++            <span className="min-w-0 flex-1 truncate" dir={textDirection(title)}>
++              {title}
++            </span>
++            <SideChatCompactTime openedAt={sideChat.openedAt} />
++          </button>
++        );
++      })}
++    </div>
++  );
++}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 0d6d34636b..1a393fba1e 100644
+index 0d6d34636b..2d3bb48163 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-@@ -308,15 +308,14 @@ export function SidebarProviderStack(props: {
+@@ -39,6 +39,7 @@ import {
+   type EnvironmentMachineKind,
+   type ProjectIconColor,
+   type ScopedThreadRef,
++  type ThreadId,
+ } from "@t3tools/contracts";
+ 
+ import type { TimestampFormat } from "@t3tools/contracts/settings";
+@@ -171,6 +172,14 @@ import {
+ import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
+ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+ import { useThreadHasUnsentDraft } from "../../composerDraftStore";
++import { NO_SIDE_CHATS, sideChatListAtom } from "../chat/sideChatList";
++import {
++  SidebarSideChatList,
++  SidebarSideChatPill,
++  toggleSidebarSideChatExpanded,
++  useSidebarSideChatExpanded,
++} from "./SidebarSideChats";
++import { SIDEBAR_SIDE_CHATS_PREVIEW_COUNT } from "./sidebarSideChats.logic";
+ import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
+ 
+ // The fields thread rows show. Provider status pushes refresh `checkedAt`,
+@@ -308,15 +317,14 @@ export function SidebarProviderStack(props: {
          return (
            <ProviderInstanceIcon
              key={instanceId}
@@ -18232,6 +19474,198 @@ index 0d6d34636b..1a393fba1e 100644
            />
          );
        })}
+@@ -954,6 +962,17 @@ type SidebarThreadRowProps = {
+   onUnpin: (threadRef: ScopedThreadRef) => void;
+   onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
+   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
++  onOpenSideChat?: ((parentRef: ScopedThreadRef, sideChatId: ThreadId) => void) | undefined;
++  openSideChatRouteId?: ThreadId | null | undefined;
++  renamingSideChatId?: ThreadId | null | undefined;
++  onSideChatContextMenu?:
++    | ((
++        sideChatRef: ScopedThreadRef,
++        title: string,
++        position: { x: number; y: number },
++        source: ContextMenuSource,
++      ) => void)
++    | undefined;
+   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
+   preview?: boolean | undefined;
+ };
+@@ -1086,6 +1105,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
+   const terminalProcessCount = runningTerminalIds.length;
+   const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
++  const sideChats = useAtomValue(props.preview ? NO_SIDE_CHATS : sideChatListAtom(threadKey));
++  const hasSideChats = sideChats.length > 0;
++  const sideChatsExpanded = useSidebarSideChatExpanded(threadKey, hasSideChats);
++  const sideChatListId = `sidebar-side-chats-${threadKey}`;
++  const sideChatPill = hasSideChats ? (
++    <SidebarSideChatPill
++      count={sideChats.length}
++      expanded={sideChatsExpanded}
++      controlsId={sideChatListId}
++      onToggle={() => toggleSidebarSideChatExpanded(threadKey)}
++    />
++  ) : null;
+   const handleDiscardDraftClick = (event: ReactMouseEvent) => {
+     event.preventDefault();
+     event.stopPropagation();
+@@ -1837,7 +1868,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+         },
+   );
+   const middleFolds = resolvedLines.middle === null;
+-  const bottomFolds = resolvedLines.bottom === null;
++  const pillOnBottomLine =
++    hasSideChats &&
++    (variant === "card" || variant === "folder-multiline" || variant === "outline");
++  const bottomFolds = resolvedLines.bottom === null && !pillOnBottomLine;
+   const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
+   // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
+   // Read from the layout: agents folded in from another line join after it.
+@@ -1848,6 +1882,39 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+   const topTokens = tokensFor("top").filter((token) => token !== slotTime);
+   // The pin sits after a leading project icon, where it sat before the line could be arranged.
+   const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
++  const renderBottomLine = () => {
++    const items = tokensFor("bottom")
++      .map((token) => ({ token, node: nodeFor(token) }))
++      .filter((item) => item.node !== null);
++    if (!pillOnBottomLine || sideChatPill === null) {
++      return items.map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>);
++    }
++    const agentsIndex = items.findIndex((item) => item.token.id === "agents");
++    const hasSpacer = items.some((item) => item.token.id === "spacer");
++    const pillNode = (
++      <Fragment key="side-chats">
++        {!hasSpacer && agentsIndex === -1 && items.length > 0 ? (
++          <span className="min-w-0 flex-1" />
++        ) : null}
++        {sideChatPill}
++      </Fragment>
++    );
++    if (agentsIndex === -1) {
++      return [
++        ...items.map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>),
++        pillNode,
++      ];
++    }
++    return [
++      ...items
++        .slice(0, agentsIndex)
++        .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>),
++      pillNode,
++      ...items
++        .slice(agentsIndex)
++        .map((item) => <Fragment key={item.token.key}>{item.node}</Fragment>),
++    ];
++  };
+   const metaLine = bottomFolds ? null : (
+     <div
+       className={cn(
+@@ -1860,7 +1927,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+           (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
+       )}
+     >
+-      {renderLine("bottom", tokensFor("bottom"))}
++      {renderBottomLine()}
+     </div>
+   );
+   const titleLineItems = renderLine("middle", tokensFor("middle"));
+@@ -1868,12 +1935,20 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+   // A growing title is hinted at one line: a card that has not painted yet can be one line short.
+   // Summed in px at the 16px default, then set in rem so the card grows with the interface font
+   // size like its contents do.
+-  const cardHeight = `${sidebarCardHeightRem({
++  const cardHeightRem = sidebarCardHeightRem({
+     middleFolds,
+     bottomFolds,
+     titleLine,
+     reservesWrappedTitle: titleWraps && !titleGrows,
+-  })}rem`;
++  });
++  const cardHeight = `${cardHeightRem}rem`;
++  const expandedSideChatsRem =
++    hasSideChats && sideChatsExpanded
++      ? Math.min(sideChats.length, SIDEBAR_SIDE_CHATS_PREVIEW_COUNT) * 1.75 +
++        (sideChats.length > SIDEBAR_SIDE_CHATS_PREVIEW_COUNT ? 1.5 : 0) +
++        0.5
++      : 0;
++  const cardIntrinsicHeight = `${cardHeightRem + expandedSideChatsRem}rem`;
+   const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
+ 
+   if (variant !== "card") {
+@@ -2017,6 +2092,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+             {hostPressureIcon}
+             {multiline || !shows("terminals") ? null : terminalStatusIcon}
+             {multiline || !shows("issues") ? null : issueBadge}
++            {!multiline ? sideChatPill : null}
+             {isRegeneratingTitle ? (
+               <span role="status" className="sr-only">
+                 <T>Regenerating title</T>
+@@ -2166,6 +2242,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+           </div>
+           {multiline ? metaLine : null}
+         </ThreadHoverCardTrigger>
++        {hasSideChats && sideChatsExpanded && props.onOpenSideChat ? (
++          <SidebarSideChatList
++            id={sideChatListId}
++            environmentId={thread.environmentId}
++            parentThreadId={thread.id}
++            parentThreadKey={threadKey}
++            parentIsActive={props.isActive}
++            openSideChatRouteId={props.openSideChatRouteId ?? null}
++            sideChats={sideChats}
++            indent={outline ? "outline" : inFolder ? "folder" : "default"}
++            onOpenSideChat={props.onOpenSideChat}
++            renamingSideChatId={props.renamingSideChatId}
++            renamingTitle={renamingTitle}
++            onStartRename={onStartRename}
++            onRenameTitleChange={onRenameTitleChange}
++            onCommitRename={onCommitRename}
++            onCancelRename={onCancelRename}
++            onSideChatContextMenu={props.onSideChatContextMenu}
++          />
++        ) : null}
+       </li>
+     );
+   }
+@@ -2183,7 +2279,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+         sortable?.isDragging && "relative z-20",
+         props.dragInGroup && "ps-5",
+       )}
+-      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}
++      style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardIntrinsicHeight}` }}
+     >
+       <ThreadHoverCardTrigger
+         card={detailsTooltip}
+@@ -2356,6 +2452,26 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+           {metaLine}
+         </div>
+       </ThreadHoverCardTrigger>
++      {hasSideChats && sideChatsExpanded && props.onOpenSideChat ? (
++        <SidebarSideChatList
++          id={sideChatListId}
++          environmentId={thread.environmentId}
++          parentThreadId={thread.id}
++          parentThreadKey={threadKey}
++          parentIsActive={props.isActive}
++          openSideChatRouteId={props.openSideChatRouteId ?? null}
++          sideChats={sideChats}
++          indent="default"
++          onOpenSideChat={props.onOpenSideChat}
++          renamingSideChatId={props.renamingSideChatId}
++          renamingTitle={renamingTitle}
++          onStartRename={onStartRename}
++          onRenameTitleChange={onRenameTitleChange}
++          onCommitRename={onCommitRename}
++          onCancelRename={onCancelRename}
++          onSideChatContextMenu={props.onSideChatContextMenu}
++        />
++      ) : null}
+     </li>
+   );
+ });
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
 index 05a229e5b0..6f021252d5 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
@@ -18420,6 +19854,427 @@ index 05a229e5b0..6f021252d5 100644
 -    expect(button.element().className).toContain("text-destructive");
 -  });
  });
+diff --git a/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts b/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts
+new file mode 100644
+index 0000000000..3378c06c6e
+--- /dev/null
++++ b/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts
+@@ -0,0 +1,217 @@
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import type { ThreadId } from "@t3tools/contracts";
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  listSavedSideChats,
++  sameSideChatList,
++  type SideChatListEntry,
++} from "../chat/sideChatList.logic";
++import {
++  buildSidebarSearchWithSideChats,
++  isSideChatOpenInSidebar,
++  sliceVisibleSideChats,
++  toggleExpandedSideChatKey,
++} from "./sidebarSideChats.logic";
++
++const DAY = Date.parse("2026-01-02T00:00:00.000Z");
++
++const makeThread = (
++  id: string,
++  title: string,
++  overrides: Record<string, unknown> = {},
++): EnvironmentThreadShell =>
++  ({
++    environmentId: "env-a",
++    projectId: "proj-a",
++    id,
++    title,
++    lineage: {},
++    archivedAt: null,
++    createdAt: "2026-01-01T00:00:00.000Z",
++    updatedAt: "2026-01-01T00:00:00.000Z",
++    latestRun: null,
++    latestUserMessageAt: "2026-01-01T00:00:00.000Z",
++    opens: null,
++    ...overrides,
++  }) as unknown as EnvironmentThreadShell;
++
++const makeSideChat = (
++  id: string,
++  parentId: string,
++  title: string,
++  openedAt: number,
++  overrides: Record<string, unknown> = {},
++): EnvironmentThreadShell =>
++  makeThread(id, title, {
++    lineage: { sideChat: true, parentThreadId: parentId },
++    opens: { openedAt, score: 1, picks: [] },
++    ...overrides,
++  });
++
++const makeEntry = (id: string, openedAt: number): SideChatListEntry => ({
++  threadId: id as ThreadId,
++  title: id,
++  openedAt,
++});
++
++describe("sidebar side chats logic", () => {
++  it("toggles expanded thread keys and caps stored entries", () => {
++    const added = toggleExpandedSideChatKey(["a", "b"], "c", 3);
++    expect(added).toEqual(["a", "b", "c"]);
++
++    const capped = toggleExpandedSideChatKey(added, "d", 3);
++    expect(capped).toEqual(["b", "c", "d"]);
++
++    const removed = toggleExpandedSideChatKey(capped, "c", 3);
++    expect(removed).toEqual(["b", "d"]);
++  });
++
++  it("caps preview rows at 5 until showAll is enabled", () => {
++    const entries = Array.from({ length: 7 }, (_, i) => makeEntry(`sc-${i + 1}`, DAY + i));
++    const collapsed = sliceVisibleSideChats(entries, false);
++    expect(collapsed.visible).toHaveLength(5);
++    expect(collapsed.hiddenCount).toBe(2);
++
++    const expanded = sliceVisibleSideChats(entries, true);
++    expect(expanded.visible).toHaveLength(7);
++    expect(expanded.hiddenCount).toBe(0);
++
++    const small = sliceVisibleSideChats(entries.slice(0, 5), false);
++    expect(small.visible).toHaveLength(5);
++    expect(small.hiddenCount).toBe(0);
++  });
++
++  it("detects when a side chat is currently open in the right panel or directly on the route", () => {
++    const sideChatId = "sc-1" as ThreadId;
++    expect(
++      isSideChatOpenInSidebar({
++        parentActive: true,
++        openSideChatRouteId: null,
++        panelIsOpen: true,
++        panelActiveSurfaceId: "thread:sc-1",
++        sideChatId,
++      }),
++    ).toBe(true);
++
++    expect(
++      isSideChatOpenInSidebar({
++        parentActive: true,
++        openSideChatRouteId: null,
++        panelIsOpen: false,
++        panelActiveSurfaceId: "thread:sc-1",
++        sideChatId,
++      }),
++    ).toBe(false);
++
++    expect(
++      isSideChatOpenInSidebar({
++        parentActive: false,
++        openSideChatRouteId: null,
++        panelIsOpen: true,
++        panelActiveSurfaceId: "thread:sc-1",
++        sideChatId,
++      }),
++    ).toBe(false);
++
++    expect(
++      isSideChatOpenInSidebar({
++        parentActive: true,
++        openSideChatRouteId: sideChatId,
++        panelIsOpen: false,
++        panelActiveSurfaceId: null,
++        sideChatId,
++      }),
++    ).toBe(true);
++  });
++
++  it("nests matching side chats under their parent even when the parent title does not match", () => {
++    const parentA = makeThread("parent-a", "Release checklist");
++    const parentB = makeThread("parent-b", "Migration notes");
++    const parentC = makeThread("parent-c", "Unrelated thread");
++    const sideA1 = makeSideChat("sc-a1", "parent-a", "Audit SQLite indexes", DAY + 10);
++    const sideB1 = makeSideChat("sc-b1", "parent-b", "SQLite vacuum timing", DAY + 20);
++    const sideB2 = makeSideChat("sc-b2", "parent-b", "SQLite WAL mode", DAY + 30);
++    const emptySide = makeSideChat("sc-empty", "parent-c", "SQLite draft", DAY + 40, {
++      latestUserMessageAt: null,
++    });
++    const archivedSide = makeSideChat("sc-arch", "parent-c", "SQLite archived", DAY + 50, {
++      archivedAt: "2026-01-03T00:00:00.000Z",
++    });
++
++    const result = buildSidebarSearchWithSideChats({
++      titleResults: [parentA],
++      contentResults: [],
++      searchCandidates: [parentA, parentB, parentC],
++      allThreads: [parentA, parentB, parentC, sideA1, sideB1, sideB2, emptySide, archivedSide],
++      query: "sqlite",
++    });
++
++    expect(result.groups.map((group) => group.thread.id)).toEqual(["parent-a", "parent-b"]);
++    expect(result.groups[0]?.matchingSideChats.map((sc) => sc.threadId)).toEqual(["sc-a1"]);
++    // Ordered newest opened first.
++    expect(result.groups[1]?.matchingSideChats.map((sc) => sc.threadId)).toEqual([
++      "sc-b2",
++      "sc-b1",
++    ]);
++
++    expect(result.entries.map((entry) => entry.kind)).toEqual([
++      "thread",
++      "side-chat",
++      "thread",
++      "side-chat",
++      "side-chat",
++    ]);
++    expect(result.groups[0]?.entryIndex).toBe(0);
++    expect(result.groups[1]?.entryIndex).toBe(2);
++  });
++
++  it("respects searchCandidates scope and avoids duplicating parents that also matched content", () => {
++    const inScope = makeThread("parent-in", "Server logs");
++    const outOfScope = makeThread("parent-out", "Other project");
++    const sideIn = makeSideChat("sc-in", "parent-in", "Check retry backoff", DAY + 10);
++    const sideOut = makeSideChat("sc-out", "parent-out", "Check retry backoff", DAY + 20);
++
++    const result = buildSidebarSearchWithSideChats({
++      titleResults: [],
++      contentResults: [inScope],
++      searchCandidates: [inScope],
++      allThreads: [inScope, outOfScope, sideIn, sideOut],
++      query: "retry",
++    });
++
++    expect(result.groups).toHaveLength(1);
++    expect(result.groups[0]?.thread.id).toBe("parent-in");
++    expect(result.groups[0]?.matchingSideChats.map((sc) => sc.threadId)).toEqual(["sc-in"]);
++  });
++
++  it("updates saved side chat lists and sidebar search immediately after a side chat is renamed", () => {
++    const parent = makeThread("parent-r", "Webhook retries");
++    const beforeSide = makeSideChat("sc-r", "parent-r", "Old title", DAY + 10);
++    const afterSide = makeSideChat("sc-r", "parent-r", "Idempotency audit", DAY + 10);
++
++    const beforeList = listSavedSideChats([beforeSide]);
++    const afterList = listSavedSideChats([afterSide]);
++    expect(sameSideChatList(beforeList, afterList)).toBe(false);
++    expect(afterList[0]?.title).toBe("Idempotency audit");
++
++    const beforeSearch = buildSidebarSearchWithSideChats({
++      titleResults: [],
++      contentResults: [],
++      searchCandidates: [parent],
++      allThreads: [parent, beforeSide],
++      query: "idempotency",
++    });
++    expect(beforeSearch.groups).toHaveLength(0);
++
++    const afterSearch = buildSidebarSearchWithSideChats({
++      titleResults: [],
++      contentResults: [],
++      searchCandidates: [parent],
++      allThreads: [parent, afterSide],
++      query: "idempotency",
++    });
++    expect(afterSearch.groups).toHaveLength(1);
++    expect(afterSearch.groups[0]?.matchingSideChats[0]?.title).toBe("Idempotency audit");
++  });
++});
+diff --git a/apps/web/src/components/sidebar/sidebarSideChats.logic.ts b/apps/web/src/components/sidebar/sidebarSideChats.logic.ts
+new file mode 100644
+index 0000000000..3a84f0e246
+--- /dev/null
++++ b/apps/web/src/components/sidebar/sidebarSideChats.logic.ts
+@@ -0,0 +1,192 @@
++import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
++import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
++import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
++import type { ThreadId } from "@t3tools/contracts";
++
++import {
++  isSavedSideChat,
++  listSavedSideChats,
++  type SideChatListEntry,
++} from "../chat/sideChatList.logic";
++
++export const SIDEBAR_SIDE_CHATS_PREVIEW_COUNT = 5;
++export const SIDEBAR_EXPANDED_SIDE_CHATS_KEY = "t3code:sidebar:expanded-side-chats:v1";
++export const MAX_EXPANDED_SIDE_CHAT_PARENTS = 200;
++
++/** Toggles `threadKey` in the persisted expanded list, capping stored keys to `maxEntries`. */
++export function toggleExpandedSideChatKey(
++  keys: ReadonlyArray<string>,
++  threadKey: string,
++  maxEntries = MAX_EXPANDED_SIDE_CHAT_PARENTS,
++): ReadonlyArray<string> {
++  if (keys.includes(threadKey)) {
++    return keys.filter((key) => key !== threadKey);
++  }
++  return [...keys, threadKey].slice(-maxEntries);
++}
++
++/** Slices a parent thread's saved side chats to the preview cap unless `showAll` is set. */
++export function sliceVisibleSideChats(
++  sideChats: ReadonlyArray<SideChatListEntry>,
++  showAll: boolean,
++  previewCount = SIDEBAR_SIDE_CHATS_PREVIEW_COUNT,
++): {
++  readonly visible: ReadonlyArray<SideChatListEntry>;
++  readonly hiddenCount: number;
++} {
++  if (showAll || sideChats.length <= previewCount) {
++    return { visible: sideChats, hiddenCount: 0 };
++  }
++  return {
++    visible: sideChats.slice(0, previewCount),
++    hiddenCount: sideChats.length - previewCount,
++  };
++}
++
++/**
++ * Whether `sideChatId` is the side chat currently open for its parent thread, either directly on
++ * the route or as the active tab in the parent's open right panel.
++ */
++export function isSideChatOpenInSidebar(input: {
++  readonly parentActive: boolean;
++  readonly openSideChatRouteId: ThreadId | null;
++  readonly panelIsOpen: boolean;
++  readonly panelActiveSurfaceId: string | null;
++  readonly sideChatId: ThreadId;
++}): boolean {
++  if (input.openSideChatRouteId === input.sideChatId) return true;
++  if (!input.parentActive || !input.panelIsOpen) return false;
++  return input.panelActiveSurfaceId === `thread:${input.sideChatId}`;
++}
++
++export interface SidebarSearchThreadGroup {
++  readonly thread: EnvironmentThreadShell;
++  readonly matchingSideChats: ReadonlyArray<SideChatListEntry>;
++  readonly entryIndex: number;
++}
++
++export type SidebarSearchEntry =
++  | {
++      readonly kind: "thread";
++      readonly key: string;
++      readonly thread: EnvironmentThreadShell;
++    }
++  | {
++      readonly kind: "side-chat";
++      readonly key: string;
++      readonly parentThread: EnvironmentThreadShell;
++      readonly sideChat: SideChatListEntry;
++    };
++
++/**
++ * Merges matching saved side chat titles under their parent threads for sidebar search.
++ * Parents that match only via a side chat title appear right after direct title matches,
++ * ordered by their most recently opened matching side chat.
++ */
++export function buildSidebarSearchWithSideChats(input: {
++  readonly titleResults: ReadonlyArray<EnvironmentThreadShell>;
++  readonly contentResults: ReadonlyArray<EnvironmentThreadShell>;
++  readonly searchCandidates: ReadonlyArray<EnvironmentThreadShell>;
++  readonly allThreads: ReadonlyArray<EnvironmentThreadShell>;
++  readonly query: string;
++  readonly maxSideChatParents?: number;
++}): {
++  readonly groups: ReadonlyArray<SidebarSearchThreadGroup>;
++  readonly entries: ReadonlyArray<SidebarSearchEntry>;
++} {
++  const trimmed = input.query.trim();
++  if (trimmed.length === 0) {
++    return { groups: [], entries: [] };
++  }
++
++  const candidateByKey = new Map<string, EnvironmentThreadShell>();
++  for (const thread of input.searchCandidates) {
++    candidateByKey.set(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)), thread);
++  }
++
++  const matchingShellsByParentKey = new Map<string, EnvironmentThreadShell[]>();
++  for (const thread of input.allThreads) {
++    if (thread.archivedAt != null || !isSavedSideChat(thread)) continue;
++    const parentId = thread.lineage.parentThreadId;
++    if (parentId === null) continue;
++    const parentKey = scopedThreadKey(scopeThreadRef(thread.environmentId, parentId));
++    if (!candidateByKey.has(parentKey)) continue;
++    if (!threadTitleMatchesQuery(thread.title, trimmed)) continue;
++    const existing = matchingShellsByParentKey.get(parentKey);
++    if (existing) existing.push(thread);
++    else matchingShellsByParentKey.set(parentKey, [thread]);
++  }
++
++  const matchingByParentKey = new Map<string, ReadonlyArray<SideChatListEntry>>();
++  for (const [parentKey, shells] of matchingShellsByParentKey) {
++    const sorted = listSavedSideChats(shells);
++    if (sorted.length > 0) matchingByParentKey.set(parentKey, sorted);
++  }
++
++  const seenParentKeys = new Set<string>();
++  const orderedParents: EnvironmentThreadShell[] = [];
++
++  for (const thread of input.titleResults) {
++    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
++    if (seenParentKeys.has(key)) continue;
++    seenParentKeys.add(key);
++    orderedParents.push(thread);
++  }
++
++  const contentParentKeys = new Set(
++    input.contentResults.map((thread) =>
++      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
++    ),
++  );
++
++  const sideChatOnlyParents: Array<{
++    readonly thread: EnvironmentThreadShell;
++    readonly newestOpenedAt: number;
++  }> = [];
++  for (const [parentKey, sideChats] of matchingByParentKey) {
++    if (seenParentKeys.has(parentKey) || contentParentKeys.has(parentKey)) continue;
++    const parent = candidateByKey.get(parentKey);
++    if (!parent) continue;
++    sideChatOnlyParents.push({
++      thread: parent,
++      newestOpenedAt: sideChats[0]?.openedAt ?? 0,
++    });
++  }
++  sideChatOnlyParents.sort((left, right) => right.newestOpenedAt - left.newestOpenedAt);
++
++  const maxSideChatParents = input.maxSideChatParents ?? 50;
++  for (const item of sideChatOnlyParents.slice(0, maxSideChatParents)) {
++    const key = scopedThreadKey(scopeThreadRef(item.thread.environmentId, item.thread.id));
++    seenParentKeys.add(key);
++    orderedParents.push(item.thread);
++  }
++
++  for (const thread of input.contentResults) {
++    const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
++    if (seenParentKeys.has(key)) continue;
++    seenParentKeys.add(key);
++    orderedParents.push(thread);
++  }
++
++  const groups: SidebarSearchThreadGroup[] = [];
++  const entries: SidebarSearchEntry[] = [];
++
++  for (const thread of orderedParents) {
++    const parentKey = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
++    const matchingSideChats = matchingByParentKey.get(parentKey) ?? [];
++    const entryIndex = entries.length;
++    groups.push({ thread, matchingSideChats, entryIndex });
++    entries.push({ kind: "thread", key: parentKey, thread });
++    for (const sideChat of matchingSideChats) {
++      const sideChatKey = scopedThreadKey(scopeThreadRef(thread.environmentId, sideChat.threadId));
++      entries.push({
++        kind: "side-chat",
++        key: `side-chat:${sideChatKey}`,
++        parentThread: thread,
++        sideChat,
++      });
++    }
++  }
++
++  return { groups, entries };
++}
 diff --git a/apps/web/src/components/ui/textarea.tsx b/apps/web/src/components/ui/textarea.tsx
 index ebf462835c..5a7c56a408 100644
 --- a/apps/web/src/components/ui/textarea.tsx

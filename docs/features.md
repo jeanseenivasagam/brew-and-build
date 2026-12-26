@@ -102,7 +102,11 @@ A side chat is a small chat beside your main one. It knows what the main thread 
 Open the right panel and choose **Side chat**, or press `S` while the panel's list is showing. The `+` menu at the top of the panel has it too.
 
 - **The first one** starts at once.
-- **After that,** Side chat shows a list: **New side chat** on top, then the saved ones, the last opened first. Press `S` again, or `Enter`, for a new one.
+- **After that,** **Side chat** shows a `v` arrow and opens a list: **New side chat** on top, then the saved ones, the last opened first. Any side chat already open in a tab is marked **Open**. Press `S` again, or `Enter`, for a new one.
+
+**In the sidebar.** Threads with saved side chats show a small chat icon and count on row 3 of the card (or right before the time on settled rows). Click the count to expand a nested list under the thread, newest opened first, 5 at a time with **Show N more**. The open side chat is highlighted, and expanded lists stay open across restarts. Click any side chat (or use the arrow keys and `Enter`) to select its main thread and open it in the right panel. Sidebar search also matches side chat titles and nests matches under their main thread, even when the main thread's own title does not match.
+
+**Rename a side chat.** Right-click a side chat in the sidebar and choose **Rename**, double-click it, or press `F2`. You can also click the pencil button or double-click the title in the side chat header.
 
 **Closing is not deleting.** When you close a side chat, it stays saved under its main thread, and a short note offers **Reopen**. Only a side chat without any messages is dropped when you close it. To remove one for good, use the trash icon at the top of the side chat. It always asks first, even when **Delete confirmation** is off in **Settings > General**.
 

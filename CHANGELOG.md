@@ -4,6 +4,17 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.11.0 (2026-12-26)
+
+### Added
+- **Side chats in the sidebar.** Threads with saved side chats now show a small chat icon and count on row 3 of the card (or right before the time on settled rows). Threads without side chats look the same as before. Click the count to expand a nested list with a guide line, newest opened first, 5 rows plus **Show N more**, with the open side chat highlighted. Which lists you leave open is remembered after a restart.
+- **One click to open a side chat.** Click a side chat in the sidebar (or press `Enter` with the keyboard) to select its main thread and open the side chat in the right panel.
+- **Find side chats in sidebar search.** Matching side chat titles appear nested under their main thread, even when the main thread's own title does not match.
+- **Rename a side chat.** Right-click a side chat in the sidebar and choose **Rename**, double-click it, or press `F2`. You can also rename from the side chat header with the pencil button or by double-clicking the title. The new title updates across the sidebar, tab, **Saved side chats**, and sidebar search.
+
+### Changed
+- **Clearer side chat menus.** **Side chat** in **Open a surface** now shows a `v` arrow when saved side chats exist, and **Saved side chats** marks tabs that are already open with a muted **Open** label.
+
 ## 1.10.3 (2026-12-26)
 
 ### Added
