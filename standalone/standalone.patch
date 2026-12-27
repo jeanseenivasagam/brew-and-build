@@ -9117,10 +9117,10 @@ index 0000000000..423a26603c
 +}
 diff --git a/apps/web/src/components/brew/BrewCompanionSettingsRow.tsx b/apps/web/src/components/brew/BrewCompanionSettingsRow.tsx
 new file mode 100644
-index 0000000000..e8c494ee36
+index 0000000000..c5c769f08c
 --- /dev/null
 +++ b/apps/web/src/components/brew/BrewCompanionSettingsRow.tsx
-@@ -0,0 +1,74 @@
+@@ -0,0 +1,119 @@
 +import { useGT, useMessages } from "gt-react";
 +
 +import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -9128,11 +9128,15 @@ index 0000000000..e8c494ee36
 +import { SettingsRow } from "../settings/settingsLayout";
 +import { useSearchableSetting } from "../settings/settingsSearch";
 +import {
++  BREW_COMPANION_IDLE_PACE_OPTIONS,
 +  BREW_COMPANION_WARDROBE_OPTIONS,
++  isBrewCompanionIdlePace,
 +  isBrewCompanionWardrobe,
 +  setBrewCompanionEnabled,
++  setBrewCompanionIdlePace,
 +  setBrewCompanionWardrobe,
 +  useBrewCompanionEnabled,
++  useBrewCompanionIdlePace,
 +  useBrewCompanionWardrobe,
 +} from "./brewCompanionSetting";
 +
@@ -9142,9 +9146,13 @@ index 0000000000..e8c494ee36
 +  const searchableSetting = useSearchableSetting();
 +  const enabled = useBrewCompanionEnabled();
 +  const wardrobe = useBrewCompanionWardrobe();
++  const idlePace = useBrewCompanionIdlePace();
 +  const selectedOption =
 +    BREW_COMPANION_WARDROBE_OPTIONS.find((option) => option.id === wardrobe) ??
 +    BREW_COMPANION_WARDROBE_OPTIONS[0];
++  const selectedIdlePace =
++    BREW_COMPANION_IDLE_PACE_OPTIONS.find((option) => option.id === idlePace) ??
++    BREW_COMPANION_IDLE_PACE_OPTIONS[0];
 +
 +  return (
 +    <>
@@ -9160,47 +9168,84 @@ index 0000000000..e8c494ee36
 +        }
 +      />
 +      {enabled ? (
-+        <SettingsRow
-+          title={gt`Companion wardrobe`}
-+          description={gt`Choose an outfit crew for the companion and mini subagent helpers.`}
-+          control={
-+            <div className="w-full sm:w-48">
-+              <Select
-+                value={wardrobe}
-+                onValueChange={(value) => {
-+                  if (isBrewCompanionWardrobe(value)) {
-+                    setBrewCompanionWardrobe(value);
-+                  }
-+                }}
-+              >
-+                <SelectTrigger
-+                  size="sm"
-+                  className="w-full min-w-0"
-+                  aria-label={gt`Companion wardrobe`}
++        <>
++          <SettingsRow
++            title={gt`Companion wardrobe`}
++            description={gt`Choose an outfit crew for the companion and mini subagent helpers.`}
++            control={
++              <div className="w-full sm:w-48">
++                <Select
++                  value={wardrobe}
++                  onValueChange={(value) => {
++                    if (isBrewCompanionWardrobe(value)) {
++                      setBrewCompanionWardrobe(value);
++                    }
++                  }}
 +                >
-+                  <SelectValue>{selectedOption ? m(selectedOption.label) : gt`Auto (seasonal)`}</SelectValue>
-+                </SelectTrigger>
-+                <SelectPopup align="end" alignItemWithTrigger={false}>
-+                  {BREW_COMPANION_WARDROBE_OPTIONS.map((option) => (
-+                    <SelectItem key={option.id} value={option.id}>
-+                      {m(option.label)}
-+                    </SelectItem>
-+                  ))}
-+                </SelectPopup>
-+              </Select>
-+            </div>
-+          }
-+        />
++                  <SelectTrigger
++                    size="sm"
++                    className="w-full min-w-0"
++                    aria-label={gt`Companion wardrobe`}
++                  >
++                    <SelectValue>
++                      {selectedOption ? m(selectedOption.label) : gt`Auto (seasonal)`}
++                    </SelectValue>
++                  </SelectTrigger>
++                  <SelectPopup align="end" alignItemWithTrigger={false}>
++                    {BREW_COMPANION_WARDROBE_OPTIONS.map((option) => (
++                      <SelectItem key={option.id} value={option.id}>
++                        {m(option.label)}
++                      </SelectItem>
++                    ))}
++                  </SelectPopup>
++                </Select>
++              </div>
++            }
++          />
++          <SettingsRow
++            title={gt`Companion idle pace`}
++            description={gt`How often the companion plays idle quirks while waiting between turns.`}
++            control={
++              <div className="w-full sm:w-48">
++                <Select
++                  value={idlePace}
++                  onValueChange={(value) => {
++                    if (isBrewCompanionIdlePace(value)) {
++                      setBrewCompanionIdlePace(value);
++                    }
++                  }}
++                >
++                  <SelectTrigger
++                    size="sm"
++                    className="w-full min-w-0"
++                    aria-label={gt`Companion idle pace`}
++                  >
++                    <SelectValue>
++                      {selectedIdlePace ? m(selectedIdlePace.label) : gt`Lively (8 to 14s)`}
++                    </SelectValue>
++                  </SelectTrigger>
++                  <SelectPopup align="end" alignItemWithTrigger={false}>
++                    {BREW_COMPANION_IDLE_PACE_OPTIONS.map((option) => (
++                      <SelectItem key={option.id} value={option.id}>
++                        {m(option.label)}
++                      </SelectItem>
++                    ))}
++                  </SelectPopup>
++                </Select>
++              </div>
++            }
++          />
++        </>
 +      ) : null}
 +    </>
 +  );
 +}
 diff --git a/apps/web/src/components/brew/BrewComposerCompanion.tsx b/apps/web/src/components/brew/BrewComposerCompanion.tsx
 new file mode 100644
-index 0000000000..54a31c33f1
+index 0000000000..53a09d543c
 --- /dev/null
 +++ b/apps/web/src/components/brew/BrewComposerCompanion.tsx
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,254 @@
 +import type { OrchestrationV2Run, ScopedThreadRef } from "@t3tools/contracts";
 +import { useMessages } from "gt-react";
 +import { memo, use, useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -9209,7 +9254,11 @@ index 0000000000..54a31c33f1
 +import type { SessionPhase } from "../../types";
 +import { HiddenThreadContext } from "../chat/backgroundThread";
 +import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-+import { useBrewCompanionEnabled, useBrewCompanionWardrobe } from "./brewCompanionSetting";
++import {
++  useBrewCompanionEnabled,
++  useBrewCompanionIdlePace,
++  useBrewCompanionWardrobe,
++} from "./brewCompanionSetting";
 +import {
 +  COMPANION_STATUS_LABELS,
 +  deriveCompanionState,
@@ -9291,6 +9340,7 @@ index 0000000000..54a31c33f1
 +) {
 +  const m = useMessages();
 +  const wardrobe = useBrewCompanionWardrobe();
++  const idlePace = useBrewCompanionIdlePace();
 +  const visibleTurnItems = useQuietThreadVisibleTurnItems(props.routeThreadRef);
 +  const threadError = useThreadError(props.routeThreadRef);
 +  const reducedMotion = usePrefersReducedMotion();
@@ -9352,6 +9402,7 @@ index 0000000000..54a31c33f1
 +      isCelebrating,
 +      theme: props.resolvedTheme,
 +      wardrobe,
++      idlePace,
 +    };
 +    if (engineRef.current === null) {
 +      engineRef.current = createCompanionEngine(engineInput);
@@ -9366,7 +9417,7 @@ index 0000000000..54a31c33f1
 +      });
 +    }, 0);
 +    return () => window.clearTimeout(syncTimer);
-+  }, [derived, latestRunId, isCelebrating, props.resolvedTheme, reducedMotion, wardrobe]);
++  }, [derived, latestRunId, isCelebrating, props.resolvedTheme, reducedMotion, wardrobe, idlePace]);
 +
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drives busy-clawd's stepped frame timer only while visible and motion is allowed.
 +  useEffect(() => {
@@ -10169,10 +10220,10 @@ index 0000000000..d79e894611
 +}
 diff --git a/apps/web/src/components/brew/brewCompanionSetting.ts b/apps/web/src/components/brew/brewCompanionSetting.ts
 new file mode 100644
-index 0000000000..d7e75fdd01
+index 0000000000..d0a12009f5
 --- /dev/null
 +++ b/apps/web/src/components/brew/brewCompanionSetting.ts
-@@ -0,0 +1,116 @@
+@@ -0,0 +1,164 @@
 +import { msg } from "gt-react";
 +import { useSyncExternalStore } from "react";
 +
@@ -10182,9 +10233,27 @@ index 0000000000..d7e75fdd01
 +
 +const ENABLED_STORAGE_KEY = "t3code:brew-composer-companion";
 +const WARDROBE_STORAGE_KEY = "t3code:brew-composer-companion-wardrobe";
++const IDLE_PACE_STORAGE_KEY = "t3code:brew-composer-companion-idle-pace";
 +
 +const enabledListeners = new Set<() => void>();
 +const wardrobeListeners = new Set<() => void>();
++const idlePaceListeners = new Set<() => void>();
++
++export type BrewCompanionIdlePace = "lively" | "calm";
++
++export interface BrewCompanionIdlePaceOption {
++  readonly id: BrewCompanionIdlePace;
++  readonly label: string;
++}
++
++export const BREW_COMPANION_IDLE_PACE_OPTIONS: ReadonlyArray<BrewCompanionIdlePaceOption> = [
++  { id: "lively", label: msg("Lively (8 to 14s)") },
++  { id: "calm", label: msg("Calm (40s)") },
++];
++
++export function isBrewCompanionIdlePace(value: unknown): value is BrewCompanionIdlePace {
++  return value === "lively" || value === "calm";
++}
 +
 +export type BrewCompanionWardrobe = "auto" | "none" | (keyof typeof CREWS & string);
 +
@@ -10289,19 +10358,52 @@ index 0000000000..d7e75fdd01
 +export function useBrewCompanionWardrobe(): BrewCompanionWardrobe {
 +  return useSyncExternalStore(subscribeWardrobe, readBrewCompanionWardrobe, () => "auto");
 +}
++
++export function readBrewCompanionIdlePace(): BrewCompanionIdlePace {
++  try {
++    const stored = window.localStorage.getItem(IDLE_PACE_STORAGE_KEY);
++    if (isBrewCompanionIdlePace(stored)) return stored;
++  } catch {
++    // Ignore storage access failures in restricted contexts.
++  }
++  return "lively";
++}
++
++export function setBrewCompanionIdlePace(pace: BrewCompanionIdlePace): void {
++  try {
++    window.localStorage.setItem(IDLE_PACE_STORAGE_KEY, pace);
++  } catch {
++    // Ignore storage access failures in restricted contexts.
++  }
++  for (const listener of idlePaceListeners) listener();
++}
++
++function subscribeIdlePace(listener: () => void) {
++  idlePaceListeners.add(listener);
++  return () => {
++    idlePaceListeners.delete(listener);
++  };
++}
++
++export function useBrewCompanionIdlePace(): BrewCompanionIdlePace {
++  return useSyncExternalStore(subscribeIdlePace, readBrewCompanionIdlePace, () => "lively");
++}
 diff --git a/apps/web/src/components/brew/brewComposerCompanion.logic.test.ts b/apps/web/src/components/brew/brewComposerCompanion.logic.test.ts
 new file mode 100644
-index 0000000000..0088cc56ea
+index 0000000000..25ccfa74b5
 --- /dev/null
 +++ b/apps/web/src/components/brew/brewComposerCompanion.logic.test.ts
-@@ -0,0 +1,362 @@
+@@ -0,0 +1,378 @@
 +import { describe, expect, it } from "vite-plus/test";
 +
 +import {
++  BREW_COMPANION_IDLE_PACE_OPTIONS,
 +  BREW_COMPANION_WARDROBE_OPTIONS,
++  isBrewCompanionIdlePace,
 +  isBrewCompanionWardrobe,
 +  resolveWardrobeEveryone,
 +} from "./brewCompanionSetting";
++import { nextIdleGap } from "./busyClawd/motion";
 +import {
 +  companionStatusLabel,
 +  deriveCompanionState,
@@ -10656,6 +10758,19 @@ index 0000000000..0088cc56ea
 +    expect(pirates.minis).toHaveLength(5);
 +    expect(pirates.minis[0]?.hat).toBe("sailor");
 +  });
++
++  it("validates idle pace options and computes lively vs calm quirk gaps", () => {
++    expect(isBrewCompanionIdlePace("lively")).toBe(true);
++    expect(isBrewCompanionIdlePace("calm")).toBe(true);
++    expect(isBrewCompanionIdlePace("fast")).toBe(false);
++    expect(BREW_COMPANION_IDLE_PACE_OPTIONS).toHaveLength(2);
++    expect(nextIdleGap("calm")).toBe(400);
++    for (let i = 0; i < 20; i += 1) {
++      const gap = nextIdleGap("lively");
++      expect(gap).toBeGreaterThanOrEqual(80);
++      expect(gap).toBeLessThanOrEqual(140);
++    }
++  });
 +});
 diff --git a/apps/web/src/components/brew/brewComposerCompanion.logic.ts b/apps/web/src/components/brew/brewComposerCompanion.logic.ts
 new file mode 100644
@@ -10987,10 +11102,10 @@ index 0000000000..dc1f448164
 +}
 diff --git a/apps/web/src/components/brew/brewComposerCompanionSprites.ts b/apps/web/src/components/brew/brewComposerCompanionSprites.ts
 new file mode 100644
-index 0000000000..1d80adf80a
+index 0000000000..e0ae07d037
 --- /dev/null
 +++ b/apps/web/src/components/brew/brewComposerCompanionSprites.ts
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,352 @@
 +/**
 + * Modular companion renderer adapter powered by samyin999/busy-clawd
 + * (MIT License, Copyright (c) 2026 samyin999; the Clawd character belongs to Anthropic).
@@ -10998,7 +11113,7 @@ index 0000000000..1d80adf80a
 + * Isolates the sprite/animation engine behind a provider-agnostic Brew & Build interface
 + * so the character engine can be swapped later without touching ChatComposer or state hooks.
 + */
-+import type { BrewCompanionWardrobe } from "./brewCompanionSetting";
++import type { BrewCompanionIdlePace, BrewCompanionWardrobe } from "./brewCompanionSetting";
 +import { resolveWardrobeEveryone } from "./brewCompanionSetting";
 +import type { CompanionDerivedState, CompanionMood } from "./brewComposerCompanion.logic";
 +import { greet, isGreeting, press, step, typing } from "./busyClawd/clicks";
@@ -11012,6 +11127,7 @@ index 0000000000..1d80adf80a
 +  idleOf,
 +  isMoving,
 +  move,
++  setIdlePace,
 +  stillOf,
 +  tick,
 +  timekeeper,
@@ -11045,6 +11161,7 @@ index 0000000000..1d80adf80a
 +  readonly isCelebrating: boolean;
 +  readonly theme: "dark" | "light";
 +  readonly wardrobe?: BrewCompanionWardrobe;
++  readonly idlePace?: BrewCompanionIdlePace;
 +}
 +
 +function hashRunToComputer(runId: string | null): number {
@@ -11227,6 +11344,7 @@ index 0000000000..1d80adf80a
 +
 +  const initialEveryone = resolveWardrobeEveryone(initial.wardrobe ?? "auto");
 +  const live = begin(toDoing(initial), initialEveryone);
++  setIdlePace(live, initial.idlePace ?? "lively");
 +  const isOnTime = timekeeper(typeof performance === "undefined" ? 0 : performance.now());
 +  let frames = 0;
 +  let lastKey = "";
@@ -11246,6 +11364,7 @@ index 0000000000..1d80adf80a
 +      theme = input.theme;
 +      desiredHelpers = Math.min(MOST_HELPERS, input.derived.subagents.length);
 +      live.wants = resolveWardrobeEveryone(input.wardrobe ?? "auto");
++      setIdlePace(live, input.idlePace ?? "lively");
 +      hear(live, toDoing(input));
 +    },
 +    advance({ isVisible, isStill, now }) {
@@ -16180,10 +16299,10 @@ index 0000000000..10381403d4
 +
 diff --git a/apps/web/src/components/brew/busyClawd/motion.ts b/apps/web/src/components/brew/busyClawd/motion.ts
 new file mode 100644
-index 0000000000..d0396be1b7
+index 0000000000..c5b7f30b6c
 --- /dev/null
 +++ b/apps/web/src/components/brew/busyClawd/motion.ts
-@@ -0,0 +1,917 @@
+@@ -0,0 +1,940 @@
 +﻿/**
 + * Ported from https://github.com/samyin999/busy-clawd (MIT License, Copyright (c) 2026 samyin999).
 + * The MIT license covers the code only; the Clawd character belongs to Anthropic.
@@ -16234,9 +16353,19 @@ index 0000000000..d0396be1b7
 +/** How long he waits at his desk after an interruption before he gets up, in tenths of a second. */
 +export const PAUSE_FOR = 300
 +const ASLEEP_AFTER = 3000
++const LIVELY_ASLEEP_AFTER = 3600
 +/** Tenths of a second until he first finds something to do, counted from the end of a response, and between one and the next. */
 +const FIRST_IDLE = 40
++const LIVELY_FIRST_IDLE = 25
 +const IDLE_GAP = 400
++const LIVELY_IDLE_GAP = [80, 140] as const
++
++export type IdlePace = 'lively' | 'calm'
++
++const firstIdleDelay = (pace: IdlePace = 'lively'): number => (pace === 'calm' ? FIRST_IDLE : LIVELY_FIRST_IDLE)
++export const nextIdleGap = (pace: IdlePace = 'lively'): number =>
++  pace === 'calm' ? IDLE_GAP : LIVELY_IDLE_GAP[0] + Math.floor(Math.random() * (LIVELY_IDLE_GAP[1] - LIVELY_IDLE_GAP[0] + 1))
++const asleepAfter = (pace: IdlePace = 'lively'): number => (pace === 'calm' ? ASLEEP_AFTER : LIVELY_ASLEEP_AFTER)
 +/** Tenths of a second he only thinks before he does something silly, if he is to, and after it before he does it again. */
 +const FIRST_SILLY = 40
 +const SILLY_GAP = 200
@@ -16290,15 +16419,19 @@ index 0000000000..d0396be1b7
 +/** Tenths of a second a blink lasts, and the least and most between two. One in five is a double. */
 +const BLINK = 2
 +const BLINK_GAP = [30, 70] as const
++const LIVELY_BLINK_GAP = [22, 48] as const
 +const DOUBLE_GAP = 2
 +const DOUBLES = 0.2
 +
 +/** Someone's eyelids: how long they stay shut, how long until the next blink, and whether that one is a second. */
 +type Lids = { shut: number; next: number; isSecond: boolean }
-+const gap = (): number => BLINK_GAP[0] + Math.floor(Math.random() * (BLINK_GAP[1] - BLINK_GAP[0] + 1))
-+const lids = (): Lids => ({ shut: 0, next: gap(), isSecond: false })
++const gap = (pace: IdlePace = 'lively'): number => {
++  const [min, max] = pace === 'calm' ? BLINK_GAP : LIVELY_BLINK_GAP
++  return min + Math.floor(Math.random() * (max - min + 1))
++}
++const lids = (pace: IdlePace = 'lively'): Lids => ({ shut: 0, next: gap(pace), isSecond: false })
 +/** Everyone blinks in their own time, never quite evenly. */
-+const blink = (eyes: Lids): void => {
++const blink = (eyes: Lids, pace: IdlePace = 'lively'): void => {
 +  if (eyes.shut > 0) {
 +    eyes.shut -= 1
 +    return
@@ -16306,7 +16439,7 @@ index 0000000000..d0396be1b7
 +  eyes.next -= 1
 +  if (eyes.next > 0) return
 +  const isDouble = !eyes.isSecond && Math.random() < DOUBLES
-+  Object.assign(eyes, { shut: BLINK, next: isDouble ? DOUBLE_GAP : gap(), isSecond: isDouble })
++  Object.assign(eyes, { shut: BLINK, next: isDouble ? DOUBLE_GAP : gap(pace), isSecond: isDouble })
 +}
 +
 +/** How many looks his helpers go by. */
@@ -16408,6 +16541,7 @@ index 0000000000..d0396be1b7
 +  silly?: { which: number; t: number; away?: number }
 +  untilSilly: number
 +  untilIdle: number
++  idlePace: IdlePace
 +  lately: number[]
 +}
 +
@@ -16490,7 +16624,7 @@ index 0000000000..d0396be1b7
 +export const change = (live: Live): void => {
 +  // However long he took to finish comes out of what follows, so his first idle, getting up and falling asleep are no later.
 +  const took = live.scene === 'compact' ? 0 : Math.round((live.finishing ?? 0) / FRAMES_PER_TICK)
-+  live.untilIdle = Math.max(0, FIRST_IDLE - (live.scene === 'done' ? WINDING_DOWN : took))
++  live.untilIdle = Math.max(0, firstIdleDelay(live.idlePace) - (live.scene === 'done' ? WINDING_DOWN : took))
 +  // His hands go on from where they stopped, if it is the same computer.
 +  live.beat = live.computer === live.doing.computer ? (handsRest(live.scene, live.computer, live.beat) ?? 0) : 0
 +  live.scene = live.wanted
@@ -16530,7 +16664,7 @@ index 0000000000..d0396be1b7
 +  // Nor is a message from before. Each kind goes on taking turns from how many there have been.
 +  const seen = doing.mail?.at(-1)?.id ?? 0
 +  const post = { waiting: [], seen, turns: { plane: seen % 2 === 0, jelly: seen % 2 === 0 } }
-+  const live: Live = { doing, wanted: scene, scene, since: 0, part: 0, beat: 0, aloft: 0, cap: 0, cocoa: 0, lingered: 0, computer: doing.computer, helpers: [], tiny: [], most, lids: lids(), outfit: everyone.him, wants: everyone, post, refusals: doing.refusals ?? 0, mailed: 0, planes: [], untilSilly: FIRST_SILLY, untilIdle: FIRST_IDLE, lately: [] }
++  const live: Live = { doing, wanted: scene, scene, since: 0, part: 0, beat: 0, aloft: 0, cap: 0, cocoa: 0, lingered: 0, computer: doing.computer, helpers: [], tiny: [], most, lids: lids(), outfit: everyone.him, wants: everyone, post, refusals: doing.refusals ?? 0, mailed: 0, planes: [], untilSilly: FIRST_SILLY, untilIdle: firstIdleDelay('lively'), idlePace: 'lively', lately: [] }
 +  change(live)
 +  live.wanted = wanted
 +  if (isArriving) live.arriving = { which: arrives, t: 0, held: 0 }
@@ -16580,12 +16714,20 @@ index 0000000000..d0396be1b7
 +  })
 +}
 +
-+/** Woken by a click: up, with five more quiet minutes before he next falls asleep. */
++export const setIdlePace = (live: Live, pace: IdlePace): void => {
++  if (live.idlePace === pace) return
++  live.idlePace = pace
++  if (live.idle === undefined && live.untilIdle > nextIdleGap(pace)) {
++    live.untilIdle = nextIdleGap(pace)
++  }
++}
++
++/** Woken by a click: up, with quiet minutes before he next falls asleep. */
 +export const wake = (live: Live): void => {
 +  // Out of usage he only has his cocoa again, and still nothing to do.
 +  live.wanted = live.cap > 0 ? 'spent' : 'idle'
 +  change(live)
-+  live.untilIdle = IDLE_GAP
++  live.untilIdle = nextIdleGap(live.idlePace)
 +}
 +
 +/** Passes the time while there is nothing to do: a small thing now and then, and none while nobody is looking. */
@@ -16595,7 +16737,7 @@ index 0000000000..d0396be1b7
 +    live.idle.t += 1
 +    if (live.idle.t < (IDLES[live.idle.which]?.lasts ?? 0)) return
 +    delete live.idle
-+    live.untilIdle = IDLE_GAP
++    live.untilIdle = nextIdleGap(live.idlePace)
 +  } else if (live.untilIdle > 0) live.untilIdle -= 1
 +  else if (isWatched) {
 +    const fresh = IDLES.map((_, i) => i).filter(i => !live.lately.includes(i))
@@ -16685,7 +16827,7 @@ index 0000000000..d0396be1b7
 +    blink(one.lids)
 +    one.isBlinking = one.lids.shut > 0
 +  })
-+  blink(live.lids)
++  blink(live.lids, live.idlePace)
 +  if (live.leftOn !== undefined) live.leftOn.age += 1
 +  else if (live.ended !== undefined && ++live.ended.age > IS_NEWS) delete live.ended
 +  // Nothing else gets going until he is up.
@@ -16703,10 +16845,10 @@ index 0000000000..d0396be1b7
 +  beSilly(live, isWatched)
 +  if (live.scene === 'done' && live.wanted === 'done' && live.since >= DONE_FOR) live.wanted = 'idle'
 +  if ((live.scene === 'pause' || live.scene === 'lost') && live.wanted === live.scene && live.since >= PAUSE_FOR) live.wanted = 'idle'
-+  if (live.scene === 'spent' && live.wanted === 'spent' && live.since >= ASLEEP_AFTER) live.wanted = 'sleep'
++  if (live.scene === 'spent' && live.wanted === 'spent' && live.since >= asleepAfter(live.idlePace)) live.wanted = 'sleep'
 +  if (live.scene === 'idle' && live.wanted === 'idle') {
 +    passTime(live, isWatched, room)
-+    if (live.since >= ASLEEP_AFTER && live.idle === undefined) live.wanted = 'sleep'
++    if (live.since >= asleepAfter(live.idlePace) && live.idle === undefined) live.wanted = 'sleep'
 +  }
 +
 +  // A response is only really over once nothing else is waiting, so he gives it a moment before he gets up to celebrate.
@@ -16846,7 +16988,7 @@ index 0000000000..d0396be1b7
 +  delete live.isResting
 +  if (live.idle !== undefined) {
 +    delete live.idle
-+    live.untilIdle = IDLE_GAP
++    live.untilIdle = nextIdleGap(live.idlePace)
 +  }
 +  // The signal keeps time with his hands, which stopped for this, and he with the signal.
 +  if (live.scene === 'stuck' && live.shown !== undefined) {

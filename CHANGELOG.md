@@ -4,6 +4,12 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.13.1 (2026-12-27)
+
+### Changed
+- **Livelier chatbox companion idle pace.** Clawd now plays one of his 26 idle quirks every 8 to 14 seconds by default (up from ~40 seconds), with a shorter 2.5s first-quirk delay, slightly livelier blinking in between, and a 6-minute quiet sleep threshold.
+- **Companion idle pace setting.** Added **Companion idle pace** (`Lively (8 to 14s)` default / `Calm (40s)`) right below **Companion wardrobe** under **Settings > Appearance** so you can switch back to the slower cadence at any time. `prefers-reduced-motion` and hidden-tab pausing remain unchanged.
+
 ## 1.13.0 (2026-12-27)
 
 ### Added
