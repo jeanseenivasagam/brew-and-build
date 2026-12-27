@@ -109,7 +109,6 @@ Also included:
 - [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
 - [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
 - [Cross-Provider Orchestrator](docs/features.md#cross-provider-orchestrator): pair a Planner model with an Executor from any enabled provider, toggle it per thread in the model picker footer, and override either model per thread.
-- [Chatbox companion](docs/features.md#chatbox-companion): an animated pixel companion on the composer top-right edge that reacts live to any AI provider, with up to 5 mini subagent helpers and a 23-outfit Wardrobe picker in **Settings > Appearance** (powered by [samyin999/busy-clawd](https://github.com/samyin999/busy-clawd), MIT; Clawd belongs to Anthropic).
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
 - [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click. Each thread keeps its own Gemini chat, and switching between the last two is instant.
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
@@ -140,6 +139,6 @@ Open an issue here, not in the T3 Code project. If the same problem happens in T
 
 ## Credits and license
 
-Built from the [T3 Code](https://github.com/pingdotgg/t3code) source code by T3 Tools, Inc. and its contributors, with the chatbox companion powered by [samyin999/busy-clawd](https://github.com/samyin999/busy-clawd) (MIT; the Clawd character belongs to Anthropic); see [CREDITS.md](CREDITS.md).
+Built from the [T3 Code](https://github.com/pingdotgg/t3code) source code by T3 Tools, Inc. and its contributors; see [CREDITS.md](CREDITS.md).
 
 MIT, see [LICENSE](LICENSE). Portions Copyright (c) 2026 T3 Tools Inc. "T3 Code" is a trademark of T3 Tools, Inc., used here only to say what this app is built from.
