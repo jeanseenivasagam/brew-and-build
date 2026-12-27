@@ -23,6 +23,7 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Tools](#tools) | Add MCP servers for your agents to use. | Settings → Tools |
 | [Skills](#skills) | Find your agents' skills, switch them off. | Settings → Tools |
 | [Draft & Malt theme](#draft--malt-theme) | Warm light and dark, one-click switch. | Settings → Appearance |
+| [Chatbox companion](#chatbox-companion) | Live pixel companion and 23-outfit Wardrobe on the composer edge. | Settings → Appearance |
 | [Updates in the app](#updates-in-the-app) | You choose when to restart. | Settings → About |
 <!-- features:end -->
 
@@ -339,6 +340,15 @@ A warm light and dark theme. Choose **Draft & Malt** in **Settings → Appearanc
 ![Draft & Malt in light mode](images/app-light.png)
 
 <img src="images/theme-card.png" alt="The Draft &amp; Malt theme card" width="320">
+
+## Chatbox companion
+
+An animated pixel companion stands on the top-right edge of the chat composer and reacts live to what your agent is doing across every configured provider (Claude, Antigravity/Gemini, Codex, DeepSeek, OpenRouter, and others).
+
+- **Live activity scenes:** Thinking, running commands, editing diffs, reading/searching, web browsing, writing replies, compacting, waiting for input, errors, celebration hops on completion, resting after quiet time, 26 rotating idle quirks, click smile/wave reactions, and up to 5 mini subagent helpers.
+- **Wardrobe (23 outfits):** Open **Settings → Appearance** to toggle **Chatbox companion** on or off, or pick an outfit crew from **Companion wardrobe** (`Auto (seasonal)`, `Classic (no outfit)`, or 21 full-crew outfits that dress both Clawd and all 5 mini helpers). Search for `companion`, `wardrobe`, `outfit`, or `clawd` in Settings search to jump straight to it.
+- **Lightweight and respectful:** 100% inline SVG with zero network calls and zero AI token cost. Automatically pauses when hidden or when `prefers-reduced-motion` is enabled, and tucks away on narrow panes, mobile collapsed composers, active stash badges, or attached banners.
+- **Attribution:** Powered by [samyin999/busy-clawd](https://github.com/samyin999/busy-clawd) (MIT license for code; the Clawd character belongs to Anthropic).
 
 ## Updates in the app
 

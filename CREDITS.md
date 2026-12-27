@@ -19,6 +19,13 @@ endorsed by, or maintained by T3 Tools, Inc.**
 
 Please report problems with Brew & Build here, not to the T3 Code project.
 
+## Chatbox companion
+
+The animated chatbox companion is powered by [**busy-clawd**](https://github.com/samyin999/busy-clawd)
+by samyin999 (MIT License, Copyright (c) 2026 samyin999), adapted to run from Brew & Build's
+provider-agnostic thread state. The MIT license covers the code only; the Clawd character belongs to
+Anthropic.
+
 ## Tools used to build it
 
 - [Velopack](https://velopack.io) makes the installer and the automatic updates.

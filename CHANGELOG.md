@@ -4,6 +4,13 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.13.0 (2026-12-27)
+
+### Added
+- **Chatbox companion (`busy-clawd`).** An animated pixel companion now sits on the top-right edge of the chat composer and reacts live to what the active agent is doing across every configured provider (Claude, Antigravity/Gemini, Codex, DeepSeek, OpenRouter, and others): thinking, running commands, editing diffs, reading/searching, web browsing, writing replies, compacting, waiting, errors, celebration hops on completion, resting after quiet time, 26 rotating idle quirks, click smile/wave reactions, and up to 5 mini subagent helpers. Powered by [samyin999/busy-clawd](https://github.com/samyin999/busy-clawd) (MIT license for code; the Clawd character belongs to Anthropic).
+- **Companion Wardrobe picker (23 outfits).** Toggle the companion on or off and choose from `Auto (seasonal)` (plain most of the year, Santa hat in December), `Classic (no outfit)`, or 21 themed full-crew outfits (dressing both Clawd and all 5 mini helpers) under **Settings > Appearance** (also indexed in Settings search).
+- **Theme calibration and low overhead.** Crisp inline pixel SVG tuned for both Draft & Malt dark and light themes, zero network calls, zero AI token cost, automatic hiding on narrow panes, mobile collapsed composers, active stash badges, or attached banners, and automatic pausing when hidden or when `prefers-reduced-motion` is enabled.
+
 ## 1.12.0 (2026-12-26)
 
 ### Added
