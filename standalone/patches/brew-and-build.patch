@@ -1,5 +1,5 @@
 diff --git a/apps/desktop/src/app/DesktopEnvironment.ts b/apps/desktop/src/app/DesktopEnvironment.ts
-index abe35a2491..dd925e1b8c 100644
+index 97b8ff4e3b..5d9afc3930 100644
 --- a/apps/desktop/src/app/DesktopEnvironment.ts
 +++ b/apps/desktop/src/app/DesktopEnvironment.ts
 @@ -275,6 +275,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
@@ -11,16 +11,16 @@ index abe35a2491..dd925e1b8c 100644
        path.join(input.dirname, "../prod-resources", fileName),
        path.join(resourcesPath, "resources", fileName),
 diff --git a/apps/desktop/src/updates/DesktopUpdates.test.ts b/apps/desktop/src/updates/DesktopUpdates.test.ts
-index 2df58d7d46..6d1c23d53d 100644
+index 416f75fbe8..e497c953b6 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.test.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.test.ts
 @@ -1,4 +1,4 @@
 -import { assert, describe, it } from "@effect/vitest";
 +import { assert, describe, it, vi } from "@effect/vitest";
- import { DESKTOP_UPDATE_RESTART_MARKER_FILE, DesktopUpdateStateSchema } from "@t3tools/contracts";
+ import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
+ import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
  import * as Deferred from "effect/Deferred";
- import * as Effect from "effect/Effect";
-@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
+@@ -13,6 +13,7 @@ import * as Schema from "effect/Schema";
  import * as Stream from "effect/Stream";
  import * as TestClock from "effect/testing/TestClock";
  
@@ -28,7 +28,7 @@ index 2df58d7d46..6d1c23d53d 100644
  import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
  import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
  import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-@@ -19,6 +20,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+@@ -20,6 +21,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
  import * as DesktopState from "../app/DesktopState.ts";
  import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
  import * as DesktopUpdates from "./DesktopUpdates.ts";
@@ -36,7 +36,7 @@ index 2df58d7d46..6d1c23d53d 100644
  import { flushCallbacks, makeHarness } from "./updatesTestHarness.ts";
  
  const encodeUpdateState = Schema.encodeEffect(DesktopUpdateStateSchema);
-@@ -1063,3 +1065,328 @@ describe("DesktopUpdates under a managed policy", () => {
+@@ -1163,3 +1165,328 @@ describe("DesktopUpdates under a managed policy", () => {
      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
    });
  });
@@ -366,10 +366,10 @@ index 2df58d7d46..6d1c23d53d 100644
 +  );
 +});
 diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
-index ef092e4e7d..d5575f5025 100644
+index dad915961d..007af75329 100644
 --- a/apps/desktop/src/updates/DesktopUpdates.ts
 +++ b/apps/desktop/src/updates/DesktopUpdates.ts
-@@ -413,8 +413,22 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean
+@@ -420,8 +420,22 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean
    return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
  }
  
@@ -392,7 +392,7 @@ index ef092e4e7d..d5575f5025 100644
    const config = yield* DesktopConfig.DesktopConfig;
    const pool = yield* DesktopBackendPool.DesktopBackendPool;
    const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
-@@ -456,8 +470,35 @@ export const make = Effect.gen(function* () {
+@@ -465,8 +479,35 @@ export const make = Effect.gen(function* () {
    // Serialize writes and publishes against subscription so snapshots cannot overlap the first change.
    const stateMutex = yield* Semaphore.make(1);
  
@@ -429,7 +429,7 @@ index ef092e4e7d..d5575f5025 100644
    );
  
    const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
-@@ -1559,6 +1600,7 @@ export const make = Effect.gen(function* () {
+@@ -1632,6 +1673,7 @@ export const make = Effect.gen(function* () {
        }
  
        const settings = yield* desktopSettings.get;
@@ -437,7 +437,7 @@ index ef092e4e7d..d5575f5025 100644
        const disabledReason = yield* resolveDisabledReason;
        // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
        yield* Ref.set(
-@@ -1567,8 +1609,8 @@ export const make = Effect.gen(function* () {
+@@ -1640,8 +1682,8 @@ export const make = Effect.gen(function* () {
        );
        yield* setState(
          yield* baseUpdateState(
@@ -448,7 +448,7 @@ index ef092e4e7d..d5575f5025 100644
          ),
        );
        if (Option.isSome(disabledReason)) {
-@@ -1588,7 +1630,7 @@ export const make = Effect.gen(function* () {
+@@ -1661,7 +1703,7 @@ export const make = Effect.gen(function* () {
  
        yield* electronUpdater.setAutoDownload(false);
        yield* electronUpdater.setAutoInstallOnAppQuit(false);
@@ -457,7 +457,7 @@ index ef092e4e7d..d5575f5025 100644
        yield* electronUpdater.setDisableDifferentialDownload(
          isArm64HostRunningIntelBuild(environment.runtimeInfo),
        );
-@@ -1706,10 +1748,15 @@ export const make = Effect.gen(function* () {
+@@ -1779,10 +1821,15 @@ export const make = Effect.gen(function* () {
          };
        }
        const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
@@ -478,10 +478,10 @@ index ef092e4e7d..d5575f5025 100644
      download: Effect.gen(function* () {
        const result = yield* downloadAvailableUpdate("explicit");
 diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
-index b7b2d6b2e5..d98907a43e 100644
+index 36557cc5b7..8b8d95c3de 100644
 --- a/apps/desktop/src/updates/updatesTestHarness.ts
 +++ b/apps/desktop/src/updates/updatesTestHarness.ts
-@@ -265,6 +265,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -271,6 +271,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
    let previousInstallRecord = options.installRecord;
    const isInstallRecord = (path: string) =>
      path.endsWith(DesktopUpdates.DESKTOP_UPDATE_INSTALL_RECORD_FILE);
@@ -489,7 +489,7 @@ index b7b2d6b2e5..d98907a43e 100644
    const layerFileSystem = FileSystem.layerNoop({
      stat: (path) =>
        path === "/missing/AppRun"
-@@ -287,7 +288,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -293,7 +294,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
          ? (installRecords.get(path) ?? previousInstallRecord)
          : undefined;
        if (installRecord !== undefined) return Effect.succeed(installRecord);
@@ -498,7 +498,7 @@ index b7b2d6b2e5..d98907a43e 100644
          ? Effect.succeed(options.packageType)
          : Effect.fail(
              PlatformError.systemError({
-@@ -304,7 +305,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -310,7 +311,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
        Effect.sync(() => {
          if (isInstallRecord(path)) installRecords.set(path, data);
          else {
@@ -507,7 +507,7 @@ index b7b2d6b2e5..d98907a43e 100644
            updateMarkerContents.set(path, data);
          }
        }),
-@@ -353,7 +354,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
+@@ -373,7 +374,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
      installSteps,
      updateRestartMarkers,
      updateInProgressMarker: () =>
@@ -519,18 +519,18 @@ index b7b2d6b2e5..d98907a43e 100644
      /** Paths removed behind the app's back, as by a cache cleaner. */
      deletedFiles,
 diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
-index dcb94c9c42..d6fe65efe1 100644
+index 3ab7fa30b0..73c870e327 100644
 --- a/apps/desktop/src/window/DesktopWindow.ts
 +++ b/apps/desktop/src/window/DesktopWindow.ts
-@@ -24,6 +24,7 @@ import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
- import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
+@@ -24,6 +24,7 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
  import { makeComponentLogger } from "../app/DesktopObservability.ts";
  import * as DesktopState from "../app/DesktopState.ts";
+ import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
 +import * as ModUpdates from "../updates/ModUpdates.ts";
  import * as ElectronMenu from "../electron/ElectronMenu.ts";
  import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
  import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
-@@ -1196,6 +1197,7 @@ export const make = Effect.gen(function* () {
+@@ -1327,6 +1328,7 @@ export const make = Effect.gen(function* () {
        )
          return;
        firstRevealComplete = true;
@@ -539,30 +539,30 @@ index dcb94c9c42..d6fe65efe1 100644
        window.webContents.setBackgroundThrottling(true);
        if (persistedSettings.mainWindowMaximized) window.maximize();
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
-index 4de70acfe9..914ca901ec 100644
+index 1b905c0901..69fb584298 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
 +++ b/apps/server/src/auth/RpcAuthorization.ts
-@@ -140,6 +140,7 @@ export const RPC_REQUIRED_SCOPES = {
+@@ -144,6 +144,7 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.serverGetResourceTelemetryHistory]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverRetryResourceTelemetry]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverGetUsageSummary]: AuthDiagnosticsReadScope,
 +  [WS_METHODS.serverGetWorkUsage]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
+   [WS_METHODS.serverGetWrappedHistory]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
-   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index bb6c7b0a26..7c12f9231b 100644
+index a45e39aab0..bacff96f27 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -114,6 +114,7 @@ const RPC_AGGREGATES = {
-   [WS_METHODS.serverListTextGeneratorModels]: "server",
+@@ -119,6 +119,7 @@ const RPC_AGGREGATES = {
    [WS_METHODS.serverPrepareTriage]: "server",
    [WS_METHODS.serverGetUsageSummary]: "server",
+   [WS_METHODS.serverGetWrappedHistory]: "server",
 +  [WS_METHODS.serverGetWorkUsage]: "server",
    [WS_METHODS.serverRefreshUsageRates]: "server",
    [WS_METHODS.serverSignalProcess]: "server",
    [WS_METHODS.serverReportClientActivity]: "server",
-@@ -123,6 +124,7 @@ const RPC_AGGREGATES = {
+@@ -128,6 +129,7 @@ const RPC_AGGREGATES = {
    [WS_METHODS.workflowsAbout]: "workflows",
    [WS_METHODS.workflowsAnswer]: "workflows",
    [WS_METHODS.workflowsResume]: "workflows",
@@ -571,7 +571,7 @@ index bb6c7b0a26..7c12f9231b 100644
    [WS_METHODS.workflowsGetDefinition]: "workflows",
    [WS_METHODS.workflowsSaveDefinition]: "workflows",
 diff --git a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
-index 2c38554943..339128f60a 100644
+index 45be49ad11..8cabd17c6e 100644
 --- a/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
 +++ b/apps/server/src/orchestration-v2/Adapters/AntigravityAdapter.ts
 @@ -76,7 +76,10 @@ import {
@@ -586,7 +586,7 @@ index 2c38554943..339128f60a 100644
  
  const ANTIGRAVITY_IDLE_TIMEOUT_MS = 30 * 60_000;
  const ANTIGRAVITY_PROVIDER = ProviderDriverKind.make("antigravity");
-@@ -122,6 +125,7 @@ export interface AntigravityAdapterOptions {
+@@ -147,6 +150,7 @@ export interface AntigravityAdapterOptions {
    readonly continuationRequests?: Parameters<typeof makeAcpAdapter>[0]["continuationRequests"];
    /** The agent's GEMINI_HOME. Its session logs show turns that ended on an upstream error. */
    readonly profileDirectory?: string;
@@ -594,7 +594,7 @@ index 2c38554943..339128f60a 100644
  }
  
  /**
-@@ -424,6 +428,7 @@ export function makeAntigravityAcpAdapterFlavor(
+@@ -448,6 +452,7 @@ export function makeAntigravityAcpAdapterFlavor(
      steersWithPrompt: antigravitySteersWithPrompt,
      promptSteerBoundary: createAntigravityPromptSteerBoundary,
      ...(options.onSessionEvent === undefined ? {} : { onSessionEvent: options.onSessionEvent }),
@@ -602,7 +602,7 @@ index 2c38554943..339128f60a 100644
      applyModelSelection: Effect.fn("AntigravityAdapter.applyModelSelection")(function* ({
        runtime,
        modelSelection,
-@@ -434,6 +439,8 @@ export function makeAntigravityAcpAdapterFlavor(
+@@ -458,6 +463,8 @@ export function makeAntigravityAcpAdapterFlavor(
          model:
            modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
          defaultModel,
@@ -951,34 +951,30 @@ index 0000000000..e55fee1c1e
 +  return { start, check };
 +});
 diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
-index acee4c85bc..54e61c16e9 100644
+index 4ac545d817..c0d5173330 100644
 --- a/apps/server/src/orchestration-v2/Orchestrator.ts
 +++ b/apps/server/src/orchestration-v2/Orchestrator.ts
-@@ -9249,7 +9249,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
-       (command.creationSource === "web" || command.creationSource === "mobile") &&
-       command.scheduledTaskId === undefined;
+@@ -9777,6 +9777,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
      const heldRunsToRelease =
--      sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
-+      sentByUserFromClient &&
+       sentByUserFromClient &&
+       !options?.preserveQueueHold &&
 +      command.keepQueueHeld !== true &&
-+      startsOrQueuesRun &&
-+      !worktreeSetupUnresolved
+       startsOrQueuesRun &&
+       !worktreeSetupUnresolved
          ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
-         : [];
-     const releasedAt = yield* DateTime.now;
 diff --git a/apps/server/src/orchestration-v2/ProjectionStore.ts b/apps/server/src/orchestration-v2/ProjectionStore.ts
-index a4f7b17786..540a383886 100644
+index 9bdc34fd27..0aacb7f551 100644
 --- a/apps/server/src/orchestration-v2/ProjectionStore.ts
 +++ b/apps/server/src/orchestration-v2/ProjectionStore.ts
-@@ -253,6 +253,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
+@@ -265,6 +265,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
    | "updatedAt"
    | "limitRecovery"
    | "snoozedUntil"
 +  | "workflowRun"
- >;
- 
- type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
-@@ -6807,6 +6808,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
+ > & {
+   /** Set when the latest run is a continuation the provider refused with no later reset. */
+   readonly refusedContinuationOfRunId?: RunId;
+@@ -7747,6 +7748,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
              pendingRuntimeRequest: null,
              limitRecovery: thread.limitRecovery ?? null,
              snoozedUntil: thread.snoozedUntil ?? null,
@@ -1055,21 +1051,16 @@ index 0000000000..320eee00b7
 +  return { start };
 +});
 diff --git a/apps/server/src/orchestration-v2/usageLimitRecovery.ts b/apps/server/src/orchestration-v2/usageLimitRecovery.ts
-index 770cb8d792..36af54e6db 100644
+index 1f45b14122..c45dfa027c 100644
 --- a/apps/server/src/orchestration-v2/usageLimitRecovery.ts
 +++ b/apps/server/src/orchestration-v2/usageLimitRecovery.ts
-@@ -1,4 +1,9 @@
--import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
-+import {
-+  BREW_ORCHESTRATOR_WORKFLOW,
-+  CommandId,
-+  MessageId,
-+  type OrchestrationV2Command,
-+} from "@t3tools/contracts";
+@@ -1,4 +1,5 @@
+ import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
++import { BREW_ORCHESTRATOR_WORKFLOW } from "@t3tools/contracts/brewOrchestrator";
+ import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
  import * as DateTime from "effect/DateTime";
  import type * as ProjectionStore from "./ProjectionStore.ts";
- 
-@@ -17,7 +22,9 @@ export function limitRecoveryCommand(
+@@ -18,7 +19,9 @@ export function limitRecoveryCommand(
      !thread.usageLimitResetAt ||
      thread.archivedAt !== null ||
      thread.settledOverride === "settled" ||
@@ -1081,10 +1072,10 @@ index 770cb8d792..36af54e6db 100644
      return null;
    const resetMs = Date.parse(thread.usageLimitResetAt);
 diff --git a/apps/server/src/provider/AntigravityProvider.test.ts b/apps/server/src/provider/AntigravityProvider.test.ts
-index 785d10047c..3580fc1972 100644
+index a999cda359..73bf559d14 100644
 --- a/apps/server/src/provider/AntigravityProvider.test.ts
 +++ b/apps/server/src/provider/AntigravityProvider.test.ts
-@@ -158,6 +158,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
+@@ -154,6 +154,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
      readonly readAccountEmail?: Effect.Effect<string | undefined>;
      readonly usageAccess?: Effect.Effect<boolean>;
      readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
@@ -1092,9 +1083,9 @@ index 785d10047c..3580fc1972 100644
    } = {},
  ) {
    const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
-@@ -169,7 +170,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
+@@ -164,7 +165,10 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
+     Deferred.await(initialProbe),
    );
-   const safety = yield* Ref.make<Effect.Effect<boolean>>(Effect.succeed(options.safe ?? true));
    const provider = yield* makeAntigravityProvider(
 -    decodeSettings({ enabled: options.enabled ?? true, customModels: ["do-not-seed-me"] }),
 +    decodeSettings({
@@ -1104,7 +1095,7 @@ index 785d10047c..3580fc1972 100644
      {
        stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
        ...(options.auth ? { auth: options.auth } : {}),
-@@ -285,6 +289,141 @@ describe("Antigravity model catalog", () => {
+@@ -274,6 +278,141 @@ describe("Antigravity model catalog", () => {
      expect(thinkingOf("plain")).toBeUndefined();
      expect(thinkingOf("unseen")).toBeUndefined();
    });
@@ -1247,19 +1238,22 @@ index 785d10047c..3580fc1972 100644
  
  it.layer(layerTest)("Antigravity provider snapshots", (it) => {
 diff --git a/apps/server/src/provider/AntigravityProvider.ts b/apps/server/src/provider/AntigravityProvider.ts
-index f9162eca94..69a4717dea 100644
+index 1fb6b7e66e..9509dd8388 100644
 --- a/apps/server/src/provider/AntigravityProvider.ts
 +++ b/apps/server/src/provider/AntigravityProvider.ts
-@@ -4,6 +4,8 @@ import {
-   ANTIGRAVITY_DEFAULT_MODEL,
-   ProviderDriverKind,
-   type AntigravitySettings,
+@@ -1,6 +1,10 @@
+ import { ANTIGRAVITY_BUILTIN_SKILL_SCOPE } from "./Drivers/AntigravitySkills.ts";
+ import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
+-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
++import {
++  ANTIGRAVITY_DEFAULT_MODEL,
 +  type ProviderOptionChoice,
 +  type ProviderOptionDescriptor,
-   type ProviderSetupError,
-   type RuntimeMode,
-   type ServerProvider,
-@@ -44,6 +46,7 @@ import {
++} from "@t3tools/contracts/model";
+ import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+ import type { ProviderSetupError } from "@t3tools/contracts/providerSetup";
+@@ -44,6 +48,7 @@ import {
  import {
    buildServerProvider,
    isCommandMissingCause,
@@ -1267,7 +1261,7 @@ index f9162eca94..69a4717dea 100644
    type ServerProviderDraft,
  } from "@t3tools/provider-core/server/snapshotProbe";
  import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
-@@ -52,7 +55,13 @@ import {
+@@ -52,7 +57,13 @@ import {
    withUsageAccess,
  } from "@t3tools/provider-core/server/usageLimits";
  
@@ -1282,7 +1276,7 @@ index f9162eca94..69a4717dea 100644
  
  const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
  const MAX_WORKSPACE_SNAPSHOTS = 32;
-@@ -121,12 +130,102 @@ function sessionModelSlug(setup: SessionSetupResult): string | undefined {
+@@ -121,12 +132,102 @@ function sessionModelSlug(setup: SessionSetupResult): string | undefined {
    return config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
  }
  
@@ -1385,7 +1379,7 @@ index f9162eca94..69a4717dea 100644
      readonly supportsAudioInput?: boolean;
    },
  ): ReadonlyArray<ServerProviderModel> {
-@@ -157,7 +256,7 @@ export function buildAntigravityModelsFromSession(
+@@ -157,7 +258,7 @@ export function buildAntigravityModelsFromSession(
    const seen = new Set<string>();
    // The agent can list two IDs under one name; label the later ones so the picker tells them apart.
    const names = new Set<string>();
@@ -1394,7 +1388,7 @@ index f9162eca94..69a4717dea 100644
      if (!entry.value.trim() || seen.has(entry.value)) return [];
      seen.add(entry.value);
      const baseName = entry.name.trim() ? entry.name : entry.value;
-@@ -182,6 +281,40 @@ export function buildAntigravityModelsFromSession(
+@@ -182,6 +283,40 @@ export function buildAntigravityModelsFromSession(
        },
      ];
    });
@@ -1435,7 +1429,7 @@ index f9162eca94..69a4717dea 100644
  }
  
  function nativeCommands(
-@@ -372,7 +505,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -372,7 +507,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
  
    // The quota read can take 30 seconds, so it never blocks readiness or a session start.
    // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
@@ -1444,7 +1438,7 @@ index f9162eca94..69a4717dea 100644
    const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
    const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
    const scope = yield* Effect.scope;
-@@ -390,6 +523,33 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -390,6 +525,33 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
    // Session starts whose account change has not yet published its cleared limits. A read that
    // fails before then would keep the previous account's windows, so reads wait for it.
    let pendingAccountClears = 0;
@@ -1478,7 +1472,7 @@ index f9162eca94..69a4717dea 100644
    const refreshUsage = Effect.fn("AntigravityProvider.refreshUsage")(function* (throttled = false) {
      if (!options.probeUsage) return;
      if (!(yield* usageAccess)) return yield* denyUsage;
-@@ -407,41 +567,64 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -407,41 +569,64 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
        usageRead,
        withUsageAccess(usageAccess, options.probeUsage).pipe(
          Effect.flatMap((result: AntigravityUsageResult) =>
@@ -1572,7 +1566,7 @@ index f9162eca94..69a4717dea 100644
    const resetUsage = Effect.gen(function* () {
      lastUsageReadAt = undefined;
      yield* FiberHandle.clear(usageRead);
-@@ -659,6 +842,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -659,6 +844,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
            models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
              defaultModel: defaultModelSlug,
              authoritative,
@@ -1580,7 +1574,7 @@ index f9162eca94..69a4717dea 100644
              supportsAudioInput,
            }),
            supportedRuntimeModes,
-@@ -727,6 +911,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -727,6 +913,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
        const models = buildAntigravityModelsFromSession({ configOptions }, thinkingLevels, {
          defaultModel: defaultModelSlug,
          authoritative,
@@ -1588,7 +1582,7 @@ index f9162eca94..69a4717dea 100644
          supportsAudioInput: state.supportsAudioInput,
        });
        if (Equal.equals(state.draft.models, models)) return Option.none();
-@@ -858,7 +1043,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
+@@ -858,7 +1045,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
        }: { readonly fresh?: boolean } = {}) {
          if (!settings.enabled || !options.probeUsage || usesCredentials) return;
          if (!(yield* usageAccess)) return yield* denyUsage;
@@ -1598,7 +1592,7 @@ index f9162eca94..69a4717dea 100644
          const { draft } = yield* SubscriptionRef.get(metadata);
          if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
 diff --git a/apps/server/src/provider/ClaudeTurnTokenUsage.ts b/apps/server/src/provider/ClaudeTurnTokenUsage.ts
-index c860e23e5c..e467ec1311 100644
+index f1c670d408..12cae978a2 100644
 --- a/apps/server/src/provider/ClaudeTurnTokenUsage.ts
 +++ b/apps/server/src/provider/ClaudeTurnTokenUsage.ts
 @@ -21,6 +21,10 @@ function addKnownCount(finalCount: unknown, earlierCounts: ReadonlyArray<unknown
@@ -1643,10 +1637,10 @@ index c860e23e5c..e467ec1311 100644
        ? { reasoningTokens: Math.min(rawOutputTokens, thinkingTokens) }
        : {}),
 diff --git a/apps/server/src/provider/Drivers/AntigravityDriver.ts b/apps/server/src/provider/Drivers/AntigravityDriver.ts
-index 5c22daeb81..61b4b7e710 100644
+index 29c227776c..d9ac71478e 100644
 --- a/apps/server/src/provider/Drivers/AntigravityDriver.ts
 +++ b/apps/server/src/provider/Drivers/AntigravityDriver.ts
-@@ -20,6 +20,7 @@ import {
+@@ -17,6 +17,7 @@ import {
  } from "@t3tools/provider-core/server/maintenanceResolver";
  import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
  import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -1654,27 +1648,19 @@ index 5c22daeb81..61b4b7e710 100644
  import * as HostProcess from "@t3tools/shared/HostProcess";
  import {
    NodeRuntimeUnavailableError,
-@@ -1229,6 +1230,7 @@ export const AntigravityDriver: ProviderDriver<
-           makeRuntime,
+@@ -1237,6 +1238,7 @@ export const AntigravityDriver: ProviderDriver<
            withProcess: authFlow.withProcess,
            defaultModel,
+           models: Effect.map(provider.snapshot.getSnapshot, (snapshot) => snapshot.models),
 +          customModels: readCustomModelEntries(settings.customModels).map((entry) => entry.slug),
            supportsNativeGoals,
            profileDirectory,
            onSessionStarted: (started, cwd, session) =>
 diff --git a/apps/server/src/provider/ProviderRegistry.test.ts b/apps/server/src/provider/ProviderRegistry.test.ts
-index 8d50ee03f5..48d39f456b 100644
+index a7e3e8bf2a..9ee4dd6840 100644
 --- a/apps/server/src/provider/ProviderRegistry.test.ts
 +++ b/apps/server/src/provider/ProviderRegistry.test.ts
-@@ -22,6 +22,7 @@ import * as Schema from "effect/Schema";
- import * as Scope from "effect/Scope";
- import * as Sink from "effect/Sink";
- import * as Stream from "effect/Stream";
-+import * as TestClock from "effect/testing/TestClock";
- import {
-   EnvironmentId,
-   ClaudeSettings,
-@@ -2222,6 +2223,10 @@ it.layer(
+@@ -2256,6 +2256,10 @@ it.layer(
            yield* registry.refreshUsageLimits(second.instance.instanceId, { fresh: true });
            assert.deepStrictEqual(yield* first.takeUsageReads, [true]);
            assert.deepStrictEqual(yield* second.takeUsageReads, [false, true, true]);
@@ -1685,7 +1671,7 @@ index 8d50ee03f5..48d39f456b 100644
  
            yield* first.takeMaintenanceReads;
            yield* Ref.set(updateEvents, []);
-@@ -2373,20 +2378,26 @@ it.layer(
+@@ -2417,20 +2421,26 @@ it.layer(
          return yield* effect(shell);
        }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
  
@@ -1727,18 +1713,18 @@ index 8d50ee03f5..48d39f456b 100644
          const env: NodeJS.ProcessEnv = { PATH: host.path, SHELL: shell };
          return Effect.gen(function* () {
 diff --git a/apps/server/src/provider/ProviderRegistry.ts b/apps/server/src/provider/ProviderRegistry.ts
-index 228c19f7d4..447c756b71 100644
+index 7c7ab1fef3..20d22bcd28 100644
 --- a/apps/server/src/provider/ProviderRegistry.ts
 +++ b/apps/server/src/provider/ProviderRegistry.ts
-@@ -11,6 +11,7 @@ import {
- } from "@t3tools/contracts";
+@@ -13,6 +13,7 @@ import {
+ } from "@t3tools/contracts/server";
  import type { ProviderDriverError } from "./Errors.ts";
  import * as Cause from "effect/Cause";
 +import * as Clock from "effect/Clock";
  import * as Context from "effect/Context";
  import * as DateTime from "effect/DateTime";
  import * as Duration from "effect/Duration";
-@@ -35,6 +36,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
+@@ -38,6 +39,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
  import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
  import { usageProbeTime } from "@t3tools/provider-core/server/usageLimits";
  import * as ModelManifest from "./ModelManifest.ts";
@@ -1746,7 +1732,7 @@ index 228c19f7d4..447c756b71 100644
  import { applyProviderCompatibility } from "./providerCompatibility.ts";
  import * as ServerConfig from "../config.ts";
  import * as ServerSettings from "../serverSettings.ts";
-@@ -146,11 +148,12 @@ export class ProviderRegistry extends Context.Service<
+@@ -152,11 +154,12 @@ export class ProviderRegistry extends Context.Service<
  
      /**
       * Refresh usage limits without login-shell PATH, maintenance, or full health probes.
@@ -1761,7 +1747,7 @@ index 228c19f7d4..447c756b71 100644
      ) => Effect.Effect<void>;
  
      readonly getProviderMaintenanceCapabilitiesForInstance: (
-@@ -1638,15 +1641,47 @@ export const layer = Layer.effect(
+@@ -1690,15 +1693,47 @@ export const layer = Layer.effect(
        }
      });
  
@@ -1794,11 +1780,11 @@ index 228c19f7d4..447c756b71 100644
 +      }
        const result = yield* instance.snapshot
          .refreshUsage({ fresh })
-         .pipe(Effect.andThen(providerSource.getSnapshot), Effect.exit);
+         .pipe(Effect.andThen(readInstanceSnapshot(instance)), Effect.exit);
 +      // A failed read keeps the last good limits or marks them unavailable. A cancelled one says
 +      // nothing about the provider.
 +      if (!(Exit.isFailure(result) && Cause.hasInterruptsOnly(result.cause))) {
-+        const limits = Exit.isSuccess(result) ? result.value.usageLimits : undefined;
++        const limits = Exit.isSuccess(result) ? result.value.provider.usageLimits : undefined;
 +        const succeeded =
 +          limits !== undefined &&
 +          limits.unavailable === undefined &&
@@ -1809,7 +1795,7 @@ index 228c19f7d4..447c756b71 100644
        if (!(yield* isCurrentInstance(instance))) return;
        if (Exit.isFailure(result)) {
          if (Cause.hasInterruptsOnly(result.cause)) return yield* Effect.interrupt;
-@@ -1716,7 +1751,7 @@ export const layer = Layer.effect(
+@@ -1769,7 +1804,7 @@ export const layer = Layer.effect(
  
      const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
        instanceId?: ProviderInstanceId,
@@ -1818,7 +1804,7 @@ index 228c19f7d4..447c756b71 100644
      ) {
        const fresh = options?.fresh === true;
        // A user's refresh does not join an automatic one, which may skip a recent read.
-@@ -1734,7 +1769,7 @@ export const layer = Layer.effect(
+@@ -1787,7 +1822,7 @@ export const layer = Layer.effect(
          return;
        }
        const instance = live.get(instanceId);
@@ -1828,12 +1814,12 @@ index 228c19f7d4..447c756b71 100644
  
      return {
 diff --git a/apps/server/src/provider/acp/AntigravityAcpSupport.test.ts b/apps/server/src/provider/acp/AntigravityAcpSupport.test.ts
-index cd2a8f6abc..b30067aa32 100644
+index 6e1c134324..5f978e93bf 100644
 --- a/apps/server/src/provider/acp/AntigravityAcpSupport.test.ts
 +++ b/apps/server/src/provider/acp/AntigravityAcpSupport.test.ts
-@@ -335,6 +335,100 @@ describe("applyAntigravityAcpModelSelection", () => {
-         expect(selections).toEqual([]);
-       }),
+@@ -355,6 +355,100 @@ describe("applyAntigravityAcpModelSelection", () => {
+       expect(selections).toEqual(["model=gemini-removed (unlisted)"]);
+     }),
    );
 +
 +  it.effect("accepts exact model IDs from grouped native options", () =>
@@ -1933,19 +1919,27 @@ index cd2a8f6abc..b30067aa32 100644
  
  const imageAttachment = {
 diff --git a/apps/server/src/provider/acp/AntigravityAcpSupport.ts b/apps/server/src/provider/acp/AntigravityAcpSupport.ts
-index 4f8f18cea1..72a8f70d39 100644
+index f76284391f..3fa4b53710 100644
 --- a/apps/server/src/provider/acp/AntigravityAcpSupport.ts
 +++ b/apps/server/src/provider/acp/AntigravityAcpSupport.ts
-@@ -3,6 +3,7 @@ import {
-   type AntigravityAuthMethod,
+@@ -2,10 +2,14 @@ import {
    PROVIDER_SEND_TURN_MAX_FILE_BYTES,
    PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+ } from "@t3tools/contracts/chatAttachment";
+-import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
++import {
++  ANTIGRAVITY_DEFAULT_MODEL,
 +  type ProviderOptionSelection,
-   type ProviderSendTurnInput,
-   type RuntimeMode,
- } from "@t3tools/contracts";
-@@ -326,6 +327,55 @@ function resolveAntigravityModel(input: {
-   );
++} from "@t3tools/contracts/model";
+ import type { ProviderSendTurnInput } from "@t3tools/contracts/provider";
+ import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+ import type { AntigravityAuthMethod } from "@t3tools/contracts/settings";
++import * as SecureRandom from "effect/crypto/SecureRandom";
+ import { directoryCandidateNames } from "@t3tools/shared/directoryEntries";
+ import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+@@ -324,6 +328,55 @@ function resolveAntigravityModel(input: {
+     : legacyAntigravityFamily(listed, input.defaultModel);
  }
  
 +export const ANTIGRAVITY_ORCHESTRATOR_MODEL_OPTION_ID = "orchestrator_model";
@@ -2000,7 +1994,7 @@ index 4f8f18cea1..72a8f70d39 100644
  /** Never replace a saved selection with the default returned by a cold resume. */
  export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpModelSelection")(
    function* <E>(input: {
-@@ -335,19 +385,37 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
+@@ -333,18 +386,36 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
      >;
      readonly model: string | null | undefined;
      readonly defaultModel?: string | undefined;
@@ -2033,32 +2027,17 @@ index 4f8f18cea1..72a8f70d39 100644
 +                : undefined,
 +            options,
 +          });
-     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-     if (resolved === undefined || (!explicit && resolved === current)) return current;
+     if (resolved === undefined) return current;
 -    const listed = antigravityModelOptions(configOptions).map((option) => option.value);
 +    const listed = options.map((option) => option.value);
-     const legacyFamily = listed.includes(resolved)
-       ? undefined
-       : legacyAntigravityFamily(listed, resolved);
-@@ -357,6 +425,13 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
-         .pipe(Effect.mapError(input.mapError));
-       return legacyFamily;
-     }
-+    const isCustomModel = input.customModels?.includes(resolved) === true;
-+    if (isCustomModel && !listed.includes(resolved)) {
-+      yield* input.runtime
-+        .setConfigOption("model", resolved, { allowUnlistedValue: true })
-+        .pipe(Effect.mapError(input.mapError));
-+      return resolved;
-+    }
-     if (!listed.includes(resolved)) {
-       return yield* Effect.fail(
-         input.mapError(
+     const unlisted = !listed.includes(resolved);
+     yield* input.runtime
+       .setConfigOption("model", resolved, {
 diff --git a/apps/server/src/provider/antigravityUsageLimits.ts b/apps/server/src/provider/antigravityUsageLimits.ts
-index 5f5df47fc2..b9b9ea4b65 100644
+index d50ed9cded..2d358c03a8 100644
 --- a/apps/server/src/provider/antigravityUsageLimits.ts
 +++ b/apps/server/src/provider/antigravityUsageLimits.ts
-@@ -104,9 +104,10 @@ function antigravityUsageOutputToLimits(
+@@ -129,9 +129,10 @@ function antigravityUsageOutputToLimits(
              ? "Claude and GPT"
              : "Antigravity");
        const reset = DateTime.make(bucket.reset_time ?? "");
@@ -2072,12 +2051,12 @@ index 5f5df47fc2..b9b9ea4b65 100644
            : undefined;
        windows.push({
 diff --git a/apps/server/src/provider/model-manifest.json b/apps/server/src/provider/model-manifest.json
-index 0744f25b7c..da9170a3e9 100644
+index 255c9a1855..e056663eda 100644
 --- a/apps/server/src/provider/model-manifest.json
 +++ b/apps/server/src/provider/model-manifest.json
 @@ -133,8 +133,15 @@
      ],
-     "claudeAgent": ["claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+     "claudeAgent": ["claude-fable-5-2", "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"],
      "antigravity": [
 +      "gemini-4-neon",
        "gemini-4-carbon",
@@ -2171,18 +2150,18 @@ index 0000000000..bfc6b86c28
 +  };
 +}
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index db50e19f32..9f40a8a899 100644
+index cd17c37a8d..5c68004040 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
-@@ -260,6 +260,7 @@ import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAcco
- import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
+@@ -266,6 +266,7 @@ import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsag
  import * as UsageService from "./usage/UsageService.ts";
+ import * as WrappedService from "./wrapped/WrappedService.ts";
  import * as CodexUsageHistory from "./usage/CodexUsageHistory.ts";
 +import * as WorkUsage from "./usage/WorkUsage.ts";
  import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
  import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
  import * as WorkflowForge from "./workflows/WorkflowForge.ts";
-@@ -267,6 +268,8 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+@@ -273,6 +274,8 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
  import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
  import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
  import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
@@ -2191,7 +2170,7 @@ index db50e19f32..9f40a8a899 100644
  import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
  import { OrchestratorV2 } from "./orchestration-v2/Orchestrator.ts";
  import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
-@@ -359,7 +362,7 @@ const layerBackground = BackgroundPolicy.layer.pipe(
+@@ -364,7 +367,7 @@ const layerBackground = BackgroundPolicy.layer.pipe(
    Layer.provideMerge(layerServerSettings),
  );
  
@@ -2200,7 +2179,7 @@ index db50e19f32..9f40a8a899 100644
    Layer.provide(
      Layer.mergeAll(
        AntigravityUsage.layer,
-@@ -371,6 +374,8 @@ const layerUsage = UsageService.layer.pipe(
+@@ -376,6 +379,8 @@ const layerUsage = UsageService.layer.pipe(
    Layer.provide(layerServerSettings),
  );
  
@@ -2209,7 +2188,7 @@ index db50e19f32..9f40a8a899 100644
  const layerResourceDiagnostics = Layer.mergeAll(
    HostResources.layer.pipe(Layer.provide(layerNativeTelemetry)),
    layerResourceTelemetry,
-@@ -744,6 +749,14 @@ const layerBackgroundCompactionWorker = Layer.effectDiscard(
+@@ -752,6 +757,14 @@ const layerBackgroundCompactionWorker = Layer.effectDiscard(
    }),
  ).pipe(Layer.provide(ProjectionStoreV2.layer));
  
@@ -2224,23 +2203,23 @@ index db50e19f32..9f40a8a899 100644
  const layerThreadPullRequestWorker = Layer.effectDiscard(
    ThreadPullRequestService.make.pipe(Effect.flatMap((service) => service.start())),
  ).pipe(Layer.provide(layerPullRequestService));
-@@ -800,6 +813,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-   HeldHooksWaker.layer,
+@@ -809,6 +822,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+   HostTimeZone.layer,
    layerThreadSettlementWorker,
    layerIdleCompactionWorker,
 +  layerAutoGuardWorker,
 +  layerUsageSyncWorker,
-   StorageCleanup.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
-   DatabaseStorage.layer.pipe(
-     Layer.provide(ProjectionMaintenance.layer),
+   StorageCleanup.layer.pipe(
+     Layer.provide(
+       Layer.mergeAll(
 diff --git a/apps/server/src/usage/UsageService.ts b/apps/server/src/usage/UsageService.ts
-index dea4648451..b7f975fc3c 100644
+index 1d5ec42eab..f103875675 100644
 --- a/apps/server/src/usage/UsageService.ts
 +++ b/apps/server/src/usage/UsageService.ts
-@@ -331,9 +331,18 @@ export class UsageService extends Context.Service<
-   {
+@@ -348,9 +348,18 @@ export class UsageService extends Context.Service<
      readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
      readonly refreshRates: Effect.Effect<UsagePricing>;
+     readonly readRates: Effect.Effect<RateTable | null>;
 +    /** The rate table and the user's price overrides, for pricing usage read elsewhere. */
 +    readonly readPriceTables: Effect.Effect<UsagePriceTables, UsageReadError>;
    }
@@ -2256,7 +2235,7 @@ index dea4648451..b7f975fc3c 100644
  export const make = Effect.gen(function* () {
    const serviceScope = yield* Effect.scope;
    const fileSystem = yield* FileSystem.FileSystem;
-@@ -731,6 +740,17 @@ export const make = Effect.gen(function* () {
+@@ -805,6 +814,17 @@ export const make = Effect.gen(function* () {
      ),
    );
  
@@ -2274,12 +2253,12 @@ index dea4648451..b7f975fc3c 100644
    // Only enabled instances, and only those the user allowed; the rest are never read.
    const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
      driver: ProviderDriver<Config, unknown, unknown>,
-@@ -2668,7 +2688,7 @@ export const make = Effect.gen(function* () {
+@@ -2835,7 +2855,7 @@ export const make = Effect.gen(function* () {
      return summary;
    });
  
--  return { readSummary, refreshRates, awaitPersisted } as const;
-+  return { readSummary, refreshRates, readPriceTables, awaitPersisted } as const;
+-  return { readSummary, refreshRates, readRates, awaitPersisted } as const;
++  return { readSummary, refreshRates, readRates, readPriceTables, awaitPersisted } as const;
  });
  
  const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -2854,10 +2833,10 @@ index 0000000000..de33cb7b86
 +
 +export const layer = Layer.effect(WorkUsage, make);
 diff --git a/apps/server/src/workflows/WorkflowAgentThreads.ts b/apps/server/src/workflows/WorkflowAgentThreads.ts
-index 2cb472cbc7..d7935bd29e 100644
+index 6d79e3b140..66a2367c9b 100644
 --- a/apps/server/src/workflows/WorkflowAgentThreads.ts
 +++ b/apps/server/src/workflows/WorkflowAgentThreads.ts
-@@ -323,6 +323,20 @@ const make = Effect.gen(function* () {
+@@ -314,6 +314,20 @@ const make = Effect.gen(function* () {
          if (run.status !== "completed") {
            // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
            const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
@@ -2879,12 +2858,12 @@ index 2cb472cbc7..d7935bd29e 100644
              .getThreadRecords(threadId, ["turnItems"], {
                turnItemRunId: run.id,
 diff --git a/apps/server/src/workflows/WorkflowAgents.ts b/apps/server/src/workflows/WorkflowAgents.ts
-index fde80f2fc5..9fbdc42445 100644
+index 17933cf664..bf4dbd3f2d 100644
 --- a/apps/server/src/workflows/WorkflowAgents.ts
 +++ b/apps/server/src/workflows/WorkflowAgents.ts
-@@ -55,6 +55,8 @@ export const AgentResult = Schema.Struct({
+@@ -56,6 +56,8 @@ export const AgentResult = Schema.Struct({
     */
-   ending: Schema.Literals(["completed", "failed", "stopped"]),
+   ending: Schema.Literals(["completed", "failed", "stopped", "unreadable"]),
    detail: Schema.String,
 +  /** The turn failed because its account reached a usage limit. */
 +  limited: Schema.optional(Schema.Boolean),
@@ -2892,7 +2871,7 @@ index fde80f2fc5..9fbdc42445 100644
    /** What the agent submitted against the output schema, when it did. */
    output: Schema.optional(Schema.Json),
 diff --git a/apps/server/src/workflows/WorkflowRuntime.ts b/apps/server/src/workflows/WorkflowRuntime.ts
-index 6dfec2e67f..3258efd96a 100644
+index 29553189df..8db202a8cf 100644
 --- a/apps/server/src/workflows/WorkflowRuntime.ts
 +++ b/apps/server/src/workflows/WorkflowRuntime.ts
 @@ -34,6 +34,8 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -3730,10 +3709,10 @@ index 0000000000..95de3e729a
 +  return host;
 +});
 diff --git a/apps/server/src/workflows/workflowAgent.ts b/apps/server/src/workflows/workflowAgent.ts
-index 5d6d43848e..ffd003e58e 100644
+index 7d3aa32693..05000039ff 100644
 --- a/apps/server/src/workflows/workflowAgent.ts
 +++ b/apps/server/src/workflows/workflowAgent.ts
-@@ -62,11 +62,19 @@ export interface AgentOptions<A, I> extends AgentLaunch {
+@@ -64,11 +64,19 @@ export interface AgentOptions<A, I> extends AgentLaunch {
     * that ends without the result is asked at once.
     */
    readonly quiet?: Duration.Input;
@@ -3755,7 +3734,7 @@ index 5d6d43848e..ffd003e58e 100644
  
  const AGENT_OPTIONS = [
    "brief",
-@@ -78,6 +86,7 @@ const AGENT_OPTIONS = [
+@@ -80,6 +88,7 @@ const AGENT_OPTIONS = [
    "issue",
    "timeout",
    "quiet",
@@ -3763,27 +3742,13 @@ index 5d6d43848e..ffd003e58e 100644
    "title",
    "workspace",
    "runtimeMode",
-@@ -379,11 +388,13 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
-     let problem = turn.failed === undefined ? "" : `the agent could not be started: ${turn.failed}`;
-     let stopped = false;
-     let died = false;
-+    let limited = false;
-     for (let correction = 0; turn.failed === undefined; correction++) {
-       const result = yield* ended(turn, startedAt, round, correction);
-       if (result.ending !== "completed") {
-         stopped = result.ending === "stopped";
-         died = result.ending === "failed";
-+        limited = result.limited === true;
-         problem = `the agent's turn was ${stopped ? "stopped" : "cut short"}: ${result.detail}`;
-         break;
-       }
-@@ -448,9 +459,11 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
+@@ -464,9 +473,11 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
      }
      // A turn that died is not the job's fault the first time: once more, on a thread of its own,
      // or on the same thread for a step that continues one, since only that thread has its project.
 -    // Anything else is not tried again behind a person's back: one they stopped, one that never
--    // started, or one that did its work and would not give its result, which may have acted.
--    if (round % 2 === 0 && died && !lingers) continue;
+-    // started, one a usage limit ended, or one that did its work and would not give its result.
+-    if (round % 2 === 0 && died && !lingers && !limited) continue;
 +    // Not for one a person stopped, one that never started, one that acted but gave no result,
 +    // or one whose account is at its limit and would only fail again.
 +    if (round % 2 === 0 && died && !limited && !lingers && options.retryOnFailure !== false) {
@@ -3792,7 +3757,7 @@ index 5d6d43848e..ffd003e58e 100644
      if (onFailure === "return") {
        yield* journaled(
          run,
-@@ -465,6 +478,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
+@@ -481,6 +492,7 @@ const attempt = Effect.fn("workflow.agent")(function* <A, I>(
        return {
          outcome: "failed",
          reason: problem,
@@ -3801,34 +3766,34 @@ index 5d6d43848e..ffd003e58e 100644
        };
      }
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 065ca742f3..8d10855881 100644
+index 0996a9e92b..42e9375f0c 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
-@@ -142,6 +142,7 @@ import {
-   type PullRequestRef,
-   WS_METHODS,
-   WsRpcGroup,
-+  BREW_ORCHESTRATOR_WORKFLOW,
- } from "@t3tools/contracts";
+@@ -117,6 +117,7 @@ import {
+   serverProviderDeltas,
+   usageLimitSourceCheckStamps,
+ } from "@t3tools/contracts/server";
++import { BREW_ORCHESTRATOR_WORKFLOW } from "@t3tools/contracts/brewOrchestrator";
  import {
-   HttpRouter,
-@@ -311,6 +312,7 @@ import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
- import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
+   CLIENT_LABS_SETTING_KEYS,
+   SERVER_SETTINGS_DEFAULTS_DIGEST,
+@@ -339,6 +340,7 @@ import { commandFeatureUsage, featureUsage } from "./telemetry/FeatureUsage.ts";
  import type { TelemetryOwner } from "./telemetry/Identify.ts";
  import * as UsageService from "./usage/UsageService.ts";
+ import * as WrappedService from "./wrapped/WrappedService.ts";
 +import * as WorkUsage from "./usage/WorkUsage.ts";
  import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
  import * as TriageService from "./triage/TriageService.ts";
  import * as PullRequestService from "./pullRequest/PullRequestService.ts";
-@@ -3406,6 +3408,7 @@ const layerWsRpc = (
-                 Effect.orElseSucceed(() => null),
+@@ -3491,6 +3493,7 @@ const layerWsRpc = (
                );
          const usage = yield* UsageService.UsageService;
+         const wrapped = yield* WrappedService.WrappedService;
 +        const workUsage = yield* WorkUsage.WorkUsage;
          const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
          const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
          const repositoryIdentityResolver =
-@@ -3952,6 +3955,12 @@ const layerWsRpc = (
+@@ -4037,6 +4040,12 @@ const layerWsRpc = (
              ),
            [WS_METHODS.workflowsResume]: (input) =>
              workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError)),
@@ -3841,36 +3806,36 @@ index 065ca742f3..8d10855881 100644
            [WS_METHODS.workflowsCancel]: (input) =>
              workflows
                .cancel(input.runId, input.reason)
-@@ -4366,6 +4375,7 @@ const layerWsRpc = (
+@@ -4453,6 +4462,7 @@ const layerWsRpc = (
            [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
              processResourceMonitor.readHistory(input),
            [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
 +          [WS_METHODS.serverGetWorkUsage]: (input) => workUsage.read(input),
            [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
+           [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
            [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),
-           [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
 diff --git a/apps/server/testkit/story/ThreadCommands.ts b/apps/server/testkit/story/ThreadCommands.ts
-index 261e7d683b..9a01a4f71c 100644
+index abfdd7de38..446e76aa43 100644
 --- a/apps/server/testkit/story/ThreadCommands.ts
 +++ b/apps/server/testkit/story/ThreadCommands.ts
-@@ -112,6 +112,7 @@ interface SendOptions {
+@@ -120,6 +120,7 @@ interface SendOptions {
    readonly freshContext?: boolean;
    readonly scheduledTaskId?: ScheduledTaskId;
    readonly notification?: OrchestrationV2Notification;
 +  readonly keepQueueHeld?: true;
    readonly explicitQueue?: true;
+   readonly outputSchema?: OrchestrationV2Run["outputSchema"];
  }
- 
-@@ -139,6 +140,7 @@ const dispatchMessage = (
+@@ -148,6 +149,7 @@ const dispatchMessage = (
    ...(options.freshContext === undefined ? {} : { freshContext: options.freshContext }),
    ...(options.scheduledTaskId === undefined ? {} : { scheduledTaskId: options.scheduledTaskId }),
    ...(options.notification === undefined ? {} : { notification: options.notification }),
 +  ...(options.keepQueueHeld === undefined ? {} : { keepQueueHeld: options.keepQueueHeld }),
    ...(options.explicitQueue === undefined ? {} : { explicitQueue: options.explicitQueue }),
+   ...(options.outputSchema === undefined ? {} : { outputSchema: options.outputSchema }),
    dispatchMode,
-   createdBy: options.createdBy ?? "user",
 diff --git a/apps/web/index.html b/apps/web/index.html
-index 2326e0f1f3..ff76df9d23 100644
+index 1a4a0e5f78..1c952880ba 100644
 --- a/apps/web/index.html
 +++ b/apps/web/index.html
 @@ -52,6 +52,20 @@
@@ -4131,10 +4096,10 @@ index 0000000000..3591a643f0
 +  };
 +}
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index 186152d21e..8121d24c98 100644
+index 7d073b30d9..1da29c7f9a 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -26,7 +26,7 @@ import { startThreadNotifications } from "./components/ThreadNotificationCoordin
+@@ -29,7 +29,7 @@ import { startThreadNotifications } from "./components/ThreadNotificationCoordin
  import { startGitHubStarPromptSync } from "./components/GitHubStarPrompt";
  import { startAgentOpenedPreviews } from "./components/preview/agentOpenedPreviews";
  import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocation";
@@ -4143,7 +4108,7 @@ index 186152d21e..8121d24c98 100644
  import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
  import { isElectron } from "./env";
  import {
-@@ -152,7 +152,7 @@ function startDocumentTitle(router: AppRouter): void {
+@@ -163,7 +163,7 @@ function startDocumentTitle(router: AppRouter): void {
    let onGuestPage = readOnGuestPage();
    const write = async () => {
      if (!isClientSettingsHydrated() || getClientSettings().broadcastMode) {
@@ -4152,7 +4117,7 @@ index 186152d21e..8121d24c98 100644
        return;
      }
      const m = await getMessages();
-@@ -172,8 +172,8 @@ function startDocumentTitle(router: AppRouter): void {
+@@ -183,8 +183,8 @@ function startDocumentTitle(router: AppRouter): void {
            );
      const title = resolveWindowTitle({
        appDisplayName: resolveServerBackedAppDisplayName({
@@ -4164,7 +4129,7 @@ index 186152d21e..8121d24c98 100644
          primaryServerVersion:
            appAtomRegistry.get(primaryServerConfigAtom)?.environment.serverVersion ?? null,
 diff --git a/apps/web/src/branding.ts b/apps/web/src/branding.ts
-index bf5b76f0dd..cfee31019a 100644
+index 2857c743ab..b5d112fc98 100644
 --- a/apps/web/src/branding.ts
 +++ b/apps/web/src/branding.ts
 @@ -29,6 +29,12 @@ export const APP_STAGE_LABEL =
@@ -4306,10 +4271,10 @@ index 0000000000..c9a54b21c7
 +  });
 +}
 diff --git a/apps/web/src/commandPaletteBus.ts b/apps/web/src/commandPaletteBus.ts
-index 7032c1a7ad..43a190080f 100644
+index c4057ed316..7e3be8d603 100644
 --- a/apps/web/src/commandPaletteBus.ts
 +++ b/apps/web/src/commandPaletteBus.ts
-@@ -13,7 +13,7 @@ export interface CommandPaletteLinkedThreads {
+@@ -14,7 +14,7 @@ export interface CommandPaletteLinkedThreads {
  }
  
  export interface CommandPaletteOpenDetail {
@@ -4318,7 +4283,7 @@ index 7032c1a7ad..43a190080f 100644
    /** With add-project: the draft the new project is picked for. */
    readonly draftId?: DraftId | null;
    readonly query?: string;
-@@ -24,7 +24,9 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void
+@@ -25,7 +25,9 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void
    // With no palette on screen (e.g. /pair) the request is dropped; kept in the
    // store, it would pop a stale palette once the app shell mounts.
    if (!isCommandPaletteMounted()) return;
@@ -4383,10 +4348,10 @@ index 0000000000..a2164238bc
 +  );
 +}
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index b44df176c3..93fd902fd8 100644
+index c2dc3f3c38..a6153740d2 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -279,10 +279,27 @@ import {
+@@ -293,10 +293,27 @@ import {
    useClientSettings,
    useClientSettingsHydrated,
    useEnvironmentSettings,
@@ -4406,7 +4371,7 @@ index b44df176c3..93fd902fd8 100644
 +} from "@t3tools/shared/autoGuard";
 +import type { ThreadTelemetryBarModel } from "./chat/ThreadTelemetryBar";
 +import { useThreadJumpGuard } from "./chat/threadJumpGuard";
- import { useDeadlinePassed, useNowAfterDeadlines } from "../hooks/useDeadline";
+ import { useDeadlinePassed, useNowAfter, useNowAfterDeadlines } from "../hooks/useDeadline";
  import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
  import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 +import { deriveRecoveryReason } from "@t3tools/shared/recoveryPacket";
@@ -4414,10 +4379,10 @@ index b44df176c3..93fd902fd8 100644
  import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
  import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
  import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
-@@ -1880,6 +1897,13 @@ export default function ChatView(props: ChatViewProps) {
-     serverProjection,
-     serverThreadShell,
-   );
+@@ -1862,6 +1879,13 @@ export default function ChatView(props: ChatViewProps) {
+   const backgroundWorkTurnItems =
+     useQuietThreadProjection(pendingBackgroundTasks.length > 0 ? routeThreadDetailRef : null)
+       ?.projection.turnItems ?? EMPTY_TURN_ITEMS;
 +  const readThreadJumpHold = useThreadJumpGuard({
 +    threadKey: activeThreadKey,
 +    turnRunning: phase === "running" || phase === "connecting",
@@ -4428,7 +4393,7 @@ index b44df176c3..93fd902fd8 100644
    const activeWorkStartedAt =
      deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
      runlessWorkStartedAt;
-@@ -3575,6 +3599,126 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3615,6 +3639,126 @@ export default function ChatView(props: ChatViewProps) {
      void sendStandaloneCommand("/compact", gt`Failed to compact context.`);
    };
  
@@ -4555,7 +4520,7 @@ index b44df176c3..93fd902fd8 100644
    const {
      getModelDisabledReason,
      handleRuntimeModeChangeStable,
-@@ -3622,6 +3766,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3662,6 +3806,7 @@ export default function ChatView(props: ChatViewProps) {
      setThreadError,
    });
    const { onSend, captureDetachedSend } = useComposerSend({
@@ -4563,7 +4528,7 @@ index b44df176c3..93fd902fd8 100644
      environmentId,
      workspaceMissing: missingWorkspace !== null,
      routeThreadKey,
-@@ -4501,6 +4646,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4566,6 +4711,7 @@ export default function ChatView(props: ChatViewProps) {
                                  }
                                  phase={phase}
                                  canSteer={canSteer}
@@ -4571,7 +4536,7 @@ index b44df176c3..93fd902fd8 100644
                                  canInterrupt={canInterruptRunningThread}
                                  isSendBusy={
                                    (isSendBusy && !sendQueuesBehindSetup) ||
-@@ -4538,6 +4684,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4605,6 +4751,7 @@ export default function ChatView(props: ChatViewProps) {
                                      : composerBannerItems
                                  }
                                  resumeCompactionTokens={resumeCompactionTokens}
@@ -4580,10 +4545,10 @@ index b44df176c3..93fd902fd8 100644
                                  onToggleKeepFullHistory={toggleKeepFullHistoryStable}
                                  sideChatAvailable={sideChat.available}
 diff --git a/apps/web/src/components/CommandPalette.logic.test.ts b/apps/web/src/components/CommandPalette.logic.test.ts
-index dcec372e21..75ede64ea8 100644
+index b29632d632..a7c8fe1bfd 100644
 --- a/apps/web/src/components/CommandPalette.logic.test.ts
 +++ b/apps/web/src/components/CommandPalette.logic.test.ts
-@@ -3,6 +3,7 @@ import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools
+@@ -4,6 +4,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
  import type { Thread } from "../types";
  import { makeThreadFixture } from "../test-fixtures";
  import {
@@ -4591,7 +4556,7 @@ index dcec372e21..75ede64ea8 100644
    buildProjectActionItems,
    buildThreadActionItems,
    filterCommandPaletteGroups,
-@@ -385,3 +386,34 @@ describe("command palette search return", () => {
+@@ -415,3 +416,34 @@ describe("command palette search return", () => {
      expect(state.views).toHaveLength(0);
    });
  });
@@ -4627,11 +4592,11 @@ index dcec372e21..75ede64ea8 100644
 +  });
 +});
 diff --git a/apps/web/src/components/CommandPalette.logic.ts b/apps/web/src/components/CommandPalette.logic.ts
-index d4737bd5f6..0fb87f98bd 100644
+index f9132e4cb8..d4dfd992a6 100644
 --- a/apps/web/src/components/CommandPalette.logic.ts
 +++ b/apps/web/src/components/CommandPalette.logic.ts
-@@ -46,6 +46,9 @@ import { formatRelativeTimeLabel } from "../timestampFormat";
- import { type Project, type SidebarThreadSummary, type Thread } from "../types";
+@@ -48,6 +48,9 @@ import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+ import type { Project, SidebarThreadSummary, Thread } from "../types";
  
  export const RECENT_THREAD_LIMIT = 12;
 +
@@ -4640,7 +4605,7 @@ index d4737bd5f6..0fb87f98bd 100644
  export const ITEM_ICON_CLASS = "size-4 text-icon-muted";
  export const ADDON_ICON_CLASS = "size-4";
  
-@@ -91,7 +94,7 @@ export interface WorkspaceFolderPickerTarget {
+@@ -93,7 +96,7 @@ export interface WorkspaceFolderPickerTarget {
  }
  
  export type CommandPaletteOpenIntent =
@@ -4649,7 +4614,7 @@ index d4737bd5f6..0fb87f98bd 100644
    | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
    | {
        readonly kind: "add-project";
-@@ -127,6 +130,7 @@ export type CommandPaletteUiAction =
+@@ -129,6 +132,7 @@ export type CommandPaletteUiAction =
    | { readonly _tag: "OpenNewThreadIn" }
    | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
    | { readonly _tag: "OpenChangeTheme" }
@@ -4657,7 +4622,7 @@ index d4737bd5f6..0fb87f98bd 100644
    | {
        readonly _tag: "OpenChildSearch";
        readonly mode: "files" | "content";
-@@ -194,6 +198,8 @@ export function reduceCommandPaletteUiState(
+@@ -196,6 +200,8 @@ export function reduceCommandPaletteUiState(
        return openWithIntent({ kind: "new-thread-in" });
      case "OpenChangeTheme":
        return openWithIntent({ kind: "change-theme" });
@@ -4666,7 +4631,7 @@ index d4737bd5f6..0fb87f98bd 100644
    }
  }
  
-@@ -722,9 +728,11 @@ export function filterCommandPaletteGroups(
+@@ -731,9 +737,11 @@ export function filterCommandPaletteGroups(
      const limit =
        group.value === "threads-search"
          ? PALETTE_THREAD_LIMIT
@@ -4682,10 +4647,10 @@ index d4737bd5f6..0fb87f98bd 100644
      const exactItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
      const items: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index f673e1e077..c05d51cdb1 100644
+index 176267c239..20b0eca490 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
-@@ -62,6 +62,7 @@ import {
+@@ -61,6 +61,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
  import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
  import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
  import {
@@ -4693,7 +4658,7 @@ index f673e1e077..c05d51cdb1 100644
    AppWindowIcon,
    ArrowLeftIcon,
    BotIcon,
-@@ -234,6 +235,7 @@ import {
+@@ -237,6 +238,7 @@ import {
    filterPinnedBrowseEntries,
    getCommandPaletteInputPlaceholder,
    getCommandPaletteMode,
@@ -4701,7 +4666,7 @@ index f673e1e077..c05d51cdb1 100644
    ITEM_ICON_CLASS,
    RECENT_THREAD_LIMIT,
    createCommandPaletteSearchState,
-@@ -273,6 +275,7 @@ import {
+@@ -276,6 +278,7 @@ import {
    CommandPaletteThreadQueryContext,
    useCommandPaletteThreadItems,
  } from "./CommandPaletteThreadItems";
@@ -4709,7 +4674,7 @@ index f673e1e077..c05d51cdb1 100644
  import { useCommandPaletteSettingsItems } from "./CommandPaletteSettingsItems";
  import { useCommandPaletteThemeItems } from "./CommandPaletteThemeItems";
  import {
-@@ -338,6 +341,12 @@ function openIntentView(
+@@ -340,6 +343,12 @@ function openIntentView(
          addonIcon: <PaletteIcon className={ADDON_ICON_CLASS} />,
          groups: [{ value: "themes", label: resolve(msg("Change theme")), items: [] }],
        };
@@ -4722,7 +4687,7 @@ index f673e1e077..c05d51cdb1 100644
      case "search":
      case "change-workspace-folder":
      case undefined:
-@@ -579,6 +588,7 @@ function OpenCommandPaletteDialog(props: {
+@@ -584,6 +593,7 @@ function OpenCommandPaletteDialog(props: {
    const desktopLocalBootstraps = useDesktopLocalBootstraps();
    const primaryEnvironmentId = usePrimaryEnvironmentId();
    const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
@@ -4730,7 +4695,7 @@ index f673e1e077..c05d51cdb1 100644
    const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
      useHandleNewThread();
    const paletteRouteTarget = useThreadRouteTarget();
-@@ -2212,7 +2222,10 @@ function OpenCommandPaletteDialog(props: {
+@@ -2235,7 +2245,10 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -4742,7 +4707,7 @@ index f673e1e077..c05d51cdb1 100644
    const sourceSelectionViewValue =
      addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
    const activeGroups =
-@@ -2242,7 +2255,9 @@ function OpenCommandPaletteDialog(props: {
+@@ -2265,7 +2278,9 @@ function OpenCommandPaletteDialog(props: {
                  ? changeThemeItem.groups
                  : currentView?.groups[0]?.value === "appearance"
                    ? changeAppearanceItem.groups
@@ -4754,10 +4719,10 @@ index f673e1e077..c05d51cdb1 100644
    const isLinkedThreadSearch =
      linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
 diff --git a/apps/web/src/components/ComposerContextPermissions.tsx b/apps/web/src/components/ComposerContextPermissions.tsx
-index b15da4218f..d77de4c118 100644
+index eb22c7f9e3..9562522ee8 100644
 --- a/apps/web/src/components/ComposerContextPermissions.tsx
 +++ b/apps/web/src/components/ComposerContextPermissions.tsx
-@@ -77,7 +77,7 @@ export function ComposerContextPermissions(props: {
+@@ -79,7 +79,7 @@ export function ComposerContextPermissions(props: {
            </>
          }
        >
@@ -4767,19 +4732,19 @@ index b15da4218f..d77de4c118 100644
        </SharedTooltipTrigger>
        <MenuPopup side="top" align="end" {...composerMenuProps}>
 diff --git a/apps/web/src/components/Icons.tsx b/apps/web/src/components/Icons.tsx
-index 7b60c3fae7..8a0c4f6932 100644
+index 5a36540210..d6418dfc16 100644
 --- a/apps/web/src/components/Icons.tsx
 +++ b/apps/web/src/components/Icons.tsx
-@@ -446,7 +446,7 @@ export const ClaudeAI: Icon = ({ className, ...props }) => (
+@@ -445,7 +445,7 @@ export const ClaudeAI: Icon = ({ className, ...props }) => (
      {...props}
      preserveAspectRatio="xMidYMid"
      viewBox="0 0 256 257"
 -    className={cn("fill-[#d97757]", className)}
 +    className={cn("fill-current", className)}
    >
-     <path d="m50.228 170.321 50.357-28.257.843-2.463-.843-1.361h-2.462l-8.426-.518-28.775-.778-24.952-1.037-24.175-1.296-6.092-1.297L0 125.796l.583-3.759 5.12-3.434 7.324.648 16.202 1.101 24.304 1.685 17.629 1.037 26.118 2.722h4.148l.583-1.685-1.426-1.037-1.101-1.037-25.147-17.045-27.22-18.017-14.258-10.37-7.713-5.25-3.888-4.925-1.685-10.758 7-7.713 9.397.649 2.398.648 9.527 7.323 20.35 15.75L94.817 91.9l3.889 3.24 1.555-1.102.195-.777-1.75-2.917-14.453-26.118-15.425-26.572-6.87-11.018-1.814-6.61c-.648-2.723-1.102-4.991-1.102-7.778l7.972-10.823L71.42 0 82.05 1.426l4.472 3.888 6.61 15.101 10.694 23.786 16.591 32.34 4.861 9.592 2.592 8.879.973 2.722h1.685v-1.556l1.36-18.211 2.528-22.36 2.463-28.776.843-8.1 4.018-9.722 7.971-5.25 6.222 2.981 5.12 7.324-.713 4.73-3.046 19.768-5.962 30.98-3.889 20.739h2.268l2.593-2.593 10.499-13.934 17.628-22.036 7.778-8.749 9.073-9.657 5.833-4.601h11.018l8.1 12.055-3.628 12.443-11.342 14.388-9.398 12.184-13.48 18.147-8.426 14.518.778 1.166 2.01-.194 30.46-6.481 16.462-2.982 19.637-3.37 8.88 4.148.971 4.213-3.5 8.62-20.998 5.184-24.628 4.926-36.682 8.685-.454.324.519.648 16.526 1.555 7.065.389h17.304l32.21 2.398 8.426 5.574 5.055 6.805-.843 5.184-12.962 6.611-17.498-4.148-40.83-9.721-14-3.5h-1.944v1.167l11.666 11.406 21.387 19.314 26.767 24.887 1.36 6.157-3.434 4.86-3.63-.518-23.526-17.693-9.073-7.972-20.545-17.304h-1.36v1.814l4.73 6.935 25.017 37.59 1.296 11.536-1.814 3.76-6.481 2.268-7.13-1.297-14.647-20.544-15.1-23.138-12.185-20.739-1.49.843-7.194 77.448-3.37 3.953-7.778 2.981-6.48-4.925-3.436-7.972 3.435-15.749 4.148-20.544 3.37-16.333 3.046-20.285 1.815-6.74-.13-.454-1.49.194-15.295 20.999-23.267 31.433-18.406 19.702-4.407 1.75-7.648-3.954.713-7.064 4.277-6.286 25.47-32.405 15.36-20.092 9.917-11.6-.065-1.686h-.583L44.07 198.125l-12.055 1.555-5.185-4.86.648-7.972 2.463-2.593 20.35-13.999-.064.065Z" />
+     <path d={CLAUDE_LOGO_PATH} />
    </svg>
-@@ -585,6 +585,12 @@ export const GoogleIcon: Icon = (props) => (
+@@ -584,6 +584,12 @@ export const GoogleIcon: Icon = (props) => (
    </svg>
  );
  
@@ -4793,10 +4758,10 @@ index 7b60c3fae7..8a0c4f6932 100644
  function FilledGlyphIcon({
    shape,
 diff --git a/apps/web/src/components/ThreadChipHoverCard.tsx b/apps/web/src/components/ThreadChipHoverCard.tsx
-index d3bb81a8a8..a0cf64c90e 100644
+index 66ea908976..4bfde0d4ad 100644
 --- a/apps/web/src/components/ThreadChipHoverCard.tsx
 +++ b/apps/web/src/components/ThreadChipHoverCard.tsx
-@@ -90,6 +90,7 @@ export function ThreadChipHoverCard(props: {
+@@ -92,6 +92,7 @@ export function ThreadChipHoverCard(props: {
          <div className="flex min-w-0 items-center gap-2">
            <ProviderInstanceIcon
              driverKind={provider.driver}
@@ -5164,10 +5129,10 @@ index 0000000000..1a3020de89
 +  }, 250);
 +}
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 48e8561496..15a9989754 100644
+index 4f2ecd0084..74dcf3b607 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
-@@ -288,6 +288,9 @@ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDeta
+@@ -301,6 +301,9 @@ import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDeta
  import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
  import { readPromptUltrathink } from "./TraitsPicker";
  import { useApplyThreadModelPick } from "./useApplyThreadModelPick";
@@ -5177,7 +5142,7 @@ index 48e8561496..15a9989754 100644
  import {
    buildAttachmentVideoPreview,
    buildExpandedImagePreview,
-@@ -518,6 +521,8 @@ export interface ChatComposerProps {
+@@ -546,6 +549,8 @@ export interface ChatComposerProps {
    phase: SessionPhase;
    canInterrupt: boolean;
    isSendBusy: boolean;
@@ -5186,7 +5151,7 @@ index 48e8561496..15a9989754 100644
    canResume: boolean;
    isRevertingCheckpoint?: boolean;
    sendDisabledReason: string | null;
-@@ -527,6 +532,8 @@ export interface ChatComposerProps {
+@@ -555,6 +560,8 @@ export interface ChatComposerProps {
    /** The Scroll to end button is showing just above the composer, where the level pill floats. */
    scrollToEndShown?: boolean;
    resumeCompactionTokens: number | null;
@@ -5195,7 +5160,7 @@ index 48e8561496..15a9989754 100644
    keepFullHistory: boolean;
    onToggleKeepFullHistory: () => void;
    onUsageLimitsCommand?: (() => void) | undefined;
-@@ -746,6 +753,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -777,6 +784,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
      phase,
      canInterrupt,
      isSendBusy,
@@ -5203,33 +5168,33 @@ index 48e8561496..15a9989754 100644
      canResume,
      isRevertingCheckpoint = false,
      sendDisabledReason: externalSendDisabledReason,
-@@ -2893,12 +2901,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3048,12 +3056,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        const capturedSendContext =
          capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
        const capturedSubmissionTarget = submissionTarget;
 +      // A turn that had only just ended at the keypress has long ended once the words arrive.
 +      const dictatedIntent =
-+        submissionIntent === "next" && readThreadJumpHold?.() ? "foreground" : submissionIntent;
++        sendIntent === "next" && readThreadJumpHold?.() ? "foreground" : sendIntent;
        submitAfterDictation((transcribedText) => {
          if (composerAttachmentCancelGeneration(queuedOwnerKey) !== cancelGeneration) return;
          const stillLive =
            composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
          if (stillLive) {
--          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+-          submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true });
 +          submitComposerRef.current(dispatchMode, dictatedIntent, { afterDictation: true });
            return;
          }
          if (!capturedDetachedSend || !capturedSendContext) return;
-@@ -2926,7 +2937,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -3081,7 +3092,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            submissionTarget: capturedSubmissionTarget,
            event: undefined,
            onSend: (sendEvent) => {
--            capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
+-            capturedDetachedSend(sendEvent, resolvedDispatchMode, sendIntent, undefined, {
 +            capturedDetachedSend(sendEvent, resolvedDispatchMode, dictatedIntent, undefined, {
                prompt: transcribedText,
                sendContext: {
                  ...capturedSendContext,
-@@ -4087,7 +4098,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4316,7 +4327,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        if (files.length > 0) {
          const draftKey = attachmentTargetKeyRef.current;
          void addComposerAttachments(files, {
@@ -5238,7 +5203,7 @@ index 48e8561496..15a9989754 100644
          }).then((inserted) => {
            if (!appendAtEnd || inserted) return;
            const sameDraft =
-@@ -4116,7 +4127,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -4345,7 +4356,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
        });
        if (imagesBesideText.length > 0) {
          if (appendAtEnd) composerEditorRef.current?.focusAtEnd();
@@ -5247,7 +5212,7 @@ index 48e8561496..15a9989754 100644
        }
      }
      return handledKeys ? { handled: true } : { handled: false, paste };
-@@ -5277,7 +5288,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5517,7 +5528,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                <div
                  data-chat-composer-footer="true"
                  className={cn(
@@ -5256,7 +5221,7 @@ index 48e8561496..15a9989754 100644
                    pendingUserInputs.length > 0 && "pt-2",
                    showMobilePendingAnswerActions &&
                      keys.length === 0 &&
-@@ -5285,7 +5296,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5525,7 +5536,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      "hidden sm:flex",
                  )}
                >
@@ -5265,7 +5230,7 @@ index 48e8561496..15a9989754 100644
                  {keys.length > 0 ? (
                    <Button
                      type="button"
-@@ -5304,13 +5315,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5544,13 +5555,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                    data-chat-composer-primary-actions-compact={
                      isComposerPrimaryActionsCompact ? "true" : "false"
                    }
@@ -5281,7 +5246,7 @@ index 48e8561496..15a9989754 100644
                    >
                      {composerControls}
                    </div>
-@@ -5379,7 +5390,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5619,7 +5630,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                      aria-hidden={restingControlsVisible ? undefined : true}
                      inert={restingControlsVisible ? undefined : true}
                      className={cn(
@@ -5290,7 +5255,7 @@ index 48e8561496..15a9989754 100644
                        !restingControlsVisible && "invisible",
                      )}
                    >
-@@ -5391,6 +5402,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+@@ -5631,6 +5642,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
            </div>
          </div>
        </div>
@@ -5313,10 +5278,10 @@ index 48e8561496..15a9989754 100644
    );
    return (
 diff --git a/apps/web/src/components/chat/ChatHeader.tsx b/apps/web/src/components/chat/ChatHeader.tsx
-index 80eb2b4a99..3b32019c7d 100644
+index 5bbb6fe4c3..dc1da4e252 100644
 --- a/apps/web/src/components/chat/ChatHeader.tsx
 +++ b/apps/web/src/components/chat/ChatHeader.tsx
-@@ -28,6 +28,7 @@ import {
+@@ -27,6 +27,7 @@ import {
  import { flushSync } from "react-dom";
  import { isTrailingDoubleClick } from "../Sidebar.logic";
  import { Badge } from "../ui/badge";
@@ -5324,7 +5289,7 @@ index 80eb2b4a99..3b32019c7d 100644
  import { MiddleTruncate } from "../ui/middle-truncate";
  import { toastManager } from "../ui/toast";
  import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
-@@ -296,7 +297,7 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -323,7 +324,7 @@ export const ChatHeader = memo(function ChatHeader({
        ref={breadcrumbContainerRef}
        className={cn(
          "flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
@@ -5333,7 +5298,7 @@ index 80eb2b4a99..3b32019c7d 100644
        )}
        onContextMenu={handleHeaderContextMenu}
      >
-@@ -455,6 +456,7 @@ export const ChatHeader = memo(function ChatHeader({
+@@ -487,6 +488,7 @@ export const ChatHeader = memo(function ChatHeader({
          </WorkspaceBreadcrumbItem>
        </WorkspaceBreadcrumb>
        {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
@@ -5342,10 +5307,10 @@ index 80eb2b4a99..3b32019c7d 100644
    );
  });
 diff --git a/apps/web/src/components/chat/ComposerCommandMenu.tsx b/apps/web/src/components/chat/ComposerCommandMenu.tsx
-index dd85aaa8eb..c350aa7467 100644
+index 5d4b2f9171..3765711811 100644
 --- a/apps/web/src/components/chat/ComposerCommandMenu.tsx
 +++ b/apps/web/src/components/chat/ComposerCommandMenu.tsx
-@@ -361,6 +361,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
+@@ -376,6 +376,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
        {props.item.type === "model" ? (
          <ProviderInstanceIcon
            driverKind={props.item.driverKind}
@@ -5354,10 +5319,10 @@ index dd85aaa8eb..c350aa7467 100644
            acpRegistryAgentId={props.item.acpRegistryAgentId}
            acpRegistryIconUrl={props.item.acpRegistryIconUrl}
 diff --git a/apps/web/src/components/chat/ComposerFooterControls.tsx b/apps/web/src/components/chat/ComposerFooterControls.tsx
-index 643216ee44..254810e919 100644
+index 190a1e1b06..97f236e5f4 100644
 --- a/apps/web/src/components/chat/ComposerFooterControls.tsx
 +++ b/apps/web/src/components/chat/ComposerFooterControls.tsx
-@@ -71,8 +71,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
+@@ -74,8 +74,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
            <ComposerControlIcon
              icon={RuntimeModeIcon}
              size={size}
@@ -5367,7 +5332,7 @@ index 643216ee44..254810e919 100644
            />
            <span
              data-composer-control-label
-@@ -161,7 +160,7 @@ export function ComposerPermissionsSection(props: {
+@@ -164,7 +163,7 @@ export function ComposerPermissionsSection(props: {
                onPointerLeave={() => setPreviewMode(null)}
                onFocus={() => setPreviewMode(option.mode)}
                onBlur={() => setPreviewMode(null)}
@@ -5377,10 +5342,10 @@ index 643216ee44..254810e919 100644
                <OptionIcon aria-hidden="true" className="size-3.5" />
              </MenuPrimitive.RadioItem>
 diff --git a/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx b/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx
-index a5cdae8c52..b0da425268 100644
+index 333fe517bc..8c07fc6e16 100644
 --- a/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx
 +++ b/apps/web/src/components/chat/ComposerModelEffort.browser.test.tsx
-@@ -128,6 +128,151 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
+@@ -125,6 +125,151 @@ it("draws an agent's reasoning as bars and keeps its mode out of the levels", as
    await expect.element(page.getByRole("menuitemradio")).not.toBeInTheDocument();
  });
  
@@ -5533,10 +5498,10 @@ index a5cdae8c52..b0da425268 100644
    const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
    if (popoutWindow === null) throw new Error("expected pop-out window to open");
 diff --git a/apps/web/src/components/chat/ComposerModelEffort.tsx b/apps/web/src/components/chat/ComposerModelEffort.tsx
-index 8c71d448fb..33da913e8c 100644
+index b6e0bb6ae5..657cf46c61 100644
 --- a/apps/web/src/components/chat/ComposerModelEffort.tsx
 +++ b/apps/web/src/components/chat/ComposerModelEffort.tsx
-@@ -34,6 +34,7 @@ import {
+@@ -36,6 +36,7 @@ import {
    ULTRATHINK_IN_BODY_NOTE,
    useTraitsSelection,
  } from "./TraitsPicker";
@@ -5544,7 +5509,7 @@ index 8c71d448fb..33da913e8c 100644
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  
  type SelectDescriptor = Extract<ProviderOptionDescriptor, { type: "select" }>;
-@@ -138,6 +139,16 @@ export function describeComposerEffort(
+@@ -140,6 +141,16 @@ export function describeComposerEffort(
                modelSelection,
                traits.reportedModelSelection,
              ) ?? (reasoning.id === "thinking" ? reasoning.label : null));
@@ -5561,7 +5526,7 @@ index 8c71d448fb..33da913e8c 100644
    // Agent options such as modes live in the picker; the trigger adds only the context window.
    const contextWindow =
      visibility.contextWindowDescriptor &&
-@@ -146,10 +157,17 @@ export function describeComposerEffort(
+@@ -148,10 +159,17 @@ export function describeComposerEffort(
        modelSelection,
        traits.reportedModelSelection,
      );
@@ -5581,7 +5546,7 @@ index 8c71d448fb..33da913e8c 100644
      suffix: (
        <span
          className={cn(
-@@ -158,6 +176,11 @@ export function describeComposerEffort(
+@@ -160,6 +178,11 @@ export function describeComposerEffort(
            size === "sm" && "-ms-0.5",
          )}
        >
@@ -5593,7 +5558,7 @@ index 8c71d448fb..33da913e8c 100644
          {word ? (
            <span data-composer-control-label className="max-w-24 truncate">
              {word}
-@@ -167,7 +190,11 @@ export function describeComposerEffort(
+@@ -169,7 +192,11 @@ export function describeComposerEffort(
          ) : null}
          {display.speedIcon ? <FastBolt ultra={display.speedIcon === "ultrafast"} /> : null}
          {display.ultracode ? (
@@ -5606,7 +5571,7 @@ index 8c71d448fb..33da913e8c 100644
          ) : null}
          {contextWindow ? (
            <span
-@@ -295,27 +322,49 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
+@@ -300,27 +327,49 @@ function EffortLevels(props: { traits: TraitsSelectionInput }) {
    // Ultrathink in the prompt locks the levels; the first option then holds the tab stop.
    const locked =
      effort?.descriptor.id === traits.primarySelectDescriptor?.id && traits.ultrathinkInBodyText;
@@ -5660,7 +5625,7 @@ index 8c71d448fb..33da913e8c 100644
                />
              ),
            )}
-@@ -679,6 +728,7 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
+@@ -686,6 +735,7 @@ function UltracodeControl(props: { traits: TraitsSelectionInput }) {
        >
          <WorkflowIcon aria-hidden="true" className="size-3" />
          {ultracodeToggle.label}
@@ -5668,7 +5633,7 @@ index 8c71d448fb..33da913e8c 100644
        </button>
      </div>
    );
-@@ -715,7 +765,7 @@ function PermissionsMenu(props: {
+@@ -722,7 +772,7 @@ function PermissionsMenu(props: {
            />
          }
        >
@@ -5678,10 +5643,10 @@ index 8c71d448fb..33da913e8c 100644
          <ChevronUpIcon aria-hidden="true" className="size-3" />
        </MenuTrigger>
 diff --git a/apps/web/src/components/chat/ModelListRow.tsx b/apps/web/src/components/chat/ModelListRow.tsx
-index b73b343097..8473d7a493 100644
+index b1df47d51e..1bbfb6e29c 100644
 --- a/apps/web/src/components/chat/ModelListRow.tsx
 +++ b/apps/web/src/components/chat/ModelListRow.tsx
-@@ -59,6 +59,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
+@@ -61,6 +61,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
        {/* One row shape in every tab: the logo names the provider, so Favorites needs no second line. */}
        <ProviderInstanceIcon
          driverKind={props.driverKind}
@@ -5689,24 +5654,24 @@ index b73b343097..8473d7a493 100644
          displayName={props.providerDisplayName}
          accentColor={props.providerAccentColor}
          acpRegistryAgentId={props.acpRegistryAgentId}
-@@ -97,6 +98,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
-             {gt({ context: "badge on a newly added model" })`New`}
-           </span>
-         ) : null}
-+        {/* The Orchestrator runs several helper models, so a turn costs far more than one. */}
-+        {props.driverKind === "antigravity" && props.slug.startsWith("gemini-pro-orchestrator") ? (
-+          <Badge variant="warning" size="sm">
-+            <T context="badge on a model that spends much more of the usage limit">High usage</T>
-+          </Badge>
-+        ) : null}
-         {props.unavailable ? (
-           <Badge variant="outline" size="sm">
-             <T context="badge on a model that cannot be selected">Unavailable</T>
+@@ -100,6 +101,12 @@ export const ModelListRow = memo(function ModelListRow(props: {
+               {gt({ context: "badge on a newly added model" })`New`}
+             </span>
+           ) : null}
++          {/* The Orchestrator runs several helper models, so a turn costs far more than one. */}
++          {props.driverKind === "antigravity" && props.slug.startsWith("gemini-pro-orchestrator") ? (
++            <Badge variant="warning" size="sm">
++              <T context="badge on a model that spends much more of the usage limit">High usage</T>
++            </Badge>
++          ) : null}
+           {props.unavailable ? (
+             <Badge variant="outline" size="sm">
+               <T context="badge on a model that cannot be selected">Unavailable</T>
 diff --git a/apps/web/src/components/chat/ModelMentionChip.tsx b/apps/web/src/components/chat/ModelMentionChip.tsx
-index 75b381b68b..d82b2c2947 100644
+index 0124e2c093..a720c1e57a 100644
 --- a/apps/web/src/components/chat/ModelMentionChip.tsx
 +++ b/apps/web/src/components/chat/ModelMentionChip.tsx
-@@ -106,6 +106,7 @@ export function ModelMentionChip(props: {
+@@ -107,6 +107,7 @@ export function ModelMentionChip(props: {
        icon={
          <ProviderInstanceIcon
            driverKind={presentation.driverKind}
@@ -5715,7 +5680,7 @@ index 75b381b68b..d82b2c2947 100644
            acpRegistryAgentId={presentation.acpRegistryAgentId}
            acpRegistryIconUrl={presentation.acpRegistryIconUrl}
 diff --git a/apps/web/src/components/chat/ModelPickerContent.tsx b/apps/web/src/components/chat/ModelPickerContent.tsx
-index 47709ea80a..8a4353798e 100644
+index 7fce66c2cd..c77ddde4b1 100644
 --- a/apps/web/src/components/chat/ModelPickerContent.tsx
 +++ b/apps/web/src/components/chat/ModelPickerContent.tsx
 @@ -109,7 +109,10 @@ export function resolveModelPickerSelectedModel(input: {
@@ -5731,7 +5696,7 @@ index 47709ea80a..8a4353798e 100644
  
  function shouldIncludeModelPickerOption(input: {
 diff --git a/apps/web/src/components/chat/ModelPickerSidebar.tsx b/apps/web/src/components/chat/ModelPickerSidebar.tsx
-index 3a0b4ba905..ee8aba6585 100644
+index c37fce635b..05ffd2b9c2 100644
 --- a/apps/web/src/components/chat/ModelPickerSidebar.tsx
 +++ b/apps/web/src/components/chat/ModelPickerSidebar.tsx
 @@ -102,6 +102,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
@@ -6233,15 +6198,18 @@ index 0000000000..670293141e
 +  });
 +});
 diff --git a/apps/web/src/components/chat/ProviderInstanceIcon.tsx b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
-index 52f43d2f49..ecdd865e01 100644
+index ee5f98fca7..c11c0a3926 100644
 --- a/apps/web/src/components/chat/ProviderInstanceIcon.tsx
 +++ b/apps/web/src/components/chat/ProviderInstanceIcon.tsx
-@@ -8,11 +8,12 @@ import {
+@@ -8,11 +8,15 @@ import {
    providerInstanceTabMetrics,
  } from "@t3tools/client-runtime/state/provider-instance-display";
  
--import { ProviderDriverKind } from "@t3tools/contracts";
-+import { ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
+-import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
++import {
++  ProviderDriverKind,
++  type ProviderInstanceId,
++} from "@t3tools/contracts/providerInstance";
  import {
    AnthropicIcon,
    AntigravityIcon,
@@ -6250,7 +6218,7 @@ index 52f43d2f49..ecdd865e01 100644
    Icon,
    OllamaIcon,
    OpenAI,
-@@ -76,7 +77,7 @@ export function providerTextColor(driverKind: ProviderDriverKind): {
+@@ -76,7 +80,7 @@ export function providerTextColor(driverKind: ProviderDriverKind): {
    return className ? { className } : {};
  }
  
@@ -6259,7 +6227,7 @@ index 52f43d2f49..ecdd865e01 100644
    readonly driverKind: ProviderDriverKind;
    readonly agentId?: string | undefined;
    readonly iconUrl?: string | undefined;
-@@ -88,8 +89,37 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
+@@ -88,8 +92,37 @@ function resolveProviderInstanceAcpRegistryIconUrl(input: {
    );
  }
  
@@ -6297,7 +6265,7 @@ index 52f43d2f49..ecdd865e01 100644
    displayName: string;
    accentColor?: string | undefined;
    acpRegistryAgentId?: string | undefined;
-@@ -121,6 +151,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
+@@ -121,6 +154,10 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
      : undefined;
    const badgeContent = props.badgeContent ?? "initials";
    const iconClassName = cn(props.size === "compact" && "size-3.5", props.iconClassName);
@@ -6308,7 +6276,7 @@ index 52f43d2f49..ecdd865e01 100644
    const isAcpRegistry = props.driverKind === "acpRegistry";
    // A custom OpenAI-compatible endpoint has no brand: show its name, marked with the protocol.
    const isCustomEndpoint = props.driverKind === "openaiCompatible";
-@@ -184,7 +218,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
+@@ -184,7 +221,13 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
        style={accentStyle}
        data-provider-accent-color={accentColor}
      >
@@ -6323,7 +6291,7 @@ index 52f43d2f49..ecdd865e01 100644
          <AcpRegistryAgentIcon
            className={cn("size-5 rounded-none bg-transparent", iconClassName)}
            fallbackClassName="size-full"
-@@ -218,7 +258,17 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
+@@ -218,7 +261,17 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
            aria-hidden
          />
        ) : Icon ? (
@@ -6343,10 +6311,10 @@ index 52f43d2f49..ecdd865e01 100644
          <span
            className={cn(
 diff --git a/apps/web/src/components/chat/ProviderModelPicker.tsx b/apps/web/src/components/chat/ProviderModelPicker.tsx
-index 6d33b6ab0f..d3eb608234 100644
+index 58a4b7608c..fced93732a 100644
 --- a/apps/web/src/components/chat/ProviderModelPicker.tsx
 +++ b/apps/web/src/components/chat/ProviderModelPicker.tsx
-@@ -431,6 +431,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
+@@ -428,6 +428,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
                      <ProviderInstanceIcon
                        key={`${selection.instanceId}:${selection.model}`}
                        driverKind={selection.entry.driverKind}
@@ -6354,7 +6322,7 @@ index 6d33b6ab0f..d3eb608234 100644
                        displayName={selection.entry.displayName}
                        accentColor={selection.entry.accentColor}
                        acpRegistryAgentId={selection.entry.acpRegistryAgentId}
-@@ -451,6 +452,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
+@@ -448,6 +449,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
              <span data-chat-provider-model-picker-icon className="contents">
                <ProviderInstanceIcon
                  driverKind={activeEntry.driverKind}
@@ -6363,10 +6331,10 @@ index 6d33b6ab0f..d3eb608234 100644
                  accentColor={activeEntry.accentColor}
                  acpRegistryAgentId={activeEntry.acpRegistryAgentId}
 diff --git a/apps/web/src/components/chat/ProviderStartingIcon.tsx b/apps/web/src/components/chat/ProviderStartingIcon.tsx
-index 634f1f742f..90470d889e 100644
+index b7b7fdb6b5..3185feb708 100644
 --- a/apps/web/src/components/chat/ProviderStartingIcon.tsx
 +++ b/apps/web/src/components/chat/ProviderStartingIcon.tsx
-@@ -57,6 +57,7 @@ export function ProviderStartingIcon(props: {
+@@ -54,6 +54,7 @@ export function ProviderStartingIcon(props: {
    return (
      <ProviderInstanceIcon
        driverKind={props.driver}
@@ -6375,7 +6343,7 @@ index 634f1f742f..90470d889e 100644
        acpRegistryAgentId={presentation?.acpRegistryAgentId}
        acpRegistryIconUrl={presentation?.acpRegistryIconUrl}
 diff --git a/apps/web/src/components/chat/ProviderSubagentBar.tsx b/apps/web/src/components/chat/ProviderSubagentBar.tsx
-index 2b89dc4f08..a82fb75598 100644
+index ac168c3957..7aee082b37 100644
 --- a/apps/web/src/components/chat/ProviderSubagentBar.tsx
 +++ b/apps/web/src/components/chat/ProviderSubagentBar.tsx
 @@ -64,6 +64,7 @@ export function ProviderSubagentBar(props: {
@@ -6387,10 +6355,10 @@ index 2b89dc4f08..a82fb75598 100644
              accentColor={props.provider.accentColor}
              acpRegistryAgentId={props.provider.acpRegistryAgentId}
 diff --git a/apps/web/src/components/chat/SubagentTooltipContent.tsx b/apps/web/src/components/chat/SubagentTooltipContent.tsx
-index d3a9ea4403..77cd982233 100644
+index 93531b2bc2..620358eb81 100644
 --- a/apps/web/src/components/chat/SubagentTooltipContent.tsx
 +++ b/apps/web/src/components/chat/SubagentTooltipContent.tsx
-@@ -137,6 +137,7 @@ export function SubagentTooltipContent(props: {
+@@ -142,6 +142,7 @@ export function SubagentTooltipContent(props: {
          {driver ? (
            <ProviderInstanceIcon
              driverKind={driver}
@@ -6607,7 +6575,7 @@ index 0000000000..c8049907a4
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadDetailsUsage.tsx b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
-index fba8123878..32e0c2f386 100644
+index 510a3b9860..363d675027 100644
 --- a/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsUsage.tsx
 @@ -15,6 +15,7 @@ import {
@@ -6630,7 +6598,7 @@ index fba8123878..32e0c2f386 100644
    const now = Date.parse(`${nowMinute}:00Z`);
 @@ -126,12 +128,13 @@ export function ThreadDetailsUsage({
    const groups = Object.entries(
-     groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
+     Arr.groupBy(rows, ({ driver, accountLabel }) => JSON.stringify([driver, accountLabel])),
    ).map(([key, group]) => {
 +    const { driver, accountLabel } = group[0];
 +    const showUsed = usageLimitShowsUsed({ matchProvider, showUsed: preferUsed, driver });
@@ -7176,10 +7144,10 @@ index 0000000000..8cd04ead98
 +  );
 +}
 diff --git a/apps/web/src/components/chat/ThreadRelationshipIcon.tsx b/apps/web/src/components/chat/ThreadRelationshipIcon.tsx
-index 1d40b9e5c1..510af761f5 100644
+index cc73ba3b6e..3c97df3e19 100644
 --- a/apps/web/src/components/chat/ThreadRelationshipIcon.tsx
 +++ b/apps/web/src/components/chat/ThreadRelationshipIcon.tsx
-@@ -78,6 +78,7 @@ export function ThreadRelationshipIcon({
+@@ -79,6 +79,7 @@ export function ThreadRelationshipIcon({
        {driver ? (
          <ProviderInstanceIcon
            driverKind={driver}
@@ -8461,10 +8429,10 @@ index 0000000000..522c04b2b8
 +  );
 +}
 diff --git a/apps/web/src/components/chat/TraitsPicker.tsx b/apps/web/src/components/chat/TraitsPicker.tsx
-index e25ed20f3d..c4598289e9 100644
+index 29f34c8356..c348caa4f4 100644
 --- a/apps/web/src/components/chat/TraitsPicker.tsx
 +++ b/apps/web/src/components/chat/TraitsPicker.tsx
-@@ -130,7 +130,7 @@ function getSelectedTraits(
+@@ -126,7 +126,7 @@ function getSelectedTraits(
    const modelIsUnavailable =
      keepsUnavailableModelOptions(provider, model) &&
      resolveSelectableModel(provider, model, models) === null;
@@ -8473,7 +8441,7 @@ index e25ed20f3d..c4598289e9 100644
      ? buildUnavailableModelOptionDescriptors(
          includePlanAgent
            ? modelOptions
-@@ -141,6 +141,42 @@ function getSelectedTraits(
+@@ -137,6 +137,42 @@ function getSelectedTraits(
          caps,
          selections: modelOptions,
        });
@@ -8535,10 +8503,10 @@ index 0000000000..03018807a4
 +  );
 +}
 diff --git a/apps/web/src/components/chat/V2LifecycleRow.tsx b/apps/web/src/components/chat/V2LifecycleRow.tsx
-index f028df5782..1aaf0636f2 100644
+index 0f4e161da4..682a8e9290 100644
 --- a/apps/web/src/components/chat/V2LifecycleRow.tsx
 +++ b/apps/web/src/components/chat/V2LifecycleRow.tsx
-@@ -902,6 +902,7 @@ function HandoffEndpoint(props: {
+@@ -922,6 +922,7 @@ function HandoffEndpoint(props: {
          >
            <ProviderInstanceIcon
              driverKind={entry?.driverKind ?? ProviderDriverKind.make(props.instanceId)}
@@ -8847,10 +8815,10 @@ index 0000000000..14e3baca2b
 +  );
 +}
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 02450ff27f..0300834d3f 100644
+index 3c478d1351..4d8b963d2e 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
-@@ -79,6 +79,7 @@ import {
+@@ -77,6 +77,7 @@ import {
  } from "@t3tools/shared/composerContextClipboard";
  import { newMessageId, newThreadId } from "~/lib/utils";
  import { planAdvanceToNextThread } from "../../advanceToNextThread";
@@ -8858,7 +8826,7 @@ index 02450ff27f..0300834d3f 100644
  import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
  import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
  import { buildThreadRouteParams } from "../../threadRoutes";
-@@ -279,6 +280,8 @@ interface ComposerSendInput {
+@@ -277,6 +278,8 @@ interface ComposerSendInput {
    readonly threadDetailLoading: boolean;
    readonly activeEnvironmentUnavailable: boolean;
    readonly isSendBusy: boolean;
@@ -8867,7 +8835,7 @@ index 02450ff27f..0300834d3f 100644
    readonly sendQueuesBehindSetup: boolean;
    readonly isDraftHeroState: boolean;
    readonly panelAnimationsActive: boolean;
-@@ -381,6 +384,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -379,6 +382,7 @@ export function useComposerSend(input: ComposerSendInput) {
      threadDetailLoading,
      activeEnvironmentUnavailable,
      isSendBusy,
@@ -8875,7 +8843,7 @@ index 02450ff27f..0300834d3f 100644
      sendQueuesBehindSetup,
      isDraftHeroState,
      panelAnimationsActive,
-@@ -479,6 +483,8 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -489,6 +493,8 @@ export function useComposerSend(input: ComposerSendInput) {
      },
    ) => {
      e?.preventDefault();
@@ -8884,7 +8852,7 @@ index 02450ff27f..0300834d3f 100644
      // What the user pressed send on; uploads below can take a while, and a redirect must not
      // decline approvals for a draft that changed meanwhile.
      let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
-@@ -1823,6 +1829,7 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1837,6 +1843,7 @@ export function useComposerSend(input: ComposerSendInput) {
            }
          } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
            if (submissionIntent === "background") handleNewThreadInActiveProject();
@@ -8893,10 +8861,10 @@ index 02450ff27f..0300834d3f 100644
          }
          void recordPromptSent(environmentId);
 diff --git a/apps/web/src/components/chat/useThreadLifecycle.tsx b/apps/web/src/components/chat/useThreadLifecycle.tsx
-index b354366c1a..4084f99310 100644
+index 87d6130307..9e093b367d 100644
 --- a/apps/web/src/components/chat/useThreadLifecycle.tsx
 +++ b/apps/web/src/components/chat/useThreadLifecycle.tsx
-@@ -561,7 +561,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -605,7 +605,11 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
      messages,
    );
  
@@ -8909,7 +8877,7 @@ index b354366c1a..4084f99310 100644
      if (!activeThread || !clientSettingsHydrated || sendInFlightRef.current) return;
      const context = composerRef.current?.getSendContext();
      if (!context?.providerAvailable) return;
-@@ -605,6 +609,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
+@@ -649,6 +653,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
                runtimeMode,
                interactionMode: DEFAULT_INTERACTION_MODE,
                createdAt,
@@ -9069,13 +9037,13 @@ index 0000000000..ea5cdcea47
 +  };
 +}
 diff --git a/apps/web/src/components/desktopUpdate.logic.test.ts b/apps/web/src/components/desktopUpdate.logic.test.ts
-index f117ad6ba0..f7a47a4788 100644
+index 79d907f378..7133cc377a 100644
 --- a/apps/web/src/components/desktopUpdate.logic.test.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.test.ts
 @@ -1,11 +1,16 @@
 -import { describe, expect, it } from "vite-plus/test";
 +import { describe, expect, it, vi } from "vite-plus/test";
- import type { DesktopUpdateState } from "@t3tools/contracts";
+ import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
  
  import {
 +  formatUpdateBuildActivity,
@@ -9302,7 +9270,7 @@ index f117ad6ba0..f7a47a4788 100644
 +  });
 +});
 diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index ca2ad3c579..ded9971ec7 100644
+index b299f238b2..64b789c16c 100644
 --- a/apps/web/src/components/desktopUpdate.logic.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.ts
 @@ -204,11 +204,51 @@ export function getDesktopUpdateCardTitle(
@@ -9401,11 +9369,11 @@ index ca2ad3c579..ded9971ec7 100644
    }
  }
 diff --git a/apps/web/src/components/desktopUpdate.toast.tsx b/apps/web/src/components/desktopUpdate.toast.tsx
-index d8ccdac074..1e42c86af9 100644
+index e7e01305cd..efc5cb0ed9 100644
 --- a/apps/web/src/components/desktopUpdate.toast.tsx
 +++ b/apps/web/src/components/desktopUpdate.toast.tsx
 @@ -1,12 +1,14 @@
- import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+ import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts/ipc";
 -import { type M, getMessages, msg, T } from "gt-react";
 +import { type M, getMessages, msg, T, Var } from "gt-react";
  import { ArrowRightIcon } from "lucide-react";
@@ -9469,10 +9437,10 @@ index d8ccdac074..1e42c86af9 100644
    shell: DesktopUpdateShell,
    state: DesktopUpdateState,
 diff --git a/apps/web/src/components/onboarding/WelcomePage.tsx b/apps/web/src/components/onboarding/WelcomePage.tsx
-index e585e65233..31277046d7 100644
+index 6d54b35156..dbfc0ccf66 100644
 --- a/apps/web/src/components/onboarding/WelcomePage.tsx
 +++ b/apps/web/src/components/onboarding/WelcomePage.tsx
-@@ -499,7 +499,7 @@ function WelcomeSection({
+@@ -506,7 +506,7 @@ function WelcomeSection({
    );
  }
  
@@ -9481,7 +9449,7 @@ index e585e65233..31277046d7 100644
    readonly environmentId: EnvironmentId;
    readonly providerInstanceId: ServerProvider["instanceId"];
    readonly agent: string;
-@@ -1452,7 +1452,7 @@ function AgentRow({
+@@ -1462,7 +1462,7 @@ function AgentRow({
    );
  }
  
@@ -9855,94 +9823,17 @@ index 0000000000..4afbbd1f97
 +    />
 +  );
 +}
-diff --git a/apps/web/src/components/settings/ProviderInstanceCard.tsx b/apps/web/src/components/settings/ProviderInstanceCard.tsx
-index 7f82c770a5..752423b24c 100644
---- a/apps/web/src/components/settings/ProviderInstanceCard.tsx
-+++ b/apps/web/src/components/settings/ProviderInstanceCard.tsx
-@@ -43,6 +43,8 @@ import { cn } from "../../lib/utils";
- import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
- import { useStableCallback } from "../../hooks/useStableCallback";
- import { normalizeProviderAccentColor } from "../../providerInstances";
-+import { serverEnvironment } from "../../state/server";
-+import { useAtomCommand } from "../../state/use-atom-command";
- import { Badge } from "../ui/badge";
- import { Button } from "../ui/button";
- import { DraftInput } from "../ui/draft-input";
-@@ -806,7 +808,6 @@ interface ProviderInstanceCardProps {
- 
- const EMPTY_ACP_PROJECTS: NonNullable<ProviderInstanceCardProps["acpProjects"]> = [];
- const NO_SECRET_SOURCES: ReadonlyArray<SecretSource> = [];
--const NO_CUSTOM_MODELS: ReadonlyArray<CustomModelDefinition> = [];
- 
- /**
-  * Every custom model save writes the whole list, so the next edit starts from the last list sent
-@@ -968,9 +969,7 @@ export function ProviderInstanceCard({
-       ? (instance.config as Record<string, unknown>).customModels
-       : undefined;
-   const [customModels, updateCustomModels] = useCustomModelSaves(
--    instance.driver === "antigravity"
--      ? NO_CUSTOM_MODELS
--      : readCustomModelEntries(storedCustomModels),
-+    readCustomModelEntries(storedCustomModels),
-     (next) => {
-       const nextConfig = nextConfigBlobWithValue(
-         instance.config,
-@@ -981,6 +980,17 @@ export function ProviderInstanceCard({
-       return onUpdate({ ...rest, config: nextConfig } as ProviderInstanceConfig);
-     },
-   );
-+  const refreshServerProviders = useAtomCommand(serverEnvironment.refreshProviders);
-+  const [isRefreshingModels, setIsRefreshingModels] = useState(false);
-+  const handleRefreshModels = useStableCallback(async () => {
-+    if (!environmentId || isRefreshingModels) return;
-+    setIsRefreshingModels(true);
-+    await refreshServerProviders({
-+      environmentId,
-+      input: { instanceId, refreshModels: true, fresh: true },
-+    });
-+    setIsRefreshingModels(false);
-+  });
-   const modelsForDisplay = deriveProviderModelsForDisplay({
-     liveModels: liveProvider?.models,
-     customModels,
-@@ -1067,6 +1077,7 @@ export function ProviderInstanceCard({
-   const titleIconNode = (
-     <ProviderInstanceIcon
-       driverKind={driverKind ?? instance.driver}
-+      instanceId={instanceId}
-       displayName={displayName}
-       accentColor={accentColor}
-       acpRegistryAgentId={
-@@ -1603,6 +1614,13 @@ export function ProviderInstanceCard({
-               onFavoriteModelsChange={onFavoriteModelsChange}
-               onToggleFavorite={onToggleFavorite}
-               onModelOrderChange={onModelOrderChange}
-+              {...(environmentId
-+                ? {
-+                    onRefreshModels: () => void handleRefreshModels(),
-+                    isRefreshingModels,
-+                    canRefreshModels: !readOnly && resolveProviderInstanceEnabled(instance),
-+                  }
-+                : {})}
-             />
-           </div>
-         </SettingsSection>
 diff --git a/apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx b/apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx
-index 5f64a6e9cf..a912c63104 100644
+index d9abf71735..7d6f863dc9 100644
 --- a/apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx
 +++ b/apps/web/src/components/settings/ProviderModelsSection.browser.test.tsx
-@@ -1,10 +1,15 @@
--import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+@@ -1,10 +1,12 @@
+ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 -import { type ComponentProps } from "react";
-+import {
-+  ProviderDriverKind,
-+  ProviderInstanceId,
-+  type ServerProviderModel,
-+} from "@t3tools/contracts";
++import type { ServerProviderModel } from "@t3tools/contracts/server";
 +import { type ComponentProps, useState } from "react";
  import { expect, it, vi } from "vite-plus/test";
--import { userEvent } from "vite-plus/test/browser";
-+import { page, userEvent } from "vite-plus/test/browser";
+ import { page, userEvent } from "vite-plus/test/browser";
  import "~/index.css";
  
  import { act, render } from "../../../test/render";
@@ -9950,7 +9841,7 @@ index 5f64a6e9cf..a912c63104 100644
  import { ProviderModelsSection } from "./ProviderModelsSection";
  
  vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
-@@ -73,6 +78,174 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
+@@ -75,6 +77,174 @@ it("keeps custom model drafts until they save, so a failed save can be retried",
    await expect.element(displayName).not.toBeInTheDocument();
  });
  
@@ -10126,27 +10017,10 @@ index 5f64a6e9cf..a912c63104 100644
    await using screen = await render(section({}));
    await userEvent.click(screen.getByRole("button", { name: "Add custom model" }));
 diff --git a/apps/web/src/components/settings/ProviderModelsSection.tsx b/apps/web/src/components/settings/ProviderModelsSection.tsx
-index de899a686e..e1523cb8e0 100644
+index b065dec34c..532db735b9 100644
 --- a/apps/web/src/components/settings/ProviderModelsSection.tsx
 +++ b/apps/web/src/components/settings/ProviderModelsSection.tsx
-@@ -16,13 +16,15 @@ import { sortModelsForProviderInstance } from "../../modelOrdering";
- import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
- import { Button } from "../ui/button";
- import { Input } from "../ui/input";
-+import { RefreshIcon } from "../ui/refresh-icon";
- import { Switch } from "../ui/switch";
- import { CustomModelEditor } from "./CustomModelEditor";
- import { SharedTooltipTrigger } from "../ui/shared-tooltip";
- 
- const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, string>> = {
-+  [ProviderDriverKind.make("antigravity")]: "gemini-4-neon",
-   [ProviderDriverKind.make("codex")]: "gpt-6.7-codex-ultra-preview",
--  [ProviderDriverKind.make("claudeAgent")]: "claude-sonnet-5",
-+  [ProviderDriverKind.make("claudeAgent")]: "claude-sonnet-5-5",
-   [ProviderDriverKind.make("cursor")]: "claude-sonnet-4-6",
-   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
-   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
-@@ -121,6 +123,9 @@ interface ProviderModelsSectionProps {
+@@ -55,6 +55,9 @@ interface ProviderModelsSectionProps {
    readonly onFavoriteModelsChange: (next: ReadonlyArray<string>) => void;
    readonly onToggleFavorite: (model: string) => void;
    readonly onModelOrderChange: (next: ReadonlyArray<string>) => void;
@@ -10156,7 +10030,7 @@ index de899a686e..e1523cb8e0 100644
  }
  
  export function ProviderModelsSection({
-@@ -138,6 +143,9 @@ export function ProviderModelsSection({
+@@ -72,6 +75,9 @@ export function ProviderModelsSection({
    onFavoriteModelsChange,
    onToggleFavorite,
    onModelOrderChange,
@@ -10165,159 +10039,98 @@ index de899a686e..e1523cb8e0 100644
 +  canRefreshModels = true,
  }: ProviderModelsSectionProps) {
    const gt = useGT();
-   const [input, setInput] = useState("");
-@@ -209,7 +217,7 @@ export function ProviderModelsSection({
-     builtInModels.length > 0 && builtInModels.every((model) => hiddenModels.includes(model.slug));
- 
-   const handleAdd = async () => {
--    if (!canManageCustomModels || driverKind === "antigravity" || isSaving) return;
-+    if (!canManageCustomModels || isSaving) return;
-     const normalized = normalizeCustomModelSlug(input);
-     if (!normalized) {
-       setError(gt`Enter a model slug.`);
-@@ -413,19 +421,32 @@ export function ProviderModelsSection({
-               : ""}
-           </span>
-         </div>
--        {driverKind !== "antigravity" && !isAdding ? (
--          <Button
--            type="button"
--            size="xs-multiline"
--            variant="ghost-muted"
--            // The ghost padding would inset the label from the column edge the toggles align to.
--            className="-me-2 ml-auto max-w-full"
--            onClick={() => setIsAdding(true)}
--          >
--            <PlusIcon className="size-3" />
--            <T>Add custom model</T>
--          </Button>
--        ) : null}
-+        <div className="-me-2 ml-auto flex max-w-full flex-wrap items-center justify-end gap-1">
-+          {onRefreshModels ? (
-+            <Button
-+              type="button"
-+              size="xs-multiline"
-+              variant="ghost-muted"
-+              disabled={!canRefreshModels || isRefreshingModels}
-+              aria-busy={isRefreshingModels}
-+              onClick={onRefreshModels}
-+            >
-+              <RefreshIcon refreshing={isRefreshingModels} className="size-3" />
-+              {isRefreshingModels ? <T>Refreshing…</T> : <T>Refresh models</T>}
-+            </Button>
-+          ) : null}
-+          {canManageCustomModels && !isAdding ? (
-+            <Button
-+              type="button"
-+              size="xs-multiline"
-+              variant="ghost-muted"
-+              onClick={() => setIsAdding(true)}
-+            >
-+              <PlusIcon className="size-3" />
-+              <T>Add custom model</T>
-+            </Button>
-+          ) : null}
-+        </div>
-       </div>
-       <div
-         ref={listRef}
-@@ -478,7 +499,7 @@ export function ProviderModelsSection({
-         })}
-       </div>
- 
--      {driverKind === "antigravity" || !canManageCustomModels ? null : isAdding ? (
-+      {!canManageCustomModels ? null : isAdding ? (
-         <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-           <Input
-             id={`provider-instance-${instanceId}-custom-model`}
-@@ -519,7 +540,7 @@ export function ProviderModelsSection({
-         </div>
-       ) : null}
- 
--      {driverKind !== "antigravity" && error ? (
-+      {error ? (
-         <p id={errorId} role="alert" className="mt-2 text-xs text-destructive">
-           {error}
-         </p>
+   const m = useMessages();
 diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
-index 7ab25c97ee..af929d34f4 100644
+index d46d5c31d4..f15d119a26 100644
 --- a/apps/web/src/components/settings/ProviderSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
-@@ -141,6 +141,9 @@ import {
-   resolveRemoteOperateAccess,
-   resolveSelectedProviderEnvironmentId,
- } from "./ProviderSettingsPanel.logic";
+@@ -137,6 +137,9 @@ import {
+   SettingsRow,
+   SettingsSection,
+ } from "./settingsLayout";
 +import { AddClaudeAccountDialog } from "./AddClaudeAccountDialog";
 +import { AddAccountDialog } from "./AddAccountDialog";
 +import { findDeepSeekInstance } from "../../accountProfiles";
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  
- function providerInstanceName(instance: ProviderInstanceConfig): string {
-@@ -615,6 +618,8 @@ export function EnvironmentProviderSettings({
+ async function confirmProviderInstanceRemoval(row: ProviderInstanceRowModel): Promise<boolean> {
+@@ -399,6 +402,8 @@ export function EnvironmentProviderSettings({
    });
    const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
    const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
 +  const [isAddingClaudeAccount, setIsAddingClaudeAccount] = useState(false);
 +  const [addingAccount, setAddingAccount] = useState<"antigravity" | "deepseek" | null>(null);
-   const [selectedInstanceId, setSelectedInstanceId] = useState<ProviderInstanceId | null>(
-     targetInstanceId ?? null,
-   );
-@@ -1139,6 +1144,50 @@ export function EnvironmentProviderSettings({
-                     <T>Add provider</T>
-                   </button>
-                 ) : null}
-+                {canAddProvider ? (
-+                  <button
-+                    type="button"
-+                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
-+                    onClick={() => setIsAddingClaudeAccount(true)}
-+                  >
-+                    <PlusIcon className="size-4 shrink-0" />
-+                    <T>Add Claude account</T>
-+                  </button>
-+                ) : null}
-+                {canAddProvider ? (
-+                  <button
-+                    type="button"
-+                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
-+                    onClick={() => setAddingAccount("antigravity")}
-+                  >
-+                    <PlusIcon className="size-4 shrink-0" />
-+                    <T>Add Antigravity account</T>
-+                  </button>
-+                ) : null}
-+                {canAddProvider && findDeepSeekInstance(settings) ? (
-+                  <button
-+                    type="button"
-+                    className="flex w-full cursor-pointer items-center gap-3 px-3 py-3 text-left text-sm text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground sm:px-4"
-+                    onClick={() => setAddingAccount("deepseek")}
-+                  >
-+                    <PlusIcon className="size-4 shrink-0" />
-+                    <T>Add DeepSeek account</T>
-+                  </button>
-+                ) : null}
-+                {addingAccount ? (
-+                  <AddAccountDialog
-+                    kind={addingAccount}
-+                    environmentId={environmentId}
-+                    environmentLabel={environmentLabel}
-+                    onClose={() => setAddingAccount(null)}
-+                  />
-+                ) : null}
-+                {isAddingClaudeAccount ? (
-+                  <AddClaudeAccountDialog
-+                    environmentId={environmentId}
-+                    onClose={() => setIsAddingClaudeAccount(false)}
-+                  />
-+                ) : null}
-               </div>
-             </ScrollArea>
-           </div>
+   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
+     ReadonlySet<ProviderInstanceId>
+   >(() => new Set());
+@@ -760,7 +765,7 @@ export function EnvironmentProviderSettings({
+           divided={false}
+           className="overflow-hidden @min-[48rem]/providers:grid @min-[48rem]/providers:h-[min(48rem,calc(100dvh-16.5rem))] @min-[48rem]/providers:min-h-[28rem] @min-[48rem]/providers:grid-cols-[15rem_minmax(0,1fr)]"
+         >
+-          {rows.length > 0 ? (
++          {rows.length > 0 || canAddProvider ? (
+             <div className="min-h-0 border-b border-border/60 @min-[48rem]/providers:border-r @min-[48rem]/providers:border-b-0">
+               <ScrollArea scrollFade chainVerticalScroll hideScrollbars radius="none">
+                 <nav
+@@ -768,8 +773,52 @@ export function EnvironmentProviderSettings({
+                   className="flex w-max gap-0.5 p-1.5 @min-[48rem]/providers:w-full @min-[48rem]/providers:flex-col"
+                 >
+                   {rows.map(renderRow)}
++                  {canAddProvider ? (
++                    <button
++                      type="button"
++                      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground"
++                      onClick={() => setIsAddingClaudeAccount(true)}
++                    >
++                      <PlusIcon className="size-3.5 shrink-0" />
++                      <T>Add Claude account</T>
++                    </button>
++                  ) : null}
++                  {canAddProvider ? (
++                    <button
++                      type="button"
++                      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground"
++                      onClick={() => setAddingAccount("antigravity")}
++                    >
++                      <PlusIcon className="size-3.5 shrink-0" />
++                      <T>Add Antigravity account</T>
++                    </button>
++                  ) : null}
++                  {canAddProvider && findDeepSeekInstance(settings) ? (
++                    <button
++                      type="button"
++                      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground"
++                      onClick={() => setAddingAccount("deepseek")}
++                    >
++                      <PlusIcon className="size-3.5 shrink-0" />
++                      <T>Add DeepSeek account</T>
++                    </button>
++                  ) : null}
+                 </nav>
+               </ScrollArea>
++              {addingAccount ? (
++                <AddAccountDialog
++                  kind={addingAccount}
++                  environmentId={environmentId}
++                  environmentLabel={environmentLabel}
++                  onClose={() => setAddingAccount(null)}
++                />
++              ) : null}
++              {isAddingClaudeAccount ? (
++                <AddClaudeAccountDialog
++                  environmentId={environmentId}
++                  onClose={() => setIsAddingClaudeAccount(false)}
++                />
++              ) : null}
+             </div>
+           ) : null}
+           <div data-provider-detail className="min-w-0 @min-[48rem]/providers:min-h-0">
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index 7f736e2696..caf7062b18 100644
+index 7cb7dc2b2e..f3f391e2e9 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -1,3 +1,4 @@
+@@ -1,4 +1,5 @@
+ import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 +import { UNOFFICIAL_FORK_NOTICE, UPSTREAM_BASE } from "@t3tools/shared/brandNotice";
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  
@@ -10338,7 +10151,7 @@ index 7f736e2696..caf7062b18 100644
  } from "../../components/desktopUpdate.logic";
  import { ProviderModelPicker } from "../chat/ProviderModelPicker";
  import { TraitsPicker } from "../chat/TraitsPicker";
-@@ -77,7 +78,7 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+@@ -76,7 +77,7 @@ import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
  import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
  import { SnoozePresetsRow, sameSnoozePresets } from "./SnoozePresetsSettings";
  import { useDesktopUpdateState } from "../../state/desktopUpdate";
@@ -10347,7 +10160,7 @@ index 7f736e2696..caf7062b18 100644
  import {
    getTextGenerationModelOptionsByInstance,
    resolveAppModelSelectionState,
-@@ -93,7 +94,7 @@ import {
+@@ -92,7 +93,7 @@ import {
    resolveThreadDetailsVisibility,
    RESET_THREAD_DETAILS_ITEMS,
  } from "../chat/threadDetailsItems";
@@ -10356,7 +10169,7 @@ index 7f736e2696..caf7062b18 100644
  import {
    useEnvironmentProvidersIgnoringCheckedAt,
    useEnvironments,
-@@ -130,7 +131,7 @@ import {
+@@ -129,7 +130,7 @@ import {
    SettingsRow,
    SettingsSection,
  } from "./settingsLayout";
@@ -10365,7 +10178,7 @@ index 7f736e2696..caf7062b18 100644
  import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
  import { SUPPORTED_LOCALES } from "../../i18n/locales";
  import { BackgroundActivitySettingsRow } from "./BackgroundActivitySettings";
-@@ -285,6 +286,7 @@ function AboutVersionSection() {
+@@ -284,6 +285,7 @@ function AboutVersionSection() {
  
    const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
    const disabledReason = getDesktopUpdateDisabledReason(updateState, updatesDenial, messages);
@@ -10373,7 +10186,7 @@ index 7f736e2696..caf7062b18 100644
    const buttonTooltip =
      action === "none" && disabledReason !== null
        ? null
-@@ -296,7 +298,10 @@ function AboutVersionSection() {
+@@ -295,7 +297,10 @@ function AboutVersionSection() {
        ? !canCheckForUpdate(updateState)
        : isDesktopUpdateButtonDisabled(updateState);
  
@@ -10385,7 +10198,7 @@ index 7f736e2696..caf7062b18 100644
    const statusLabel: Record<string, string> = {
      checking: gt`Checking…`,
      downloading: gt`Downloading…`,
-@@ -306,7 +311,32 @@ function AboutVersionSection() {
+@@ -305,7 +310,32 @@ function AboutVersionSection() {
    const buttonLabel =
      actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
    const description =
@@ -10419,7 +10232,7 @@ index 7f736e2696..caf7062b18 100644
        <>
          {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
          {messages(manualUpdateGuidance)}{" "}
-@@ -325,7 +355,7 @@ function AboutVersionSection() {
+@@ -324,7 +354,7 @@ function AboutVersionSection() {
      ) : action === "download" || action === "install" ? (
        gt`Update available.`
      ) : (
@@ -10428,7 +10241,7 @@ index 7f736e2696..caf7062b18 100644
      );
  
    return (
-@@ -353,7 +383,7 @@ function AboutVersionSection() {
+@@ -352,7 +382,7 @@ function AboutVersionSection() {
            </Tooltip>
          }
        />
@@ -10437,7 +10250,7 @@ index 7f736e2696..caf7062b18 100644
          <SettingsRow
            {...setting("update-track")}
            description={
-@@ -466,6 +496,9 @@ function AboutVersionSection() {
+@@ -465,6 +495,9 @@ function AboutVersionSection() {
    );
  }
  
@@ -10447,7 +10260,7 @@ index 7f736e2696..caf7062b18 100644
  export function useSettingsRestore(onRestored?: () => void) {
    const messages = useMessages();
    const gt = useGT();
-@@ -520,6 +553,9 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -519,6 +552,9 @@ export function useSettingsRestore(onRestored?: () => void) {
        : []),
      ...(settings.language !== DEFAULT_UNIFIED_SETTINGS.language ? [gt`Language`] : []),
      ...(settings.usageLimitsShowUsed ? [gt`Show usage consumed`] : []),
@@ -10457,7 +10270,7 @@ index 7f736e2696..caf7062b18 100644
      ...(settings.timestampFormat !== DEFAULT_UNIFIED_SETTINGS.timestampFormat
        ? [gt`Time format`]
        : []),
-@@ -554,6 +590,15 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -560,6 +596,15 @@ export function useSettingsRestore(onRestored?: () => void) {
      ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
        ? [gt`Snooze until limits reset`]
        : []),
@@ -10473,15 +10286,15 @@ index 7f736e2696..caf7062b18 100644
      ...(!sameSnoozePresets(settings.snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets)
        ? [gt`Snooze options`]
        : []),
-@@ -723,6 +768,7 @@ export function useSettingsRestore(onRestored?: () => void) {
+@@ -732,6 +777,7 @@ export function useSettingsRestore(onRestored?: () => void) {
        mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
        language: DEFAULT_UNIFIED_SETTINGS.language,
        usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
 +      usageLimitsProviderStyle: DEFAULT_UNIFIED_SETTINGS.usageLimitsProviderStyle,
        timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
        notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
-       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
-@@ -753,6 +799,11 @@ export function useSettingsRestore(onRestored?: () => void) {
+       hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
+@@ -765,6 +811,11 @@ export function useSettingsRestore(onRestored?: () => void) {
        sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
        autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
        snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
@@ -10493,7 +10306,7 @@ index 7f736e2696..caf7062b18 100644
        snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
        responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
        enableProviderUpdateChecks: DEFAULT_UNIFIED_SETTINGS.enableProviderUpdateChecks,
-@@ -1183,6 +1234,7 @@ export function GeneralSettingsPanel() {
+@@ -1229,6 +1280,7 @@ export function GeneralSettingsPanel() {
            control={
              <Switch
                checked={settings.usageLimitsShowUsed}
@@ -10501,7 +10314,7 @@ index 7f736e2696..caf7062b18 100644
                onCheckedChange={(checked) =>
                  updateSettings({ usageLimitsShowUsed: Boolean(checked) })
                }
-@@ -1190,6 +1242,37 @@ export function GeneralSettingsPanel() {
+@@ -1236,6 +1288,37 @@ export function GeneralSettingsPanel() {
              />
            }
          />
@@ -10539,7 +10352,7 @@ index 7f736e2696..caf7062b18 100644
          <SettingsRow
            {...setting("language")}
            description={<T>System default follows your browser or OS language.</T>}
-@@ -2202,6 +2285,96 @@ export function ThreadsSettingsPanel() {
+@@ -2300,6 +2383,96 @@ export function ThreadsSettingsPanel() {
          />
        </SettingsSection>
  
@@ -10636,7 +10449,7 @@ index 7f736e2696..caf7062b18 100644
        {hasServerTargets ? (
          <SettingsSection id="auto-settle" title={gt`Auto-settle`}>
            <SettingsRow
-@@ -2617,11 +2790,9 @@ export function MaintenanceSettingsPanel() {
+@@ -2792,11 +2965,9 @@ export function MaintenanceSettingsPanel() {
  export function AboutSettingsPanel() {
    const setting = useSearchableSetting();
    const gt = useGT();
@@ -10648,7 +10461,7 @@ index 7f736e2696..caf7062b18 100644
    return (
      <SettingsPageContainer>
        <SettingsSection id="about" title={gt`App`}>
-@@ -2651,15 +2822,17 @@ export function AboutSettingsPanel() {
+@@ -2826,15 +2997,17 @@ export function AboutSettingsPanel() {
              <SettingsRow
                id={setting("app-version").id}
                title={<AboutVersionTitle />}
@@ -10669,7 +10482,7 @@ index 7f736e2696..caf7062b18 100644
              control={
                // The agents hash opens setup itself, past the first-run sign-in step.
                <Button
-@@ -2677,11 +2850,7 @@ export function AboutSettingsPanel() {
+@@ -2852,11 +3025,7 @@ export function AboutSettingsPanel() {
        <SettingsSection id="legal" title={gt`Legal`}>
          <SettingsRow
            {...setting("privacy-policy")}
@@ -10683,7 +10496,7 @@ index 7f736e2696..caf7062b18 100644
              <Button
                render={<a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer noopener" />}
 diff --git a/apps/web/src/components/settings/ThemeSettings.tsx b/apps/web/src/components/settings/ThemeSettings.tsx
-index c3850839f4..f2c1958136 100644
+index 192817c0b0..610b26eef5 100644
 --- a/apps/web/src/components/settings/ThemeSettings.tsx
 +++ b/apps/web/src/components/settings/ThemeSettings.tsx
 @@ -23,6 +23,7 @@ import {
@@ -10703,10 +10516,10 @@ index c3850839f4..f2c1958136 100644
    GROVE_THEME,
    OCEAN_THEME,
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index d016f02982..abff0b9767 100644
+index a00f440cc9..c9534fc93c 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
-@@ -542,6 +542,30 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -538,6 +538,30 @@ const SETTINGS_SEARCH_ITEMS = [
      environmentOnly: true,
      scope: "environment-defaults",
    },
@@ -10737,7 +10550,7 @@ index d016f02982..abff0b9767 100644
    {
      id: "snooze-limited-threads",
      title: msg("Snooze until limits reset"),
-@@ -899,6 +923,12 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -941,6 +965,12 @@ const SETTINGS_SEARCH_ITEMS = [
      to: "/settings/general",
      searchTerms: [msg("usage limits bars direction used remaining quota percent")],
    },
@@ -10751,26 +10564,26 @@ index d016f02982..abff0b9767 100644
      id: "time-format",
      title: msg("Time format"),
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
-index 28c7d064bf..2d592e3a05 100644
+index 8999090de9..8378577196 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
 +++ b/apps/web/src/components/sidebar/SidebarChrome.tsx
-@@ -5,6 +5,7 @@ import { memo } from "react";
- import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+@@ -11,6 +11,7 @@ import { memo } from "react";
+ import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
  
  import { useAtomValue } from "@effect/atom-react";
 +import { openCommandPalette } from "../../commandPaletteBus";
  import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
  import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
- import { shortcutLabelForCommand } from "../../keybindings";
-@@ -17,7 +18,6 @@ import { hasMcpFailuresAtom } from "../../state/presentation";
- import { primaryServerKeybindingsAtom } from "../../state/server";
+ import { isHomeDraftOpen } from "../../homeDraft";
+@@ -25,7 +26,6 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
+ import { useWrappedUnopened } from "../../state/wrappedNotice";
  import { cn } from "../../lib/utils";
  import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 -import { T3Wordmark } from "../T3Wordmark";
  import {
    resolveEnvironmentIdentificationPillLabel,
    resolveSidebarStageBackdropVariant,
-@@ -120,7 +120,8 @@ export function SidebarBrandWidthProbe({
+@@ -128,7 +128,8 @@ export function SidebarBrandWidthProbe({
        ref={observeWidth}
      >
        <div className="ml-[var(--workspace-titlebar-content-left)] flex gap-1">
@@ -10780,10 +10593,10 @@ index 28c7d064bf..2d592e3a05 100644
          {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
        </div>
      </div>
-@@ -173,33 +174,48 @@ function HistoryNavigationButton({
- 
+@@ -182,39 +183,54 @@ function HistoryNavigationButton({
  function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
    const gt = useGT();
+   const router = useRouter();
 +  const featuresLabel = gt`Brew & Build features`;
    return (
 -    <Link
@@ -10792,6 +10605,12 @@ index 28c7d064bf..2d592e3a05 100644
 -        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
 -        onBackdrop ? "text-white" : "text-foreground",
 -      )}
+-      onClick={(event) => {
+-        // Modified clicks open another tab or window.
+-        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+-        // Home would replace itself with this same draft, leaving a duplicate Back stop.
+-        if (isHomeDraftOpen(router)) event.preventDefault();
+-      }}
 -      to="/"
 -    >
 -      <SidebarBrandMark onBackdrop={onBackdrop} />
@@ -10818,6 +10637,12 @@ index 28c7d064bf..2d592e3a05 100644
 +      <Link
 +        aria-label={gt`Brew & Build home`}
 +        className="flex h-7 min-w-0 items-center overflow-hidden rounded-md outline-hidden ring-ring [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset"
++        onClick={(event) => {
++          // Modified clicks open another tab or window.
++          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
++          // Home would replace itself with this same draft, leaving a duplicate Back stop.
++          if (isHomeDraftOpen(router)) event.preventDefault();
++        }}
 +        to="/"
 +      >
 +        <SidebarBrandName onBackdrop={onBackdrop} />
@@ -10852,10 +10677,10 @@ index 28c7d064bf..2d592e3a05 100644
    );
  }
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index ed3a4eb730..0d6d34636b 100644
+index c0100efffe..b7ea208d2b 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-@@ -287,6 +287,7 @@ export function SidebarProviderStack(props: {
+@@ -282,6 +282,7 @@ export function SidebarProviderStack(props: {
    const current = (
      <ProviderInstanceIcon
        driverKind={currentEntry.driverKind}
@@ -10863,7 +10688,7 @@ index ed3a4eb730..0d6d34636b 100644
        displayName={currentEntry.displayName}
        accentColor={currentEntry.accentColor}
        acpRegistryAgentId={currentEntry.acpRegistryAgentId}
-@@ -311,6 +312,7 @@ export function SidebarProviderStack(props: {
+@@ -306,6 +307,7 @@ export function SidebarProviderStack(props: {
              // out of it, in rem so the cut follows the interface font size.
              className="-mr-1.5 [mask-image:radial-gradient(circle_at_0.78125rem_50%,transparent_0.5625rem,black_0.59375rem)]"
              driverKind={entry.driverKind}
@@ -10871,7 +10696,7 @@ index ed3a4eb730..0d6d34636b 100644
              displayName={entry.displayName}
              acpRegistryAgentId={entry.acpRegistryAgentId}
              acpRegistryIconUrl={entry.acpRegistryIconUrl}
-@@ -437,6 +439,7 @@ function SidebarThreadTooltip({
+@@ -433,6 +435,7 @@ function SidebarThreadTooltip({
            <div className="flex min-w-0 items-center gap-2">
              <ProviderInstanceIcon
                driverKind={driverKind}
@@ -10880,7 +10705,7 @@ index ed3a4eb730..0d6d34636b 100644
                  providerEntry?.displayName ?? thread.runtime?.providerName ?? modelInstanceId
                }
 diff --git a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
-index f6924c6e75..41709ac7e5 100644
+index f5cd8e0a39..848d4eb6e6 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
 @@ -126,6 +126,8 @@ export function SidebarUpdateCapsule({
@@ -10902,19 +10727,19 @@ index f6924c6e75..41709ac7e5 100644
              </div>
            ) : null}
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
-index ae3fa5fa6f..05a229e5b0 100644
+index 16205ef6fd..4b34c71f26 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
-@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
+@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
  import { page, userEvent } from "vite-plus/test/browser";
  
  import "~/index.css";
 -import { render, stubGlobal } from "../../../test/render";
 +import { act, render, stubGlobal } from "../../../test/render";
- import { SidebarUpdatePill } from "./SidebarUpdatePill";
- import type { UpdateEverythingRow } from "./updateEverything.logic";
- 
-@@ -96,6 +96,13 @@ function setup(
+ import { ConfirmDialogHost } from "../ConfirmDialogHost";
+ import { Sidebar, SidebarProvider } from "../ui/sidebar";
+ import { SidebarChromeFooter } from "./SidebarChrome";
+@@ -106,6 +106,13 @@ function setup(
    mocks.rows = rows;
  }
  
@@ -10928,8 +10753,8 @@ index ae3fa5fa6f..05a229e5b0 100644
  describe("SidebarUpdatePill update everything", () => {
    it("checks this app too when it has no update on offer", async () => {
      const upToDate: DesktopUpdateState = {
-@@ -157,3 +164,169 @@ describe("SidebarUpdatePill update everything", () => {
-     expect(checkForUpdate).not.toHaveBeenCalled();
+@@ -238,3 +245,169 @@ describe("SidebarChromeFooter at the narrowest sidebar", () => {
+     );
    });
  });
 +
@@ -11099,7 +10924,7 @@ index ae3fa5fa6f..05a229e5b0 100644
 +  });
 +});
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
-index 992b8228ec..d2e95d191d 100644
+index 1c2d737e31..e34f0942a2 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
 @@ -6,7 +6,15 @@ import { desktopDownloadPage } from "@t3tools/shared/cliRelease";
@@ -11118,8 +10943,8 @@ index 992b8228ec..d2e95d191d 100644
 +} from "react";
  import { flushSync } from "react-dom";
  import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
- import { isElectron } from "../../env";
-@@ -30,9 +38,10 @@ import {
+ import { requestConfirmDialog } from "../../confirmDialog";
+@@ -31,9 +39,10 @@ import {
    isDesktopUpdateButtonDisabled,
    manualUpdateGuidance,
    resolveDesktopUpdateButtonAction,
@@ -11131,7 +10956,7 @@ index 992b8228ec..d2e95d191d 100644
  import { providerUpdateCheckFailedAtom, useCheckProviderUpdates } from "../ProviderUpdatesAction";
  import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
  import { Button } from "../ui/button";
-@@ -284,6 +293,15 @@ function SidebarUpdateControl() {
+@@ -293,6 +302,15 @@ function SidebarUpdateControl() {
    const state = useDesktopUpdateState();
    const gt = useGT();
    const messages = useMessages();
@@ -11147,7 +10972,7 @@ index 992b8228ec..d2e95d191d 100644
    // The desktop updates this machine, whose policy the primary environment reports.
    const updatesDenial = managedUpdatesDenial(usePrimaryManagedPolicy(), messages);
    const [isActionPending, setIsActionPending] = useState(false);
-@@ -530,6 +548,17 @@ function SidebarUpdateControl() {
+@@ -547,6 +565,17 @@ function SidebarUpdateControl() {
        />
      );
  
@@ -11165,7 +10990,7 @@ index 992b8228ec..d2e95d191d 100644
      if (run !== null) {
        const local: UpdateRunLocalState =
          run.localVersion === null
-@@ -569,6 +598,75 @@ function SidebarUpdateControl() {
+@@ -586,6 +615,75 @@ function SidebarUpdateControl() {
            />
          </SidebarMenuItem>
        );
@@ -11291,7 +11116,7 @@ index 0000000000..064ea50baf
 +  return <span className={props.className}>{gt`Updated ${{ time }}`}</span>;
 +}
 diff --git a/apps/web/src/components/usage/UsageLimits.tsx b/apps/web/src/components/usage/UsageLimits.tsx
-index 3bd6bf09b7..2bd8febf15 100644
+index f96f320cf5..fbc2445702 100644
 --- a/apps/web/src/components/usage/UsageLimits.tsx
 +++ b/apps/web/src/components/usage/UsageLimits.tsx
 @@ -23,7 +23,7 @@ import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
@@ -11351,7 +11176,7 @@ index 3bd6bf09b7..2bd8febf15 100644
                {pace ? <PaceIcon pace={pace} /> : null}
                <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
 diff --git a/apps/web/src/components/usage/UsageLimitsPooled.tsx b/apps/web/src/components/usage/UsageLimitsPooled.tsx
-index 53431ca529..04a2fdc142 100644
+index 430f536233..7caa27563c 100644
 --- a/apps/web/src/components/usage/UsageLimitsPooled.tsx
 +++ b/apps/web/src/components/usage/UsageLimitsPooled.tsx
 @@ -29,7 +29,7 @@ import {
@@ -11361,9 +11186,9 @@ index 53431ca529..04a2fdc142 100644
 -import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 +import { usePrimarySettings } from "../../hooks/useSettings";
  import { cn } from "../../lib/utils";
- import { formatUpcomingTimestamp } from "../../timestampFormat";
- import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-@@ -37,9 +37,11 @@ import { providerClients } from "../settings/providerDriverMeta";
+ import {
+   deriveProviderInstanceEntries,
+@@ -42,9 +42,11 @@ import { providerClients } from "../settings/providerDriverMeta";
  import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
  import { Button } from "../ui/button";
  import { OpenAI } from "../Icons";
@@ -11375,7 +11200,7 @@ index 53431ca529..04a2fdc142 100644
  import {
    collectExternalUsageLinks,
    collectLimitNotices,
-@@ -150,7 +152,7 @@ function SegmentPopover({
+@@ -173,7 +175,7 @@ function SegmentPopover({
    readonly redeem: ReturnType<typeof useResetCredit> | null;
    readonly onRedeem: (choice: ResetCreditChoice) => void;
  }) {
@@ -11384,7 +11209,7 @@ index 53431ca529..04a2fdc142 100644
    const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
    const gt = useGT();
    const m = useMessages();
-@@ -381,7 +383,7 @@ function SegmentTriggers({
+@@ -407,7 +409,7 @@ function SegmentTriggers({
    readonly index: number;
    readonly showAccountName: boolean;
  }) {
@@ -11393,7 +11218,7 @@ index 53431ca529..04a2fdc142 100644
    const popover = use(SegmentPopoverContext) ?? undefined;
    const payload: SegmentPayload = { account, window, reset, redeem };
    const remaining = remainingPercent(window);
-@@ -532,7 +534,7 @@ function LegendRow({
+@@ -580,7 +582,7 @@ function LegendRow({
    readonly now: number;
    readonly index: number;
  }) {
@@ -11402,7 +11227,7 @@ index 53431ca529..04a2fdc142 100644
    const popover = use(SegmentPopoverContext) ?? undefined;
    const { account, window } = payload;
    const remaining = remainingPercent(window);
-@@ -651,7 +653,7 @@ function PoolWindowCard({
+@@ -699,7 +701,7 @@ function PoolWindowCard({
    readonly label?: string | null | undefined;
    readonly description?: string | undefined;
  }) {
@@ -11411,7 +11236,7 @@ index 53431ca529..04a2fdc142 100644
    const m = useMessages();
    const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
    return (
-@@ -781,6 +783,11 @@ function PoolSection({
+@@ -829,6 +831,11 @@ function PoolSection({
          {links.map((link) => (
            <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
          ))}
@@ -11423,8 +11248,8 @@ index 53431ca529..04a2fdc142 100644
        </div>
        {windows.map((window) => {
          const details =
-@@ -807,7 +814,7 @@ export function UsageLimitsPooled({
-   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+@@ -855,7 +862,7 @@ export function UsageLimitsPooled({
+   readonly presentations: LimitPresentations;
    readonly now: number;
  }) {
 -  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
@@ -11433,7 +11258,7 @@ index 53431ca529..04a2fdc142 100644
    const m = useMessages();
    const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
 diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
-index d22b889705..c4f7e00dfe 100644
+index 5e9a45cd4e..a369c8a39d 100644
 --- a/apps/web/src/components/usage/UsagePage.tsx
 +++ b/apps/web/src/components/usage/UsagePage.tsx
 @@ -48,6 +48,7 @@ import { isModelPickerOpen } from "../../modelPickerVisibility";
@@ -11444,7 +11269,7 @@ index d22b889705..c4f7e00dfe 100644
  import { useAtomCommand } from "../../state/use-atom-command";
  import {
    enumerateDays,
-@@ -116,6 +117,7 @@ import {
+@@ -121,6 +122,7 @@ import {
    saveUsagePagePreferences,
    type UsagePagePreferences,
  } from "./usagePagePreferences";
@@ -11452,7 +11277,7 @@ index d22b889705..c4f7e00dfe 100644
  
  function isUsageMetric(value: string | null | undefined): value is UsageMetric {
    return METRIC_OPTIONS.some((option) => option.value === value);
-@@ -186,6 +188,11 @@ function UsageModelDialogHost({
+@@ -191,6 +193,11 @@ function UsageModelDialogHost({
  
  export function UsagePage() {
    const [preferences, setPreferences] = useState(readUsagePagePreferences);
@@ -11464,7 +11289,7 @@ index d22b889705..c4f7e00dfe 100644
    const keybindings = useAtomValue(primaryServerKeybindingsAtom);
    const hour12 = usePrimarySettings((settings) => resolveHour12(settings.timestampFormat));
    const gt = useGT();
-@@ -582,6 +589,8 @@ export function UsagePage() {
+@@ -587,6 +594,8 @@ export function UsagePage() {
                  hours={hours}
                  showingKept={showingKept}
                  metric={metric === "tokens" ? "tokens" : "cost"}
@@ -11473,7 +11298,7 @@ index d22b889705..c4f7e00dfe 100644
                  selectedEnvironments={selectedEnvironments}
                  hiddenProviders={hiddenProviders}
                  refreshingUsage={refreshingUsage}
-@@ -630,6 +639,8 @@ function UsageOverview({
+@@ -635,6 +644,8 @@ function UsageOverview({
    hours,
    showingKept,
    metric,
@@ -11482,7 +11307,7 @@ index d22b889705..c4f7e00dfe 100644
    selectedEnvironments,
    hiddenProviders,
    refreshingUsage,
-@@ -643,6 +654,8 @@ function UsageOverview({
+@@ -648,6 +659,8 @@ function UsageOverview({
    readonly hours: readonly string[];
    readonly showingKept: boolean;
    readonly metric: "tokens" | "cost";
@@ -11491,7 +11316,7 @@ index d22b889705..c4f7e00dfe 100644
    readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
    readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
    readonly refreshingUsage: boolean;
-@@ -652,7 +665,6 @@ function UsageOverview({
+@@ -657,7 +670,6 @@ function UsageOverview({
    const gt = useGT();
    const locale = useLocale();
    const m = useMessages();
@@ -11499,7 +11324,7 @@ index d22b889705..c4f7e00dfe 100644
    const shownHourly = shownWindow.resolution === "hour";
    const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
    // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
-@@ -680,6 +692,17 @@ function UsageOverview({
+@@ -685,6 +697,17 @@ function UsageOverview({
      ),
      m,
    );
@@ -11517,7 +11342,7 @@ index d22b889705..c4f7e00dfe 100644
    const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
      shownHourly ? merged.hourly : merged.daily
    ).toReversed();
-@@ -855,7 +878,7 @@ function UsageOverview({
+@@ -860,7 +883,7 @@ function UsageOverview({
          <h2 className="text-sm font-medium text-foreground">
            <T>Totals</T>
          </h2>
@@ -11526,7 +11351,7 @@ index d22b889705..c4f7e00dfe 100644
            <Metric
              loading={loadingPartial}
              label={gt`Processed tokens`}
-@@ -866,6 +889,11 @@ function UsageOverview({
+@@ -871,6 +894,11 @@ function UsageOverview({
              label={gt`Cached input`}
              value={formatTokens(merged.cachedInputTokens, locale)}
            />
@@ -11538,15 +11363,15 @@ index d22b889705..c4f7e00dfe 100644
            <Metric
              loading={loadingPartial}
              label={gt`Uncached input`}
-@@ -881,6 +909,7 @@ function UsageOverview({
+@@ -886,6 +914,7 @@ function UsageOverview({
              label={gt`Cache savings`}
-             value={formatUsd(merged.costQuality.cacheSavingsUsd, locale)}
+             value={formatCacheSavings(merged.costQuality, m, locale)}
            />
 +          <UsageWorkTimeMetrics {...workWindow} />
          </dl>
        </section>
  
-@@ -925,13 +954,14 @@ function UsageOverview({
+@@ -930,13 +959,14 @@ function UsageOverview({
              value={[breakdown]}
              onValueChange={(next) => {
                const value = next[0];
@@ -11562,7 +11387,7 @@ index d22b889705..c4f7e00dfe 100644
                ] as const
              ).map((option) => (
                <Toggle key={option.value} value={option.value}>
-@@ -941,7 +971,9 @@ function UsageOverview({
+@@ -946,7 +976,9 @@ function UsageOverview({
            </ToggleGroup>
          </div>
  
@@ -11937,10 +11762,10 @@ index 0000000000..18c8b7d11e
 +  });
 +});
 diff --git a/apps/web/src/index.css b/apps/web/src/index.css
-index ae43e5fc34..b6e931fece 100644
+index 318598b516..60c6fe7ea8 100644
 --- a/apps/web/src/index.css
 +++ b/apps/web/src/index.css
-@@ -142,7 +142,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -165,7 +165,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    --workspace-controls-right: calc(env(safe-area-inset-right) + 0.75rem);
    --workspace-native-controls-inset: 0px;
    --workspace-titlebar-scroll-fade-height: 1.5rem;
@@ -11949,7 +11774,7 @@ index ae43e5fc34..b6e931fece 100644
    --html-preview-max-width: var(--chat-content-max-width);
    --thread-details-panel-width: 17.5rem;
    /* The prompt on phones: iOS zooms into any input under 16px on focus. */
-@@ -255,6 +255,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -278,6 +278,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    --animate-voice-level-in: voice-level-in 240ms ease-out;
    --color-warning-foreground: var(--warning-foreground);
    --color-warning: var(--warning);
@@ -11959,7 +11784,7 @@ index ae43e5fc34..b6e931fece 100644
    --color-warning-surface: var(--warning-surface);
    --color-error-foreground: var(--error-foreground);
    --color-tool-error-icon: var(--tool-error-icon);
-@@ -1232,6 +1235,47 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1297,6 +1300,47 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
  }
  
  /* Suppress all transitions during theme changes */
@@ -12007,7 +11832,7 @@ index ae43e5fc34..b6e931fece 100644
  .no-transitions,
  .no-transitions *,
  .no-transitions *::before,
-@@ -1258,6 +1302,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1323,6 +1367,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    --popover: var(--color-white);
    --popover-foreground: var(--color-zinc-900);
    --primary: oklch(0.488 0.217 264);
@@ -12016,7 +11841,7 @@ index ae43e5fc34..b6e931fece 100644
    --primary-foreground: var(--color-white);
    --secondary: var(--color-zinc-50);
    --secondary-foreground: var(--color-zinc-800);
-@@ -1330,6 +1376,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
+@@ -1397,6 +1443,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
      --popover: color-mix(in srgb, var(--color-neutral-950) 97%, var(--color-white));
      --popover-foreground: var(--color-neutral-100);
      --primary: oklch(0.571 0.21 264);
@@ -12024,7 +11849,7 @@ index ae43e5fc34..b6e931fece 100644
      --secondary: --alpha(var(--color-white) / 3%);
      --secondary-foreground: var(--color-neutral-100);
      --muted: --alpha(var(--color-white) / 3%);
-@@ -1952,6 +1999,136 @@ body {
+@@ -2035,6 +2082,136 @@ body {
    background-size: var(--surface-grain-size);
  }
  
@@ -12161,7 +11986,7 @@ index ae43e5fc34..b6e931fece 100644
  pre,
  code {
    font-family: var(--font-mono);
-@@ -2569,7 +2746,7 @@ code {
+@@ -2653,7 +2830,7 @@ code {
  /* Chat width setting. Comfortable keeps the default --chat-content-max-width,
     which sizes the timeline lane, the composer, and ChatCanvas's width probe. */
  :root[data-chat-width="wide"] {
@@ -12170,7 +11995,7 @@ index ae43e5fc34..b6e931fece 100644
  }
  
  :root[data-chat-width="full"] {
-@@ -2704,6 +2881,28 @@ code {
+@@ -2788,6 +2965,28 @@ code {
    animation: preview-loading-progress 5.3s cubic-bezier(0.1, 0.5, 0.2, 1) forwards;
  }
  
@@ -12221,10 +12046,10 @@ index 21a4ca668d..1d53c07c5e 100644
  import.meta.hot?.dispose(stopTrackingKeyboardLayout);
  
 diff --git a/apps/web/src/onboarding/providerReadiness.logic.ts b/apps/web/src/onboarding/providerReadiness.logic.ts
-index 5b334d3587..ffe95be99d 100644
+index 25cebbf0a0..b7499dd9ea 100644
 --- a/apps/web/src/onboarding/providerReadiness.logic.ts
 +++ b/apps/web/src/onboarding/providerReadiness.logic.ts
-@@ -44,6 +44,13 @@ export function getOnboardingProviderState(provider: ServerProvider | undefined)
+@@ -40,6 +40,13 @@ export function getOnboardingProviderState(provider: ServerProvider | undefined)
    return "attention";
  }
  
@@ -12238,7 +12063,7 @@ index 5b334d3587..ffe95be99d 100644
  /** The terminal sign-in command for Claude Code and Codex; other agents have none. */
  export function resolveOnboardingProviderLoginCommand(
    provider: ServerProvider,
-@@ -55,7 +62,7 @@ export function resolveOnboardingProviderLoginCommand(
+@@ -51,7 +58,7 @@ export function resolveOnboardingProviderLoginCommand(
    if (provider.driver === "claudeAgent") {
      const config = decodeClaudeSettings(instance?.config ?? {});
      const binaryPath = Option.isSome(config) ? config.value.binaryPath : "claude";
@@ -12316,10 +12141,10 @@ index 0000000000..a0cd054372
 +  return useSyncExternalStore(subscribe, readPaperGrain, () => "subtle");
 +}
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index c1e51217d7..2f3766b263 100644
+index ba416ab79a..9a2f90265a 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -48,6 +48,7 @@ import { Button } from "../components/ui/button";
+@@ -50,6 +50,7 @@ import { Button } from "../components/ui/button";
  import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
  import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
  import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
@@ -12327,7 +12152,7 @@ index c1e51217d7..2f3766b263 100644
  import { isElectron } from "../env";
  import { useClientSettings } from "../hooks/useSettings";
  import {
-@@ -161,6 +162,7 @@ function RootRouteView() {
+@@ -164,6 +165,7 @@ function RootRouteView() {
    return (
      <ToastProvider>
        <AnchoredToastProvider>
@@ -12364,7 +12189,7 @@ index 1873825bdd..834158a400 100644
        for (const mode of ["light", "dark"] as const) {
          const colors = getThemeColorsForMode(theme, mode);
 diff --git a/apps/web/src/themePalette.ts b/apps/web/src/themePalette.ts
-index 29901a9e9d..8755730132 100644
+index 92977d0ab2..7869bbf5cd 100644
 --- a/apps/web/src/themePalette.ts
 +++ b/apps/web/src/themePalette.ts
 @@ -43,6 +43,7 @@ import {
@@ -12443,7 +12268,7 @@ index 0000000000..f1c246d36e
 +  });
 +}
 diff --git a/apps/web/src/timestampFormat.ts b/apps/web/src/timestampFormat.ts
-index cf93d79c8f..281905d1ae 100644
+index a38b6dc291..e1256018e7 100644
 --- a/apps/web/src/timestampFormat.ts
 +++ b/apps/web/src/timestampFormat.ts
 @@ -288,6 +288,22 @@ export function formatDayAwareTimestamp(
@@ -12470,10 +12295,10 @@ index cf93d79c8f..281905d1ae 100644
  export function formatUpcomingTimestamp(
    isoDate: string,
 diff --git a/apps/web/vite.config.ts b/apps/web/vite.config.ts
-index 04c47e1b22..f3788e0ee0 100644
+index 94835a3604..1934baaa5e 100644
 --- a/apps/web/vite.config.ts
 +++ b/apps/web/vite.config.ts
-@@ -380,7 +380,6 @@ function bundledDevStableNamesPlugin(): Plugin {
+@@ -381,7 +381,6 @@ function bundledDevStableNamesPlugin(): Plugin {
  
  // Stamps index.html's title with the name branding.ts resolves once the app
  // loads, so a tab opens on the right channel instead of flashing another's.
@@ -12481,7 +12306,7 @@ index 04c47e1b22..f3788e0ee0 100644
  function bootstrapTitlePlugin(): Plugin {
    let development = false;
    return {
-@@ -394,7 +393,7 @@ function bootstrapTitlePlugin(): Plugin {
+@@ -395,7 +394,7 @@ function bootstrapTitlePlugin(): Plugin {
          hostedAppChannel: configuredHostedAppChannel,
          development,
        });
@@ -12491,7 +12316,7 @@ index 04c47e1b22..f3788e0ee0 100644
      },
    };
 diff --git a/docs/user/README.md b/docs/user/README.md
-index 278d0378dd..44b92cfb87 100644
+index 8785af30c9..1b09009a44 100644
 --- a/docs/user/README.md
 +++ b/docs/user/README.md
 @@ -58,6 +58,7 @@ T3 Code is an open-source control plane for coding agents. It gives the coding a
@@ -12527,10 +12352,10 @@ index 258c4a9745..565b6c0134 100644
  
  Git-backed projects show branch and worktree controls below the composer before the first message. Turn on **Settings → Appearance → Composer context** (web and desktop) to keep those controls visible after the thread starts.
 diff --git a/docs/user/composer.md b/docs/user/composer.md
-index 1e42bb0666..3c8e5873a9 100644
+index ededb90d66..77babe4b68 100644
 --- a/docs/user/composer.md
 +++ b/docs/user/composer.md
-@@ -176,6 +176,7 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
+@@ -177,6 +177,7 @@ Type `:skill-name` to use the same skill picker as a text expander on web, deskt
  - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
  - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
  - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
@@ -12539,7 +12364,7 @@ index 1e42bb0666..3c8e5873a9 100644
  ## Goals
  
 diff --git a/docs/user/providers-antigravity.md b/docs/user/providers-antigravity.md
-index 51acd3e002..b1cfbb9cbd 100644
+index 851cb13ff0..793ec864d3 100644
 --- a/docs/user/providers-antigravity.md
 +++ b/docs/user/providers-antigravity.md
 @@ -61,3 +61,7 @@ Add a separate Antigravity instance in **Settings → Providers** for each Googl
@@ -12551,13 +12376,13 @@ index 51acd3e002..b1cfbb9cbd 100644
 +
 +Choose **Add Antigravity account** in **Settings → Providers** and sign in. Pick the account in the model picker; T3 Code never switches for you.
 diff --git a/docs/user/providers-claude.md b/docs/user/providers-claude.md
-index c3557a5f3e..bef5f84ca2 100644
+index 1a0fba3f39..28c054f1f6 100644
 --- a/docs/user/providers-claude.md
 +++ b/docs/user/providers-claude.md
-@@ -71,3 +71,7 @@ Create a separate Claude instance with its own config directory (e.g. `~/.claude
- | `ANTHROPIC_API_KEY`    | Explicitly empty                         |
+@@ -76,3 +76,7 @@ Add unlisted OpenRouter models via **Add custom model** in the instance settings
  
- Add unlisted OpenRouter models via **Add custom model** in the instance settings. See the [OpenRouter Claude Code guide](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration) or [Claude Code Router](https://github.com/musistudio/claude-code-router) for local router setup.
+ 1. Add `t3-code` to `upstream.claude.header-defaults.native-entrypoints` in the hub's config. Without it, the hub rewrites T3 Code's requests, and a thread can write most of its conversation to the cache again.
+ 2. Then add `ENABLE_PROMPT_CACHING_1H=1` to the Claude instance's **Environment variables**. Without it, the cache lasts 5 minutes instead of 1 hour.
 +
 +## Use a second Claude account
 +
@@ -12604,47 +12429,75 @@ index 0000000000..259b24c0c6
 +
 +To keep going in the same thread instead, click **Resume** in the composer. Resuming starts a new turn allowance. After a context pause, only the turn limit applies until you send a message yourself.
 diff --git a/docs/user/usage.md b/docs/user/usage.md
-index 000cf47baf..b0ee446e94 100644
+index 086ba333ce..6bb918390f 100644
 --- a/docs/user/usage.md
 +++ b/docs/user/usage.md
-@@ -15,6 +15,17 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
- - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
+@@ -16,15 +16,16 @@ Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigr
+ - **Custom data directories**: Honors `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `GROK_HOME`, `COPILOT_HOME`, `PI_CODING_AGENT_DIR` / `PI_CODING_AGENT_SESSION_DIR`, `OPENCODE_DATA_DIR`, `ANTIGRAVITY_DATA_DIR`, and `XDG_DATA_HOME` (Muse). Use absolute or `~/` paths. Set `T3CODE_HOST_ID` to pin a container's host identity.
  - **Exclusions**: Codex and Claude Code 2.0.63+ text-generation runs (titles, commits, PR text, review guides) are not included.
  
+-## See your year in Wrapped
 +## Cost by project and thread
-+
+ 
+-**T3 Code Wrapped 2026** is a short story about your year: your models, your hours, and what your agents did across all your computers. It ends with a card you can share.
 +Pick **Project** in the **Breakdown** toggle to see cost per project for the selected period; open a project for its models and threads. Costs are priced at API rates, so on a subscription they are not what you pay.
-+
+ 
+-- **Open it**: Click the gift in the sidebar, run **Open Wrapped 2026** from the command palette, or type `/wrapped` in the composer. On mobile, it is at the top of **Usage**.
+-- **All your computers**: Every connected environment counts. One that is offline still counts if this device read it before. An environment on an older T3 Code is read from its threads, so some numbers are missing.
+-- **Other tools**: Wrapped can compare T3 Code with what your agents cost everywhere. That uses the same permission as Usage, so it asks first. Changing it later in **Settings → Providers** changes both.
+-- **Prices** are API-equivalent estimates, not what you paid, and start when T3 Code began storing token counts.
+-- **Privacy**: Rankings are looked up on your device, so Wrapped itself sends no numbers anywhere. The card has no project names, computer names, or prices.
 +- These totals cover only turns run in T3 Code threads, so they can be lower than the model breakdown, which also reads agent history from outside T3 Code.
 +- A **+** after a cost means part of it is missing: turns from before T3 Code recorded token counts, turns the agent reported only partly, or a model with no known price. Set one in **Model prices**.
 +
 +## Subscription quota in a thread
 +
 +The telemetry bar shows how much of your subscription limit is left for the selected model and when it resets, or how much is used if **Usage → Limits** is set to show that. Select it to see every limit and how old the numbers are. They are read again after a turn ends, when you open them, and when you switch accounts. For Antigravity it reads the account the `agy` command line is signed in to, which can differ from the sign-in in T3 Code.
-+
- ## Custom model prices and filtering
  
- - **Custom prices & model mapping**: Open the environment dropdown on **Usage → Model prices** (or click **Set price** on an unpriced model) to set USD per million input/output/cache tokens, or set **Map to** to merge a preview/alias model ID into a target model's totals.
+ ## Read usage from the CLI
+ 
 diff --git a/packages/client-runtime/package.json b/packages/client-runtime/package.json
-index 670f6ffd2e..fc71399c88 100644
+index 75225ca5a9..3acb0626be 100644
 --- a/packages/client-runtime/package.json
 +++ b/packages/client-runtime/package.json
-@@ -608,6 +608,10 @@
-       "types": "./src/state/contextWindow.ts",
-       "default": "./src/state/contextWindow.ts"
-     },
-+    "./state/thread-telemetry": {
-+      "types": "./src/state/threadTelemetry.ts",
-+      "default": "./src/state/threadTelemetry.ts"
-+    },
-     "./state/thread-subagents": {
-       "types": "./src/state/threadSubagents.ts",
-       "default": "./src/state/threadSubagents.ts"
+@@ -305,7 +305,8 @@
+     "./composer-editor/inline-context-references": "./src/composerEditor/inlineContextReferences.ts",
+     "./composer-editor/selection": "./src/composerEditor/selection.ts",
+     "./composer-editor/attachment-insertion": "./src/composerEditor/attachmentInsertion.ts",
+-    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts"
++    "./composer-editor/markdown-math": "./src/composerEditor/markdownMath.ts",
++    "./state/thread-telemetry": "./src/state/threadTelemetry.ts"
+   },
+   "dependencies": {
+     "@pierre/diffs": "catalog:",
+diff --git a/packages/client-runtime/src/customModelEditor.ts b/packages/client-runtime/src/customModelEditor.ts
+index 86ba7dff56..00aec84a31 100644
+--- a/packages/client-runtime/src/customModelEditor.ts
++++ b/packages/client-runtime/src/customModelEditor.ts
+@@ -304,6 +304,7 @@ export function definitionFromDraft(draft: CustomModelDraft): CustomModelDefinit
+ export const MAX_CUSTOM_MODEL_LENGTH = 256;
+ 
+ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, string>> = {
++  [ProviderDriverKind.make("antigravity")]: "gemini-4-neon",
+   [ProviderDriverKind.make("codex")]: "gpt-6.7-codex-ultra-preview",
+   [ProviderDriverKind.make("claudeAgent")]: "claude-sonnet-5",
+   [ProviderDriverKind.make("cursor")]: "claude-sonnet-4-6",
+@@ -315,8 +316,8 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
+ export const customModelPlaceholder = (driver: ProviderDriverKind | null): string =>
+   (driver && CUSTOM_MODEL_PLACEHOLDER_BY_KIND[driver]) ?? "model-slug";
+ 
+-/** Antigravity's models come from its own account only. */
+-export const supportsCustomModels = (driver: string | null): boolean => driver !== "antigravity";
++/** Allow custom model entries for all drivers, including Antigravity. */
++export const supportsCustomModels = (_driver: string | null): boolean => true;
+ 
+ /** The options T3 Code knows how to pass to a driver, labelled in the UI language. */
+ export const optionPresets = (
 diff --git a/packages/client-runtime/src/operations/commands.ts b/packages/client-runtime/src/operations/commands.ts
-index f2db30d33c..abeb272265 100644
+index 7d9d8f17d9..5bdad0b46f 100644
 --- a/packages/client-runtime/src/operations/commands.ts
 +++ b/packages/client-runtime/src/operations/commands.ts
-@@ -238,6 +238,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
+@@ -235,6 +235,8 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
    readonly dispatchMode?: "auto" | "queue" | "steer" | "restart" | "start";
    /** Start a new provider session; needs the server's `freshContext` capability. */
    readonly freshContext?: boolean;
@@ -12653,7 +12506,7 @@ index f2db30d33c..abeb272265 100644
    /** Defaults to true. Callers with their own retry queue opt out so a dead socket fails fast. */
    readonly resendAfterSocketLoss?: boolean;
    /**
-@@ -985,6 +987,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+@@ -1000,6 +1002,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
            ? {}
            : { sourcePlanRef: input.sourceProposedPlan }),
          ...(input.freshContext ? { freshContext: true } : {}),
@@ -12661,7 +12514,7 @@ index f2db30d33c..abeb272265 100644
          dispatchMode: { type: "start_immediately" },
        },
        resend,
-@@ -1016,6 +1019,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
+@@ -1030,6 +1033,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
          ? {}
          : { sourcePlanRef: input.sourceProposedPlan }),
        ...(input.freshContext ? { freshContext: true } : {}),
@@ -12670,12 +12523,12 @@ index f2db30d33c..abeb272265 100644
        dispatchMode,
      },
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index 8ff22cf858..f1c5ac153b 100644
+index 9444a683a8..b573a29d8a 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
-@@ -1804,6 +1804,14 @@ export function createServerEnvironmentAtoms<R, E>(
-         );
-       }),
+@@ -1900,6 +1900,14 @@ export function createServerEnvironmentAtoms<R, E>(
+               }),
+             ),
      }),
 +    // Totals for one thread or project from T3's own turn records. They change only when a
 +    // turn ends, so a slow refresh keeps an open thread current without rescanning often.
@@ -12688,7 +12541,7 @@ index 8ff22cf858..f1c5ac153b 100644
      resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
        label: "environment-data:server:resource-telemetry",
        tag: WS_METHODS.subscribeResourceTelemetry,
-@@ -2134,6 +2142,10 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2230,6 +2238,10 @@ export function createServerEnvironmentAtoms<R, E>(
        tag: WS_METHODS.workflowsResume,
        concurrency: workflowRunConcurrency,
      }),
@@ -13177,10 +13030,10 @@ index 0000000000..baa824ccf8
 +  return summary === undefined ? { state: "idle" } : { state: "ready", summary: summary.text };
 +}
 diff --git a/packages/client-runtime/src/state/usage.ts b/packages/client-runtime/src/state/usage.ts
-index 0d6a20402f..65af92855b 100644
+index 6df6a7b020..14df9655a0 100644
 --- a/packages/client-runtime/src/state/usage.ts
 +++ b/packages/client-runtime/src/state/usage.ts
-@@ -109,7 +109,7 @@ export async function refreshUsageLimits<A>(
+@@ -110,7 +110,7 @@ export async function refreshUsageLimits<A>(
    } finally {
      if (limitsRefreshes.get(environmentId) === entry) limitsRefreshes.delete(environmentId);
      // oxlint-disable-next-line effecttsgo/global-date -- plain async function that stamps the next allowed automatic refresh
@@ -13240,10 +13093,10 @@ index 0000000000..f13c03965d
 +export const BrewOrchestratorStartResult = Schema.Struct({ runId: Schema.String });
 +export type BrewOrchestratorStartResult = typeof BrewOrchestratorStartResult.Type;
 diff --git a/packages/contracts/src/clientRpcPermissions.ts b/packages/contracts/src/clientRpcPermissions.ts
-index a7758eed8e..f964261709 100644
+index e04f164e00..1b20a9411c 100644
 --- a/packages/contracts/src/clientRpcPermissions.ts
 +++ b/packages/contracts/src/clientRpcPermissions.ts
-@@ -97,6 +97,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
+@@ -98,6 +98,7 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
    // An answer, a resume and a cancel each decide what a run's agents do next.
    [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,
    [WS_METHODS.workflowsResume]: AuthOrchestrationOperateScope,
@@ -13251,20 +13104,8 @@ index a7758eed8e..f964261709 100644
    [WS_METHODS.workflowsCancel]: AuthOrchestrationOperateScope,
    // The server runs this file: saving it is running code there, as a terminal does.
    [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
-diff --git a/packages/contracts/src/index.ts b/packages/contracts/src/index.ts
-index f38bb856b3..dc4eee5b6d 100644
---- a/packages/contracts/src/index.ts
-+++ b/packages/contracts/src/index.ts
-@@ -72,6 +72,7 @@ export * from "./scheduledTask.ts";
- export * from "./homeWidget.ts";
- export * from "./milestones.ts";
- export * from "./workflow.ts";
-+export * from "./brewOrchestrator.ts";
- export * from "./worktreeMcp.ts";
- export * from "./resourceTelemetry.ts";
- export * from "./rpc.ts";
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index cbb08866d6..7d4ec66479 100644
+index ec3ae049d7..7b5faaf459 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -302,6 +302,34 @@ export interface DesktopUpdateState {
@@ -13323,10 +13164,10 @@ index cbb08866d6..7d4ec66479 100644
  
  export const DesktopCliCommandStateSchema = Schema.Struct({
 diff --git a/packages/contracts/src/orchestrationV2.ts b/packages/contracts/src/orchestrationV2.ts
-index 0d16791fed..b883bfc518 100644
+index 58bcb906f6..5b2c22f041 100644
 --- a/packages/contracts/src/orchestrationV2.ts
 +++ b/packages/contracts/src/orchestrationV2.ts
-@@ -3899,6 +3899,8 @@ export const OrchestrationV2Command = Schema.Union([
+@@ -4004,6 +4004,8 @@ export const OrchestrationV2Command = Schema.Union([
      usageLimitRecoveryRequestId: Schema.optional(CommandId),
      deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
      explicitQueue: Schema.optional(Schema.Literal(true)),
@@ -13349,10 +13190,10 @@ index 4769bfd795..66b22759cf 100644
    hasSubagents: Schema.Boolean,
    // Native model ids the provider reported for the main agent's work. Absent means unknown.
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 45377a7b9d..02920c6fe0 100644
+index d30f5d94f0..36646d1dd3 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -444,7 +444,14 @@ import {
+@@ -448,7 +448,14 @@ import {
    ProviderConsumeResetCreditInput,
    ProviderConsumeResetCreditResult,
  } from "./providerUsageLimits.ts";
@@ -13365,10 +13206,10 @@ index 45377a7b9d..02920c6fe0 100644
 +  WorkUsageInput,
 +  WorkUsageReport,
 +} from "./usage.ts";
+ import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
  import {
    StorageCleanupReport,
-   DatabaseReclaimError,
-@@ -475,6 +482,7 @@ import {
+@@ -480,6 +487,7 @@ import {
    WorkflowRunsUpdate,
    WorkflowRunsSubscribeInput,
  } from "./workflow.ts";
@@ -13376,15 +13217,15 @@ index 45377a7b9d..02920c6fe0 100644
  import {
    ScheduledTaskDeleteInput,
    ScheduledTaskDeleteResult,
-@@ -702,6 +710,7 @@ export const WS_METHODS = {
-   serverReportClientActivity: "server.reportClientActivity",
+@@ -710,6 +718,7 @@ export const WS_METHODS = {
    serverGetUsageSummary: "server.getUsageSummary",
    serverRefreshUsageRates: "server.refreshUsageRates",
+   serverGetWrappedHistory: "server.getWrappedHistory",
 +  serverGetWorkUsage: "server.getWorkUsage",
  
    workflowsSubscribe: "workflows.subscribe",
    workflowsCounts: "workflows.counts",
-@@ -709,6 +718,7 @@ export const WS_METHODS = {
+@@ -717,6 +726,7 @@ export const WS_METHODS = {
    workflowsAbout: "workflows.about",
    workflowsAnswer: "workflows.answer",
    workflowsResume: "workflows.resume",
@@ -13392,7 +13233,7 @@ index 45377a7b9d..02920c6fe0 100644
    workflowsCancel: "workflows.cancel",
    workflowsGetDefinition: "workflows.getDefinition",
    workflowsSaveDefinition: "workflows.saveDefinition",
-@@ -1349,6 +1359,12 @@ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
+@@ -1370,6 +1380,12 @@ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
    error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
  });
  
@@ -13405,7 +13246,7 @@ index 45377a7b9d..02920c6fe0 100644
  const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
    payload: Schema.Struct({}),
    success: UsagePricing,
-@@ -2624,6 +2640,12 @@ const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
+@@ -2657,6 +2673,12 @@ const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
    error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
  });
  
@@ -13418,15 +13259,15 @@ index 45377a7b9d..02920c6fe0 100644
  const WsWorkflowsResumeRpc = Rpc.make(WS_METHODS.workflowsResume, {
    payload: WorkflowRunResumeInput,
    error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
-@@ -2858,6 +2880,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2893,6 +2915,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerListTextGeneratorModelsRpc,
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
 +  WsServerGetWorkUsageRpc,
    WsServerRefreshUsageRatesRpc,
+   WsServerGetWrappedHistoryRpc,
    WsServerSignalProcessRpc,
-   WsWorkflowsSubscribeRpc,
-@@ -2866,6 +2889,7 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2902,6 +2925,7 @@ export const WsRpcGroup = RpcGroup.make(
    WsWorkflowsAboutRpc,
    WsWorkflowsAnswerRpc,
    WsWorkflowsResumeRpc,
@@ -13435,10 +13276,10 @@ index 45377a7b9d..02920c6fe0 100644
    WsWorkflowsGetDefinitionRpc,
    WsWorkflowsSaveDefinitionRpc,
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index f44d54b95a..bf50b44fca 100644
+index b71087de55..86859a04c8 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -115,6 +115,18 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
+@@ -117,6 +117,18 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
  export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
  const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
  
@@ -13457,7 +13298,7 @@ index f44d54b95a..bf50b44fca 100644
  export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
  export const MAX_SNOOZE_PRESETS = 8;
  export const SnoozePresetDay = Schema.Literals([
-@@ -445,6 +457,8 @@ export const ClientSettingsSchema = Schema.Struct({
+@@ -480,6 +492,8 @@ export const ClientSettingsSchema = Schema.Struct({
      Schema.withDecodingDefault(Effect.succeed("chat" as const)),
    ),
    usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -13466,7 +13307,7 @@ index f44d54b95a..bf50b44fca 100644
    effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
    loadBalancingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
    loadBalancingWeights: LoadBalancingWeights.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
-@@ -585,6 +599,10 @@ export const ClientSettingsSchema = Schema.Struct({
+@@ -624,6 +638,10 @@ export const ClientSettingsSchema = Schema.Struct({
      Schema.withDecodingDefault(Effect.succeed("status" as const)),
    ),
    screenReaderWindowTitle: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -13477,7 +13318,7 @@ index f44d54b95a..bf50b44fca 100644
    // Retired Labs toggle. Still read as the default for the Usage item in threadDetailsItems.
    threadDetailsUsageEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
    // Sparse show/hide overrides for thread details card items. Missing ids use the client's
-@@ -1585,6 +1603,14 @@ export const ServerSettings = Schema.Struct({
+@@ -1654,6 +1672,14 @@ export const ServerSettings = Schema.Struct({
    ),
    idleCompaction: Schema.optionalKey(IdleCompactionMode),
    snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -13492,7 +13333,7 @@ index f44d54b95a..bf50b44fca 100644
    autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
    snoozePresets: SnoozePresetSettings.pipe(
      Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
-@@ -2382,6 +2408,9 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2453,6 +2479,9 @@ export const ServerSettingsPatch = Schema.Struct({
    sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
    autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
    snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
@@ -13503,10 +13344,10 @@ index f44d54b95a..bf50b44fca 100644
    hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
    hideTaggedThreads: Schema.optionalKey(Schema.Boolean),
 diff --git a/packages/contracts/src/usage.ts b/packages/contracts/src/usage.ts
-index 464d030fd5..a1c3c0ba47 100644
+index 962b98de06..517f9e678f 100644
 --- a/packages/contracts/src/usage.ts
 +++ b/packages/contracts/src/usage.ts
-@@ -189,6 +189,54 @@ export const UsageSummary = Schema.Struct({
+@@ -194,6 +194,54 @@ export const UsageSummary = Schema.Struct({
  });
  export type UsageSummary = typeof UsageSummary.Type;
  
@@ -13562,44 +13403,32 @@ index 464d030fd5..a1c3c0ba47 100644
    reason: Schema.Literals(["scanFailed", "invalidWindow"]),
    detail: TrimmedNonEmptyString,
 diff --git a/packages/provider-core/src/server/pathExpansion.ts b/packages/provider-core/src/server/pathExpansion.ts
-index 7708899801..bdf532fb61 100644
+index 62283905ac..61197958d0 100644
 --- a/packages/provider-core/src/server/pathExpansion.ts
 +++ b/packages/provider-core/src/server/pathExpansion.ts
-@@ -11,7 +11,7 @@ export function expandHomePath(value: string, home: string): string {
-   return value;
- }
- 
--const HOME_PATH_VARIABLES = new Set(["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME"]);
-+const HOME_PATH_VARIABLES = new Set(["CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME", "DSH_HOME"]);
+@@ -16,6 +16,7 @@ const HOME_PATH_VARIABLES = new Set([
+   "CLAUDE_CONFIG_DIR",
+   "COPILOT_HOME",
+   "GROK_HOME",
++  "DSH_HOME",
+ ]);
  
  export function expandHomeVariable(name: string, value: string, home: string): string {
-   return HOME_PATH_VARIABLES.has(name) ? expandHomePath(value, home) : value;
 diff --git a/packages/shared/package.json b/packages/shared/package.json
-index 5d605bbd65..f442f9fc05 100644
+index 0214b57cc8..348613a584 100644
 --- a/packages/shared/package.json
 +++ b/packages/shared/package.json
-@@ -5,6 +5,10 @@
-   "exports": {
-     "./directoryEntries": "./src/directoryEntries.ts",
-     "./read-aloud": "./src/readAloud.ts",
-+    "./recoveryPacket": {
-+      "types": "./src/recoveryPacket.ts",
-+      "import": "./src/recoveryPacket.ts"
-+    },
-     "./formatBytes": {
-       "types": "./src/formatBytes.ts",
-       "import": "./src/formatBytes.ts"
-@@ -546,6 +550,10 @@
-       "types": "./src/claudeCompaction.ts",
-       "import": "./src/claudeCompaction.ts"
-     },
-+    "./autoGuard": {
-+      "types": "./src/autoGuard.ts",
-+      "import": "./src/autoGuard.ts"
-+    },
-     "./nodeSqliteClient": {
-       "types": "./src/nodeSqliteClient.ts",
-       "import": "./src/nodeSqliteClient.ts"
+@@ -217,7 +217,9 @@
+     "./threadFindBlockTags": "./src/threadFindBlockTags.ts",
+     "./assistantInsights": "./src/assistantInsights.ts",
+     "./hostRequest": "./src/hostRequest.ts",
+-    "./turnFoldReplies": "./src/turnFoldReplies.ts"
++    "./turnFoldReplies": "./src/turnFoldReplies.ts",
++    "./recoveryPacket": "./src/recoveryPacket.ts",
++    "./autoGuard": "./src/autoGuard.ts"
+   },
+   "dependencies": {
+     "@noble/curves": "catalog:",
 diff --git a/packages/shared/src/autoGuard.test.ts b/packages/shared/src/autoGuard.test.ts
 new file mode 100644
 index 0000000000..b5e3b9a2ec
@@ -14227,7 +14056,7 @@ index 0000000000..dd8f23c172
 +  return [heading, ...listed, summary].join("\n");
 +}
 diff --git a/packages/shared/src/themePalettes.ts b/packages/shared/src/themePalettes.ts
-index 294ac06ee9..d598a35a80 100644
+index d57ca1e6fe..dd5052fd6c 100644
 --- a/packages/shared/src/themePalettes.ts
 +++ b/packages/shared/src/themePalettes.ts
 @@ -10,6 +10,8 @@ export const RESERVED_THEME_IDS: ReadonlySet<string> = new Set([
@@ -14239,7 +14068,7 @@ index 294ac06ee9..d598a35a80 100644
    "t3-chat-dark",
    "t3-grove",
    "t3-ocean",
-@@ -918,7 +920,124 @@ export const IRIS_THEME: ThemeDefinition = {
+@@ -736,7 +738,124 @@ export const IRIS_THEME: ThemeDefinition = {
    sidebarArtwork: true,
  };
  
@@ -14365,10 +14194,10 @@ index 294ac06ee9..d598a35a80 100644
    GROVE_THEME,
    OCEAN_THEME,
 diff --git a/packages/shared/src/usageLimits.test.ts b/packages/shared/src/usageLimits.test.ts
-index b8bb6dffd3..7ebf37fbdf 100644
+index 21e57c63f9..0fc51b4fdc 100644
 --- a/packages/shared/src/usageLimits.test.ts
 +++ b/packages/shared/src/usageLimits.test.ts
-@@ -21,6 +21,7 @@ import {
+@@ -20,6 +20,7 @@ import {
    paceOf,
    paceRemainingPercent,
    usageLimitDisplayPercent,
@@ -14376,7 +14205,7 @@ index b8bb6dffd3..7ebf37fbdf 100644
    resolveNewThreadModelSelection,
    unshownFailedHubAccounts,
  } from "./usageLimits.ts";
-@@ -221,6 +222,28 @@ describe("new thread model fallback", () => {
+@@ -229,6 +230,28 @@ describe("new thread model fallback", () => {
    );
  });
  
@@ -14406,10 +14235,10 @@ index b8bb6dffd3..7ebf37fbdf 100644
    it("shows consumed quota and elapsed pace when used display is selected", () => {
      expect(usageLimitDisplayPercent(80, false)).toBe(80);
 diff --git a/packages/shared/src/usageLimits.ts b/packages/shared/src/usageLimits.ts
-index 7ba9c5ed08..8cab00a533 100644
+index 64cc952d51..b4efdaa073 100644
 --- a/packages/shared/src/usageLimits.ts
 +++ b/packages/shared/src/usageLimits.ts
-@@ -55,6 +55,8 @@ export function exhaustedUsageWindow(
+@@ -58,6 +58,8 @@ export function exhaustedUsageWindow(
    provider: ServerProvider | undefined,
    now: number,
    model?: string | null,
@@ -14418,16 +14247,16 @@ index 7ba9c5ed08..8cab00a533 100644
  ) {
    const windows = planUsageWindows(provider?.driver, provider?.usageLimits?.windows ?? []);
    // Claude's monthly spend cap covers extra usage when the account has plan windows.
-@@ -64,7 +66,7 @@ export function exhaustedUsageWindow(
-   const exhausted = windows.filter(
+@@ -68,7 +70,7 @@ export function exhaustedUsageWindow(
      (window) =>
        !(hasClaudePlanWindows && window.id === "monthly_spend") &&
+       window.overageAllowed !== true &&
 -      (window.usedPercent ?? 0) >= 100 &&
 +      (window.usedPercent ?? 0) >= atPercent &&
        (model == null || window.modelIds === undefined || window.modelIds.includes(model)) &&
        (model == null ||
          window.providerIds === undefined ||
-@@ -932,6 +934,15 @@ export function usageLimitDisplayPercent(remaining: number, showUsed: boolean):
+@@ -1021,6 +1023,15 @@ export function usageLimitDisplayPercent(remaining: number, showUsed: boolean):
    return showUsed ? 100 - remaining : remaining;
  }
  

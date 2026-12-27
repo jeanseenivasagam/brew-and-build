@@ -4,6 +4,24 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.14.0 (2026-12-27)
+
+### Added
+- **Built from T3 Code 0.1.18.** Brings in more than 2,000 upstream updates and fixes:
+  - **Claude Opus 5.6 and Sonnet 5.6**, with Claude Opus 5.6 as the default Claude model.
+  - **Built-in GitHub Copilot** (off by default), with native fork/rewind, plan limits, historical usage, and `overageAllowed` respected in Brew & Build quota chips so overage-allowed windows at 100% are not treated as exhausted.
+  - **Redesigned Provider settings**, keeping Brew & Build's **Refresh models** button and custom Antigravity model support.
+  - **On-demand MCP servers** (MCP command servers start on first use), **chat file link dialog** with inline editing, **copy file to clipboard**, **composer `/secret`** for masked values or 1Password references, and optional **Keep running in tray (beta)** (off by default under **Settings > Labs**; **Restart now** and tray **Quit** still install pending updates).
+- **Click an active thread row to toggle side chats.** Clicking an already-selected thread row with saved side chats now expands or collapses its nested list. Clicking an inactive row selects it without collapsing an already-expanded list, and the count pill still toggles any row without switching threads. `Ctrl+Click`, `Shift+Click`, right-click, drag-and-drop, and `Ctrl+1..9` jump shortcuts work as before.
+
+### Changed
+- **Stable creation-time sorting for side chats.** Nested sidebar side chats, sidebar search matches, and **Saved side chats** menus now sort by creation time (`createdAt`, newest created first) with matching relative timestamps, so switching between side chats no longer reshuffles the list.
+- **Privacy and branding kept clean on 0.1.18.** Upstream tiered telemetry stays switched off (no-op stubs, no crash/trace reporting, and no Telemetry settings panel), and T3 Code Wrapped 2026 entry points (including `/wrapped`) are removed.
+- **Cheat Sheet and provider docs updates.** Added brief notes for Gemini Helium's four thinking levels (`Low`, `Medium`, `High`, `Extra / xhigh`), Claude Opus/Sonnet 5.6 always-on adaptive thinking billing as output tokens, and the February 16, 2027 Claude Auto mode custom-router requirement.
+
+### Fixed
+- **Antigravity Gemini Helium and Extra thinking cost lookup.** `antigravityUsageReader` now recognizes `gemini-helium` as a concrete model and strips `-xhigh`, `-extra-high`, and `-extra` suffixes so LiteLLM pricing resolves accurately for Helium, Neon, and Hydrogen at Extra High thinking.
+
 ## 1.13.1 (2026-12-27)
 
 ### Removed

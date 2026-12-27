@@ -103,9 +103,9 @@ A side chat is a small chat beside your main one. It knows what the main thread 
 Open the right panel and choose **Side chat**, or press `S` while the panel's list is showing. The `+` menu at the top of the panel has it too.
 
 - **The first one** starts at once.
-- **After that,** **Side chat** shows a `v` arrow and opens a list: **New side chat** on top, then the saved ones, the last opened first. Any side chat already open in a tab is marked **Open**. Press `S` again, or `Enter`, for a new one.
+- **After that,** **Side chat** shows a `v` arrow and opens a list: **New side chat** on top, then the saved ones, newest created first. Any side chat already open in a tab is marked **Open**. Press `S` again, or `Enter`, for a new one.
 
-**In the sidebar.** Threads with saved side chats show a small chat icon and count on row 3 of the card (or right before the time on settled rows). Click the count to expand a nested list under the thread, newest opened first, 5 at a time with **Show N more**. The open side chat is highlighted, and expanded lists stay open across restarts. Click any side chat (or use the arrow keys and `Enter`) to select its main thread and open it in the right panel. Sidebar search also matches side chat titles and nests matches under their main thread, even when the main thread's own title does not match.
+**In the sidebar.** Threads with saved side chats show a small chat icon and count on row 3 of the card (or right before the time on settled rows). Click the already-selected thread row or the count pill to expand or collapse a nested list under the thread, newest created first, 5 at a time with **Show N more**. Clicking the count pill on another thread toggles its list without switching away from your current thread. The open side chat is highlighted, and expanded lists stay open across restarts. Click any side chat (or use the arrow keys and `Enter`) to select its main thread and open it in the right panel. Sidebar search also matches side chat titles and nests matches under their main thread, even when the main thread's own title does not match.
 
 **Rename a side chat.** Right-click a side chat in the sidebar and choose **Rename**, double-click it, or press `F2`. You can also click the pencil button or double-click the title in the side chat header.
 
@@ -126,7 +126,7 @@ Your own messages are never paused. When it pauses, choose **Hand off**, or **Re
 
 ## Subscription quota
 
-The bar shows where the selected account stands against its limit and when that resets. **Match provider display** in **Settings → General** is on by default and reads Claude as % used and Antigravity as % left; turn it off to choose one reading with **Show usage consumed**. Click the chip for every limit window, each with its reset time over a full-width bar. The bars are green until 75% is used, amber from there, and red at 90% used or more. A limit that is 98% used or more turns to foam.
+The bar shows where the selected account stands against its limit and when that resets. **Match provider display** in **Settings → General** is on by default and reads Claude as % used and Antigravity as % left; turn it off to choose one reading with **Show usage consumed**. Click the chip for every limit window, each with its reset time over a full-width bar. The bars are green until 75% is used, amber from there, and red at 90% used or more. A limit that is 98% used or more turns to foam (windows that allow overage, such as GitHub Copilot monthly allowances with overage enabled, are not marked exhausted at 100%).
 
 Under each bar, a few words say how your use compares with the time left until the reset: room to spare, about on pace, or running fast. When you are running fast, it can also say about when the limit runs out. That time is an estimate from your average use so far, and it is left out early in a window, when there is too little to go on.
 
@@ -279,7 +279,7 @@ Your agents never read your Gemini replies, and Gemini gets no access to the app
 
 ## Tools
 
-**Settings → Tools** is where you add MCP servers, which give your agents extra tools. You can add one yourself or bring in one that your agents already use, and see any that failed to start. Signing in to a server from this page needs the **MCP gateway**, which you turn on in **Settings → Labs**.
+**Settings → Tools** is where you add MCP servers, which give your agents extra tools. You can add one yourself or bring in one that your agents already use, and see any that failed to start. MCP command servers start on demand when an agent uses them.
 
 ## Skills
 

@@ -13,7 +13,7 @@
 >
 > **The older `v0.1.16-mod.*` releases (the patch mod for T3 Code) are legacy and no longer maintained.** Moving from the mod? [Read this first](#coming-from-the-mod).
 
-**Brew & Build is an unofficial fork based on the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.**
+**Brew & Build is an unofficial fork based on T3 Code 0.1.18. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.**
 
 <p align="center">
   See what your agent threads cost, and spend less.<br>
@@ -114,7 +114,7 @@ Also included:
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 - [Skills](docs/features.md#skills): see every skill your agents can find, edit your own, and switch off or remove the ones you do not need.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.
-- [Side chats](docs/features.md#side-chats): ask something on the side, expand saved ones under their thread in the sidebar, rename them, and find them by title in sidebar search.
+- [Side chats](docs/features.md#side-chats): ask something on the side, click an active thread row or its count pill to expand saved ones (newest created first), rename them, and find them by title in sidebar search.
 - [Connect your phone](docs/features.md#connect-your-phone) over your own Wi-Fi or Tailscale.
 
 Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew`, for the [full list](docs/features.md).

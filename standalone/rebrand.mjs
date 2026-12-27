@@ -122,7 +122,7 @@ for (const file of [
 // The source a support session clones is still upstream: our repository holds only the changes.
 edit("apps/server/src/triage/triagePrompt.ts", `${REPO_URL} <source-cache-dir>`, "https://github.com/pingdotgg/t3code <source-cache-dir>");
 for (const file of [
-  "apps/web/src/components/settings/MultipleAccountsNote.tsx",
+  "packages/client-runtime/src/newProvider.ts",
   "apps/web/src/components/workflows/WorkflowInbox.tsx",
   "packages/contracts/src/environmentHttp.ts",
 ]) {
@@ -159,7 +159,7 @@ const sources = execFileSync(
     (file) =>
       // The first-start prompt names the app it copies data from, on purpose.
       file !== "apps/desktop/src/standaloneImport.ts" &&
-      /\.(tsx?|html|css|webmanifest|svg|nsh|xml)$/.test(file) &&
+      /\.(tsx?|html|css|webmanifest|svg|nsh|xml|raw\.m?js)$/.test(file) &&
       !/\.(test|story)\.|\/(testkit|fixtures|story|translations|node_modules)\//.test(file) &&
       /^apps\/web\/(public\/|index\.html$)|^apps\/desktop\/resources\/|\/src\//.test(file),
   );
