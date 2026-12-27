@@ -105,7 +105,7 @@ Open the right panel and choose **Side chat**, or press `S` while the panel's li
 - **The first one** starts at once.
 - **After that,** **Side chat** shows a `v` arrow and opens a list: **New side chat** on top, then the saved ones, newest created first. Any side chat already open in a tab is marked **Open**. Press `S` again, or `Enter`, for a new one.
 
-**In the sidebar.** Threads with saved side chats show a small chat icon and count on row 3 of the card (or right before the time on settled rows). Click the already-selected thread row or the count pill to expand or collapse a nested list under the thread, newest created first, 5 at a time with **Show N more**. Clicking the count pill on another thread toggles its list without switching away from your current thread. The open side chat is highlighted, and expanded lists stay open across restarts. Click any side chat (or use the arrow keys and `Enter`) to select its main thread and open it in the right panel. Sidebar search also matches side chat titles and nests matches under their main thread, even when the main thread's own title does not match.
+**In the sidebar.** Threads with saved side chats show a small chat icon and count on row 3 of the card (or right before the time on settled rows). Click the already-selected thread row or the count pill to expand or collapse a nested list under the thread, newest created first, 5 at a time with **Show N more**. Clicking the count pill on another thread toggles its list without switching away from your current thread. An expanded list includes a **`+ New side chat`** button row right under the thread that selects the parent thread and opens a fresh side chat in the right panel; threads with no saved side chats yet also offer **New side chat** in the thread right-click context menu. The open side chat is highlighted, and expanded lists stay open across restarts. Click any side chat (or use the arrow keys and `Enter`) to select its main thread and open it in the right panel. Sidebar search also matches side chat titles and nests matches under their main thread, even when the main thread's own title does not match.
 
 **Rename a side chat.** Right-click a side chat in the sidebar and choose **Rename**, double-click it, or press `F2`. You can also click the pencil button or double-click the title in the side chat header.
 
@@ -240,7 +240,7 @@ You can use models from OpenRouter, DeepSeek or Google AI Studio with your own k
 
 Pair a stronger **Orchestrator Model** (Planner) with a faster **Executor Model** across any enabled providers, such as Claude planning with Antigravity/Gemini executing, or Antigravity planning with Claude executing.
 
-- **Configure defaults** in **Settings → Providers → Orchestrator** (also reachable from Settings search, `Ctrl+K`, or **Configure** in the model picker footer). Pick any model and effort/thinking level from any enabled provider.
+- **Configure defaults** in **Settings → Providers → Orchestrator** (also reachable from Settings search, `Ctrl+K`, or **Configure** in the model picker footer). Pick any model and effort/thinking level (including `thought_level`, `reasoning_effort`, and `Extra High`) from any enabled provider, including ACP providers such as Antigravity and DeepSeek.
 - **Toggle per thread** in the model picker footer. Turning **Cross-Provider Orchestrator** on switches the thread to your Planner model, shows the active `Planner -> Executor` pair, and lets you override either model for that thread without changing your Settings defaults. Use **Reset** to return the thread to your defaults.
 - **Clean chat history.** Routing instructions are injected on the server side only, so your visible user messages stay clean and the Planner delegates work to your Executor in the same workspace via `delegate_task`.
 - **No silent fallbacks.** If a chosen Planner or Executor provider is signed out, disabled, missing, or unavailable, Settings and the model picker footer show a warning and sending is blocked until you sign in or pick another model.
@@ -290,6 +290,15 @@ Your agents never read your Gemini replies, and Gemini gets no access to the app
 - The switch turns a skill off for Claude, Codex and OpenCode, in every project. It covers every skill with that name.
 - **Always on** marks skills that cannot be switched off here, such as Antigravity skills and Claude plugin skills.
 - A skill you switch off can still show in the `$` picker, and a running thread may keep it until you start a new one.
+
+### Built-in skill packs
+
+At the top of **Settings → Tools → Skills**, **Built-in packs** offers an opt-in **Superpowers** pack from [obra/superpowers](https://github.com/obra/superpowers) (`v7.1.0`, MIT).
+
+- **Off by default (0 tokens when off).** Nothing is loaded or materialized until you turn the pack on.
+- **Markdown-only and non-invasive.** Includes no scripts or hooks, never writes to `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or your personal provider configs, and stays read-only in the Skills list below (no **Edit** or **Move to Recycle Bin** actions).
+- **Two tiers.** Enabling the pack turns on 6 Core skills (`verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `systematic-debugging`, `test-driven-development`, `writing-plans`). 4 optional higher-token skills (`brainstorming`, `executing-plans`, `diagnosing-superpowers`, `writing-skills`) stay off inside a collapsed section with explicit warnings.
+- **Provider support.** Supported on **Claude Code** and **Antigravity**. If you already maintain your own custom Antigravity `skills.json`, Brew & Build leaves it untouched instead of overwriting it. Not supported on **DeepSeek ACP** yet.
 
 ### Edit a skill
 

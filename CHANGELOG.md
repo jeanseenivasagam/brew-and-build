@@ -4,6 +4,16 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.15.0 (2026-12-28)
+
+### Added
+- **Built-in pack: Superpowers (`obra/superpowers` v7.1.0, MIT) in Settings > Tools > Skills.** An opt-in, off-by-default skill pack (0 tokens when off) with 6 Core Markdown skills (`verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `systematic-debugging`, `test-driven-development`, `writing-plans`) plus 4 optional higher-token skills in a collapsed section with explicit warnings (`brainstorming`, `executing-plans`, `diagnosing-superpowers`, `writing-skills`). Ships Markdown-only with zero scripts or hooks, never writes to `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or user configs, stays read-only in the Skills list, and works on Claude Code and Antigravity (leaving custom Antigravity `skills.json` files untouched; not supported on DeepSeek ACP).
+- **`+ New side chat` in the sidebar and thread context menu.** Expanded threads in the sidebar now show a subtle **`+ New side chat`** button row aligned with the nested guide line that selects the parent thread and opens a fresh side chat in the right panel. Threads with no saved side chats yet also include a **New side chat** option in the thread right-click menu.
+
+### Fixed
+- **Cross-Provider Orchestrator on unprobed ACP models.** Fixed `delegate_task` failing with option validation errors when targeting unprobed ACP models whose per-model descriptors have not been probed yet (such as Antigravity Neon -> Helium with `thought_level`, or DeepSeek ACP models with `reasoning_effort`).
+- **Effort and thinking level formatting in Orchestrator labels.** Orchestrator labels and routing directives now recognize and display `thought_level`, `reasoning_effort`, and `Extra High` (`xhigh`) cleanly alongside `reasoningEffort`.
+
 ## 1.14.0 (2026-12-27)
 
 ### Added

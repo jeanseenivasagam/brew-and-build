@@ -112,9 +112,9 @@ Also included:
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
 - [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click. Each thread keeps its own Gemini chat, and switching between the last two is instant.
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
-- [Skills](docs/features.md#skills): see every skill your agents can find, edit your own, and switch off or remove the ones you do not need.
+- [Skills](docs/features.md#skills): see every skill your agents can find, enable the opt-in Superpowers built-in pack, edit your own skills, and switch off or remove the ones you do not need.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.
-- [Side chats](docs/features.md#side-chats): ask something on the side, click an active thread row or its count pill to expand saved ones (newest created first), rename them, and find them by title in sidebar search.
+- [Side chats](docs/features.md#side-chats): ask something on the side, click an active thread row or its count pill to expand saved ones (newest created first), start one from `+ New side chat` or the thread right-click menu, rename them, and find them by title in sidebar search.
 - [Connect your phone](docs/features.md#connect-your-phone) over your own Wi-Fi or Tailscale.
 
 Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew`, for the [full list](docs/features.md).
