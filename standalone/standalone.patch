@@ -1592,10 +1592,10 @@ index 0000000000..809a577acc
 +});
 diff --git a/apps/desktop/src/legacyModCleanup.ts b/apps/desktop/src/legacyModCleanup.ts
 new file mode 100644
-index 0000000000..875a30410d
+index 0000000000..e01af41d71
 --- /dev/null
 +++ b/apps/desktop/src/legacyModCleanup.ts
-@@ -0,0 +1,622 @@
+@@ -0,0 +1,635 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
 +/**
 + * One-time safe cleanup of the legacy patch-mod install ("Brew & Build (Mod)" under
@@ -2161,9 +2161,22 @@ index 0000000000..875a30410d
 +  if (process.platform !== "win32") return null;
 +  if (process.env.BREWANDBUILD_SKIP_LEGACY_CLEANUP === "1") return null;
 +
++  let appData: string | undefined;
++  try {
++    appData = electron.app.getPath("appData");
++  } catch {
++    appData = undefined;
++  }
++  let desktopDir: string | undefined;
++  try {
++    desktopDir = electron.app.getPath("desktop");
++  } catch {
++    desktopDir = undefined;
++  }
++
 +  const paths = resolveLegacyCleanupPaths({
-+    appData: electron.app.getPath("appData"),
-+    desktopDir: electron.app.getPath("desktop"),
++    appData,
++    desktopDir,
 +    execPath: process.execPath,
 +  });
 +
