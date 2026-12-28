@@ -39,4 +39,6 @@ Logs contain your Windows user name in file paths. Read them before you share th
 
 Uninstall **Brew & Build** in **Windows Settings → Apps**. Your data in `%USERPROFILE%\.brewandbuild` stays; delete that folder too if you want it gone.
 
+**Removing a legacy `v0.1.16-mod.*` install manually.** From version `1.16.1`, standalone Brew & Build automatically removes leftover legacy `Brew & Build (Mod)` installs on startup. If you ever need to remove the legacy mod by hand, close **Brew & Build (Mod)** first, then run `t3-mod uninstall` in PowerShell (or delete `%LOCALAPPDATA%\t3code-telemetry-mod` and the `Brew & Build (Mod)` Start Menu shortcut). Keep `%USERPROFILE%\.brewandbuild` and `%USERPROFILE%\.t3` intact so your threads, worktrees, and added accounts stay safe.
+
 Report problems in this repository, not to the T3 Code project. If the problem also happens in T3 Code, report it [upstream](https://github.com/pingdotgg/t3code).

@@ -4,6 +4,11 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.16.1 (2026-12-28)
+
+### Fixed
+- **Automatic cleanup of legacy patch-mod installs.** On startup, standalone Brew & Build now performs a one-time check for leftover legacy `Brew & Build (Mod)` installs (`%LOCALAPPDATA%\t3code-telemetry-mod`, legacy Start Menu or Desktop shortcuts, legacy `t3-mod` user `PATH` entries, and legacy mod uninstall entries) and removes them cleanly so users moving from `v0.1.16-mod.*` or updating from `1.16.0` do not end up with two Brew & Build installs side by side. If the legacy mod is still running, Brew & Build prompts you to close it first. Your data in `%USERPROFILE%\.brewandbuild` and `%USERPROFILE%\.t3` is never touched.
+
 ## 1.16.0 (2026-12-28)
 
 ### Added

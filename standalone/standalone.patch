@@ -1296,6 +1296,928 @@ index 0000000000..01132a3543
 +    );
 +  }),
 +});
+diff --git a/apps/desktop/src/legacyModCleanup.test.ts b/apps/desktop/src/legacyModCleanup.test.ts
+new file mode 100644
+index 0000000000..809a577acc
+--- /dev/null
++++ b/apps/desktop/src/legacyModCleanup.test.ts
+@@ -0,0 +1,288 @@
++// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
++import * as NodeFS from "node:fs";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++
++import { assert, it } from "@effect/vitest";
++
++import {
++  cleanupLegacyMod,
++  isLegacyShortcut,
++  isLegacyUninstallEntry,
++  isSafeLegacyDirectory,
++  LEGACY_MOD_DIR_NAME,
++  LEGACY_MOD_SHORTCUT_NAME,
++  resolveLegacyCleanupPaths,
++  stripLegacyBinFromUserPath,
++  type LegacyCleanupDeps,
++  type ShortcutDetails,
++  type UninstallEntry,
++} from "./legacyModCleanup.ts";
++
++function makeSandbox() {
++  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "legacy-mod-cleanup-"));
++  const homeDir = NodePath.join(root, "home");
++  const localAppData = NodePath.join(homeDir, "AppData", "Local");
++  const appData = NodePath.join(homeDir, "AppData", "Roaming");
++  const desktopDir = NodePath.join(homeDir, "Desktop");
++  const startMenuPrograms = NodePath.join(appData, "Microsoft", "Windows", "Start Menu", "Programs");
++  const standaloneRoot = NodePath.join(localAppData, "BrewAndBuild");
++  const standaloneExe = NodePath.join(standaloneRoot, "current", "BrewAndBuild.exe");
++  const t3DataDir = NodePath.join(homeDir, ".t3", "userdata");
++  const bbDataDir = NodePath.join(homeDir, ".brewandbuild", "userdata");
++
++  for (const dir of [
++    localAppData,
++    appData,
++    desktopDir,
++    startMenuPrograms,
++    NodePath.dirname(standaloneExe),
++    t3DataDir,
++    bbDataDir,
++  ]) {
++    NodeFS.mkdirSync(dir, { recursive: true });
++  }
++
++  NodeFS.writeFileSync(standaloneExe, "standalone-binary");
++  NodeFS.writeFileSync(NodePath.join(t3DataDir, "statev2.sqlite"), "legacy-backup-db");
++  NodeFS.writeFileSync(NodePath.join(homeDir, ".t3", "claude-profiles.json"), '{"keep":true}');
++  NodeFS.writeFileSync(NodePath.join(bbDataDir, "statev2.sqlite"), "standalone-db");
++  NodeFS.writeFileSync(NodePath.join(bbDataDir, "settings.json"), '{"theme":"draft-malt"}');
++
++  const paths = resolveLegacyCleanupPaths({
++    env: { LOCALAPPDATA: localAppData, APPDATA: appData },
++    homeDir,
++    appData,
++    desktopDir,
++    execPath: standaloneExe,
++  });
++
++  return {
++    root,
++    homeDir,
++    localAppData,
++    appData,
++    desktopDir,
++    startMenuPrograms,
++    standaloneRoot,
++    standaloneExe,
++    t3DataDir,
++    bbDataDir,
++    paths,
++    cleanup: () => NodeFS.rmSync(root, { recursive: true, force: true }),
++  };
++}
++
++function makeDeps(overrides: Partial<LegacyCleanupDeps> = {}): LegacyCleanupDeps {
++  return {
++    readShortcutLink: () => null,
++    findRunningProcesses: () => [],
++    readUserPath: () => "C:\\Windows\\System32",
++    writeUserPath: () => true,
++    listUninstallEntries: () => [],
++    removeUninstallKey: () => true,
++    ...overrides,
++  };
++}
++
++it("is a no-op on a clean standalone install and writes the one-time marker", () => {
++  const sb = makeSandbox();
++  try {
++    const result1 = cleanupLegacyMod(sb.paths, makeDeps());
++    assert.equal(result1.status, "none");
++    assert.equal(result1.removedDir, false);
++    assert.deepEqual(result1.removedShortcuts, []);
++    assert.deepEqual(result1.errors, []);
++    assert.equal(NodeFS.existsSync(sb.paths.markerPath), true);
++
++    const result2 = cleanupLegacyMod(sb.paths, makeDeps());
++    assert.equal(result2.status, "already-done");
++  } finally {
++    sb.cleanup();
++  }
++});
++
++it("removes legacy mod folder, shortcuts, PATH entry, and uninstall key while preserving .t3, .brewandbuild, and standalone", () => {
++  const sb = makeSandbox();
++  try {
++    // Create mock legacy mod directory
++    NodeFS.mkdirSync(NodePath.join(sb.paths.legacyRoot, "app"), { recursive: true });
++    NodeFS.mkdirSync(NodePath.join(sb.paths.legacyRoot, "bin"), { recursive: true });
++    NodeFS.mkdirSync(NodePath.join(sb.paths.legacyRoot, "mod", "lib"), { recursive: true });
++    NodeFS.writeFileSync(NodePath.join(sb.paths.legacyRoot, "bin", "t3-mod.cmd"), "@echo off");
++    NodeFS.writeFileSync(NodePath.join(sb.paths.legacyRoot, "state.json"), '{"version":"0.1.16-mod.5"}');
++
++    // Create shortcuts: legacy Start Menu, legacy Desktop, standalone Start Menu, stock upstream
++    const legacyStartLnk = NodePath.join(sb.startMenuPrograms, LEGACY_MOD_SHORTCUT_NAME);
++    const legacyDesktopLnk = NodePath.join(sb.desktopDir, LEGACY_MOD_SHORTCUT_NAME);
++    const standaloneStartLnk = NodePath.join(sb.startMenuPrograms, "Brew & Build.lnk");
++    const otherStartLnk = NodePath.join(sb.startMenuPrograms, "Other App.lnk");
++    for (const file of [legacyStartLnk, legacyDesktopLnk, standaloneStartLnk, otherStartLnk]) {
++      NodeFS.writeFileSync(file, "mock-lnk");
++    }
++
++    const shortcutMap = new Map<string, ShortcutDetails>([
++      [
++        legacyStartLnk,
++        {
++          target: "C:\\Windows\\System32\\wscript.exe",
++          args: `//B //Nologo "${sb.paths.legacyRoot}\\mod\\lib\\launch-hidden.vbs" "${sb.paths.legacyRoot}\\mod\\t3-mod.ps1" launch`,
++          cwd: `${sb.paths.legacyRoot}\\mod`,
++        },
++      ],
++      [
++        legacyDesktopLnk,
++        {
++          target: "C:\\Windows\\System32\\wscript.exe",
++          args: `"${sb.paths.legacyRoot}\\mod\\t3-mod.ps1" launch`,
++        },
++      ],
++      [standaloneStartLnk, { target: sb.standaloneExe }],
++      [otherStartLnk, { target: "C:\\Program Files\\Other\\other.exe" }],
++    ]);
++
++    let currentPath = `C:\\Tools;${sb.paths.legacyRoot}\\bin;C:\\Users\\Demo\\bin`;
++    const removedKeys: string[] = [];
++    const uninstallEntries: UninstallEntry[] = [
++      { keyName: "BrewAndBuild", displayName: "Brew & Build", installLocation: sb.standaloneRoot },
++      { keyName: LEGACY_MOD_DIR_NAME, displayName: "Brew & Build (Mod)", installLocation: sb.paths.legacyRoot },
++      { keyName: "SomeOtherApp", displayName: "Some Other App", installLocation: "C:\\Program Files\\Other" },
++    ];
++
++    const result = cleanupLegacyMod(
++      sb.paths,
++      makeDeps({
++        readShortcutLink: (p) => shortcutMap.get(p) ?? null,
++        readUserPath: () => currentPath,
++        writeUserPath: (next) => {
++          currentPath = next;
++          return true;
++        },
++        listUninstallEntries: () => uninstallEntries,
++        removeUninstallKey: (key) => {
++          removedKeys.push(key);
++          return true;
++        },
++      }),
++    );
++
++    assert.equal(result.status, "cleaned");
++    assert.equal(result.removedDir, true);
++    assert.equal(NodeFS.existsSync(sb.paths.legacyRoot), false);
++    assert.equal(NodeFS.existsSync(legacyStartLnk), false);
++    assert.equal(NodeFS.existsSync(legacyDesktopLnk), false);
++    assert.equal(NodeFS.existsSync(standaloneStartLnk), true);
++    assert.equal(NodeFS.existsSync(otherStartLnk), true);
++    assert.equal(currentPath, "C:\\Tools;C:\\Users\\Demo\\bin");
++    assert.deepEqual(removedKeys, [LEGACY_MOD_DIR_NAME]);
++    assert.deepEqual(result.errors, []);
++
++    // Verify .t3, .brewandbuild, and standalone Brew & Build are 100% untouched
++    assert.equal(
++      NodeFS.readFileSync(NodePath.join(sb.t3DataDir, "statev2.sqlite"), "utf8"),
++      "legacy-backup-db",
++    );
++    assert.equal(
++      NodeFS.readFileSync(NodePath.join(sb.homeDir, ".t3", "claude-profiles.json"), "utf8"),
++      '{"keep":true}',
++    );
++    assert.equal(
++      NodeFS.readFileSync(NodePath.join(sb.bbDataDir, "statev2.sqlite"), "utf8"),
++      "standalone-db",
++    );
++    assert.equal(
++      NodeFS.readFileSync(NodePath.join(sb.bbDataDir, "settings.json"), "utf8"),
++      '{"theme":"draft-malt"}',
++    );
++    assert.equal(NodeFS.readFileSync(sb.standaloneExe, "utf8"), "standalone-binary");
++  } finally {
++    sb.cleanup();
++  }
++});
++
++it("blocks cleanup and does not write marker when a legacy process is still running", () => {
++  const sb = makeSandbox();
++  try {
++    NodeFS.mkdirSync(sb.paths.legacyRoot, { recursive: true });
++    NodeFS.writeFileSync(NodePath.join(sb.paths.legacyRoot, "state.json"), "{}");
++
++    const blocked = cleanupLegacyMod(
++      sb.paths,
++      makeDeps({
++        findRunningProcesses: () => ["legacy-app.exe"],
++      }),
++    );
++    assert.equal(blocked.status, "blocked-running");
++    assert.deepEqual(blocked.runningProcesses, ["legacy-app.exe"]);
++    assert.equal(NodeFS.existsSync(sb.paths.legacyRoot), true);
++    assert.equal(NodeFS.existsSync(sb.paths.markerPath), false);
++
++    // Once the process exits, cleanup succeeds cleanly
++    const cleaned = cleanupLegacyMod(
++      sb.paths,
++      makeDeps({
++        findRunningProcesses: () => [],
++      }),
++    );
++    assert.equal(cleaned.status, "cleaned");
++    assert.equal(NodeFS.existsSync(sb.paths.legacyRoot), false);
++    assert.equal(NodeFS.existsSync(sb.paths.markerPath), true);
++  } finally {
++    sb.cleanup();
++  }
++});
++
++it("enforces strict safety guards on directory, shortcuts, PATH, and uninstall keys", () => {
++  const sb = makeSandbox();
++  try {
++    assert.equal(isSafeLegacyDirectory(sb.paths), true);
++    assert.equal(
++      isSafeLegacyDirectory({
++        ...sb.paths,
++        legacyRoot: NodePath.join(sb.homeDir, ".t3"),
++      }),
++      false,
++    );
++    assert.equal(
++      isSafeLegacyDirectory({
++        ...sb.paths,
++        legacyRoot: NodePath.join(sb.homeDir, ".brewandbuild"),
++      }),
++      false,
++    );
++    assert.equal(
++      isSafeLegacyDirectory({
++        ...sb.paths,
++        legacyRoot: sb.standaloneRoot,
++      }),
++      false,
++    );
++
++    assert.equal(
++      isLegacyShortcut(
++        NodePath.join(sb.startMenuPrograms, "Brew & Build.lnk"),
++        { target: sb.standaloneExe },
++        sb.paths.legacyRoot,
++        sb.standaloneRoot,
++      ),
++      false,
++    );
++    assert.equal(
++      isLegacyUninstallEntry(
++        { keyName: "BrewAndBuild", displayName: "Brew & Build", installLocation: sb.standaloneRoot },
++        sb.paths.legacyRoot,
++        sb.standaloneRoot,
++      ),
++      false,
++    );
++
++    const stripped = stripLegacyBinFromUserPath(
++      `C:\\A;${sb.paths.legacyRoot}\\bin\\;C:\\B`,
++      sb.paths.legacyRoot,
++    );
++    assert.equal(stripped.nextPath, "C:\\A;C:\\B");
++    assert.equal(stripped.removed.length, 1);
++  } finally {
++    sb.cleanup();
++  }
++});
+diff --git a/apps/desktop/src/legacyModCleanup.ts b/apps/desktop/src/legacyModCleanup.ts
+new file mode 100644
+index 0000000000..875a30410d
+--- /dev/null
++++ b/apps/desktop/src/legacyModCleanup.ts
+@@ -0,0 +1,622 @@
++// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
++/**
++ * One-time safe cleanup of the legacy patch-mod install ("Brew & Build (Mod)" under
++ * %LOCALAPPDATA%\t3code-telemetry-mod) after standalone Brew & Build is running.
++ *
++ * Strict safety boundaries:
++ * - Never touches %USERPROFILE%\.brewandbuild or %USERPROFILE%\.t3.
++ * - Never touches standalone Brew & Build (%LOCALAPPDATA%\BrewAndBuild) or its shortcuts/registry.
++ * - Never touches stock upstream installs or their shortcuts/registry.
++ * - Checks for running processes under the legacy mod folder before deleting anything.
++ *
++ * @module legacyModCleanup
++ */
++import type * as ElectronModule from "electron";
++import * as NodeChildProcess from "node:child_process";
++import * as NodeFS from "node:fs";
++import * as NodeOS from "node:os";
++import * as NodePath from "node:path";
++
++export const LEGACY_MOD_DIR_NAME = "t3code-telemetry-mod";
++export const LEGACY_MOD_SHORTCUT_NAME = "Brew & Build (Mod).lnk";
++export const LEGACY_MOD_DISPLAY_NAME = "Brew & Build (Mod)";
++export const CLEANUP_MARKER_FILE = "legacy-mod-cleanup.json";
++
++export interface ShortcutDetails {
++  readonly target?: string;
++  readonly args?: string;
++  readonly cwd?: string;
++  readonly icon?: string;
++}
++
++export interface UninstallEntry {
++  readonly keyName: string;
++  readonly displayName?: string;
++  readonly installLocation?: string;
++  readonly uninstallString?: string;
++  readonly displayIcon?: string;
++}
++
++export interface LegacyCleanupPaths {
++  readonly homeDir: string;
++  readonly localAppData: string;
++  readonly appData: string;
++  readonly desktopDirs: ReadonlyArray<string>;
++  readonly legacyRoot: string;
++  readonly markerPath: string;
++  readonly standaloneInstallRoot?: string;
++}
++
++export interface LegacyCleanupDeps {
++  readonly readShortcutLink: (shortcutPath: string) => ShortcutDetails | null;
++  readonly findRunningProcesses: (legacyRoot: string) => ReadonlyArray<string>;
++  readonly readUserPath: () => string | null;
++  readonly writeUserPath: (nextPath: string) => boolean;
++  readonly listUninstallEntries: () => ReadonlyArray<UninstallEntry>;
++  readonly removeUninstallKey: (keyName: string) => boolean;
++}
++
++export interface LegacyCleanupResult {
++  readonly status: "already-done" | "none" | "cleaned" | "blocked-running" | "partial";
++  readonly runningProcesses: ReadonlyArray<string>;
++  readonly removedDir: boolean;
++  readonly removedShortcuts: ReadonlyArray<string>;
++  readonly removedPathEntries: ReadonlyArray<string>;
++  readonly removedUninstallKeys: ReadonlyArray<string>;
++  readonly errors: ReadonlyArray<string>;
++}
++
++interface CleanupMarker {
++  readonly version: 1;
++  readonly status: "none" | "cleaned";
++  readonly checkedAt: string;
++  readonly removedDir?: boolean;
++  readonly removedShortcuts?: ReadonlyArray<string>;
++  readonly removedPathEntries?: ReadonlyArray<string>;
++  readonly removedUninstallKeys?: ReadonlyArray<string>;
++}
++
++function normalizeWinPath(value: string): string {
++  return NodePath.resolve(value).replace(/[\\/]+$/, "").toLowerCase();
++}
++
++function isSameOrChildPath(candidate: string, parent: string): boolean {
++  const normCandidate = normalizeWinPath(candidate);
++  const normParent = normalizeWinPath(parent);
++  return normCandidate === normParent || normCandidate.startsWith(`${normParent}\\`);
++}
++
++function containsLegacyToken(value: string | undefined, legacyRoot: string): boolean {
++  if (!value) return false;
++  const lower = value.toLowerCase();
++  const normRoot = normalizeWinPath(legacyRoot);
++  return (
++    lower.includes(normRoot) ||
++    lower.includes(`\\${LEGACY_MOD_DIR_NAME}\\`) ||
++    lower.endsWith(`\\${LEGACY_MOD_DIR_NAME}`) ||
++    lower.includes(`/${LEGACY_MOD_DIR_NAME}/`)
++  );
++}
++
++function pointsToStandaloneApp(value: string | undefined, standaloneInstallRoot?: string): boolean {
++  if (!value) return false;
++  const lower = value.toLowerCase();
++  if (lower.includes("brewandbuild.exe") || lower.includes("\\brewandbuild\\")) return true;
++  if (standaloneInstallRoot && lower.includes(normalizeWinPath(standaloneInstallRoot))) return true;
++  return false;
++}
++
++/**
++ * Guard ensuring we only ever delete the exact legacy mod folder and never touch
++ * .t3, .brewandbuild, or standalone Brew & Build.
++ */
++export function isSafeLegacyDirectory(paths: LegacyCleanupPaths): boolean {
++  const resolvedLegacy = NodePath.resolve(paths.legacyRoot);
++  if (NodePath.basename(resolvedLegacy).toLowerCase() !== LEGACY_MOD_DIR_NAME) return false;
++  const expected = NodePath.resolve(paths.localAppData, LEGACY_MOD_DIR_NAME);
++  if (normalizeWinPath(resolvedLegacy) !== normalizeWinPath(expected)) return false;
++
++  const protectedRoots = [
++    NodePath.join(paths.homeDir, ".t3"),
++    NodePath.join(paths.homeDir, ".brewandbuild"),
++    NodePath.join(paths.localAppData, "BrewAndBuild"),
++  ];
++  if (paths.standaloneInstallRoot) protectedRoots.push(paths.standaloneInstallRoot);
++
++  for (const root of protectedRoots) {
++    if (isSameOrChildPath(resolvedLegacy, root) || isSameOrChildPath(root, resolvedLegacy)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++export function isLegacyShortcut(
++  shortcutPath: string,
++  details: ShortcutDetails | null,
++  legacyRoot: string,
++  standaloneInstallRoot?: string,
++): boolean {
++  if (!shortcutPath.toLowerCase().endsWith(".lnk")) return false;
++  if (
++    details &&
++    (pointsToStandaloneApp(details.target, standaloneInstallRoot) ||
++      pointsToStandaloneApp(details.args, standaloneInstallRoot) ||
++      pointsToStandaloneApp(details.cwd, standaloneInstallRoot))
++  ) {
++    return false;
++  }
++  const baseName = NodePath.basename(shortcutPath).toLowerCase();
++  if (baseName === LEGACY_MOD_SHORTCUT_NAME.toLowerCase()) return true;
++  if (!details) return false;
++  return (
++    containsLegacyToken(details.target, legacyRoot) ||
++    containsLegacyToken(details.args, legacyRoot) ||
++    containsLegacyToken(details.cwd, legacyRoot) ||
++    containsLegacyToken(details.icon, legacyRoot)
++  );
++}
++
++export function isLegacyUninstallEntry(
++  entry: UninstallEntry,
++  legacyRoot: string,
++  standaloneInstallRoot?: string,
++): boolean {
++  const keyLower = entry.keyName.trim().toLowerCase();
++  if (!keyLower || keyLower === "brewandbuild") return false;
++  if (
++    pointsToStandaloneApp(entry.installLocation, standaloneInstallRoot) ||
++    pointsToStandaloneApp(entry.uninstallString, standaloneInstallRoot)
++  ) {
++    return false;
++  }
++  if (keyLower === LEGACY_MOD_DIR_NAME) return true;
++  if (entry.displayName?.trim().toLowerCase() === LEGACY_MOD_DISPLAY_NAME.toLowerCase()) {
++    return true;
++  }
++  return (
++    containsLegacyToken(entry.installLocation, legacyRoot) ||
++    containsLegacyToken(entry.uninstallString, legacyRoot) ||
++    containsLegacyToken(entry.displayIcon, legacyRoot)
++  );
++}
++
++export function stripLegacyBinFromUserPath(
++  pathValue: string,
++  legacyRoot: string,
++): { readonly nextPath: string; readonly removed: ReadonlyArray<string> } {
++  const legacyRootNorm = normalizeWinPath(legacyRoot);
++  const legacyBinNorm = normalizeWinPath(NodePath.join(legacyRoot, "bin"));
++  const kept: string[] = [];
++  const removed: string[] = [];
++
++  for (const rawEntry of pathValue.split(";")) {
++    const trimmed = rawEntry.trim();
++    if (!trimmed) continue;
++    const normalized = trimmed.replace(/[\\/]+$/, "").toLowerCase();
++    if (normalized === legacyBinNorm || normalized === legacyRootNorm) {
++      removed.push(trimmed);
++    } else {
++      kept.push(trimmed);
++    }
++  }
++
++  return { nextPath: kept.join(";"), removed };
++}
++
++export function resolveLegacyCleanupPaths(
++  options: {
++    readonly env?: NodeJS.ProcessEnv;
++    readonly homeDir?: string;
++    readonly appData?: string;
++    readonly desktopDir?: string;
++    readonly execPath?: string;
++  } = {},
++): LegacyCleanupPaths {
++  const env = options.env ?? process.env;
++  const homeDir = options.homeDir ?? NodeOS.homedir();
++  const localAppData = env.LOCALAPPDATA?.trim() || NodePath.join(homeDir, "AppData", "Local");
++  const appData =
++    options.appData?.trim() || env.APPDATA?.trim() || NodePath.join(homeDir, "AppData", "Roaming");
++
++  const desktopCandidates = new Set<string>();
++  if (options.desktopDir?.trim()) desktopCandidates.add(NodePath.resolve(options.desktopDir));
++  desktopCandidates.add(NodePath.resolve(homeDir, "Desktop"));
++  const oneDriveDesktop = NodePath.resolve(homeDir, "OneDrive", "Desktop");
++  if (NodeFS.existsSync(oneDriveDesktop)) desktopCandidates.add(oneDriveDesktop);
++
++  const standaloneInstallRoot = options.execPath
++    ? NodePath.resolve(options.execPath, "../..")
++    : undefined;
++
++  return {
++    homeDir,
++    localAppData,
++    appData,
++    desktopDirs: [...desktopCandidates],
++    legacyRoot: NodePath.join(localAppData, LEGACY_MOD_DIR_NAME),
++    markerPath: NodePath.join(appData, "brewandbuild", CLEANUP_MARKER_FILE),
++    standaloneInstallRoot,
++  };
++}
++
++function readCleanupMarker(markerPath: string): CleanupMarker | null {
++  try {
++    if (!NodeFS.existsSync(markerPath)) return null;
++    const parsed = JSON.parse(NodeFS.readFileSync(markerPath, "utf8")) as Partial<CleanupMarker>;
++    if (parsed.version === 1 && (parsed.status === "none" || parsed.status === "cleaned")) {
++      return parsed as CleanupMarker;
++    }
++    return null;
++  } catch {
++    return null;
++  }
++}
++
++function writeCleanupMarker(markerPath: string, marker: CleanupMarker): void {
++  try {
++    NodeFS.mkdirSync(NodePath.dirname(markerPath), { recursive: true });
++    NodeFS.writeFileSync(markerPath, `${JSON.stringify(marker, null, 2)}\n`, "utf8");
++  } catch {
++    // Non-fatal: the next startup will re-check cleanly.
++  }
++}
++
++function collectCandidateShortcuts(paths: LegacyCleanupPaths): ReadonlyArray<string> {
++  const candidates: string[] = [];
++  const startMenuPrograms = NodePath.join(
++    paths.appData,
++    "Microsoft",
++    "Windows",
++    "Start Menu",
++    "Programs",
++  );
++  const scanDir = (dir: string, depth: number) => {
++    if (!NodeFS.existsSync(dir)) return;
++    let entries: NodeFS.Dirent[];
++    try {
++      entries = NodeFS.readdirSync(dir, { withFileTypes: true });
++    } catch {
++      return;
++    }
++    for (const entry of entries) {
++      const full = NodePath.join(dir, entry.name);
++      if (entry.isFile() && entry.name.toLowerCase().endsWith(".lnk")) {
++        candidates.push(full);
++      } else if (entry.isDirectory() && depth > 0) {
++        scanDir(full, depth - 1);
++      }
++    }
++  };
++  scanDir(startMenuPrograms, 1);
++  for (const desktopDir of paths.desktopDirs) {
++    scanDir(desktopDir, 0);
++  }
++  return candidates;
++}
++
++function runPowerShell(script: string): { readonly ok: boolean; readonly stdout: string } {
++  const encoded = Buffer.from(script, "utf16le").toString("base64");
++  const result = NodeChildProcess.spawnSync(
++    "powershell.exe",
++    ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
++    {
++      encoding: "utf8",
++      windowsHide: true,
++      timeout: 15_000,
++    },
++  );
++  return {
++    ok: result.status === 0 && !result.error,
++    stdout: typeof result.stdout === "string" ? result.stdout.trim() : "",
++  };
++}
++
++function psSingleQuote(value: string): string {
++  return `'${value.replaceAll("'", "''")}'`;
++}
++
++export function createWindowsLegacyCleanupDeps(
++  readShortcutLink: (shortcutPath: string) => ShortcutDetails | null,
++): LegacyCleanupDeps {
++  return {
++    readShortcutLink,
++    findRunningProcesses(legacyRoot: string): ReadonlyArray<string> {
++      const prefix = `${normalizeWinPath(legacyRoot)}\\`;
++      const script = [
++        `$prefix = ${psSingleQuote(prefix)}`,
++        `$rootToken = ${psSingleQuote(normalizeWinPath(legacyRoot))}`,
++        `$selfPid = ${process.pid}`,
++        `$procs = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {`,
++        `  $_.ProcessId -ne $selfPid -and (`,
++        `    ($_.ExecutablePath -and $_.ExecutablePath.ToLowerInvariant().StartsWith($prefix)) -or`,
++        `    ($_.CommandLine -and $_.CommandLine.ToLowerInvariant().Contains($rootToken))`,
++        `  )`,
++        `} | ForEach-Object { $_.Name } | Sort-Object -Unique)`,
++        `ConvertTo-Json -InputObject @($procs) -Compress`,
++      ].join("\n");
++      const { ok, stdout } = runPowerShell(script);
++      if (!ok || !stdout) return [];
++      try {
++        const parsed = JSON.parse(stdout) as unknown;
++        if (Array.isArray(parsed)) {
++          return parsed.filter((item): item is string => typeof item === "string" && item.length > 0);
++        }
++        return typeof parsed === "string" && parsed.length > 0 ? [parsed] : [];
++      } catch {
++        return [];
++      }
++    },
++    readUserPath(): string | null {
++      const { ok, stdout } = runPowerShell(
++        "[Environment]::GetEnvironmentVariable('Path', 'User')",
++      );
++      return ok ? stdout : null;
++    },
++    writeUserPath(nextPath: string): boolean {
++      const script = `[Environment]::SetEnvironmentVariable('Path', ${psSingleQuote(nextPath)}, 'User')`;
++      return runPowerShell(script).ok;
++    },
++    listUninstallEntries(): ReadonlyArray<UninstallEntry> {
++      const script = [
++        "$base = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'",
++        "if (-not (Test-Path -LiteralPath $base)) { '[]'; exit 0 }",
++        "$items = @(Get-ChildItem -LiteralPath $base -ErrorAction SilentlyContinue | ForEach-Object {",
++        "  $p = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue",
++        "  [pscustomobject]@{",
++        "    keyName = $_.PSChildName",
++        "    displayName = if ($p.PSObject.Properties['DisplayName']) { [string]$p.DisplayName } else { $null }",
++        "    installLocation = if ($p.PSObject.Properties['InstallLocation']) { [string]$p.InstallLocation } else { $null }",
++        "    uninstallString = if ($p.PSObject.Properties['UninstallString']) { [string]$p.UninstallString } else { $null }",
++        "    displayIcon = if ($p.PSObject.Properties['DisplayIcon']) { [string]$p.DisplayIcon } else { $null }",
++        "  }",
++        "})",
++        "ConvertTo-Json -InputObject @($items) -Compress",
++      ].join("\n");
++      const { ok, stdout } = runPowerShell(script);
++      if (!ok || !stdout) return [];
++      try {
++        const parsed = JSON.parse(stdout) as unknown;
++        const rows = Array.isArray(parsed) ? parsed : [parsed];
++        return rows.filter(
++          (row): row is UninstallEntry =>
++            typeof row === "object" &&
++            row !== null &&
++            typeof (row as { keyName?: unknown }).keyName === "string",
++        );
++      } catch {
++        return [];
++      }
++    },
++    removeUninstallKey(keyName: string): boolean {
++      const safeKey = keyName.trim();
++      if (!safeKey || safeKey.includes("\\") || safeKey.includes("/")) return false;
++      const keyPath = `HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${safeKey}`;
++      const script = `if (Test-Path -LiteralPath ${psSingleQuote(keyPath)}) { Remove-Item -LiteralPath ${psSingleQuote(keyPath)} -Recurse -Force }`;
++      return runPowerShell(script).ok;
++    },
++  };
++}
++
++export function cleanupLegacyMod(
++  paths: LegacyCleanupPaths,
++  deps: LegacyCleanupDeps,
++  options: { readonly ignoreMarker?: boolean } = {},
++): LegacyCleanupResult {
++  if (!options.ignoreMarker && readCleanupMarker(paths.markerPath)) {
++    return {
++      status: "already-done",
++      runningProcesses: [],
++      removedDir: false,
++      removedShortcuts: [],
++      removedPathEntries: [],
++      removedUninstallKeys: [],
++      errors: [],
++    };
++  }
++
++  const dirExists = NodeFS.existsSync(paths.legacyRoot);
++  const matchingShortcuts: string[] = [];
++  for (const shortcutPath of collectCandidateShortcuts(paths)) {
++    let details: ShortcutDetails | null = null;
++    try {
++      details = deps.readShortcutLink(shortcutPath);
++    } catch {
++      details = null;
++    }
++    if (isLegacyShortcut(shortcutPath, details, paths.legacyRoot, paths.standaloneInstallRoot)) {
++      matchingShortcuts.push(shortcutPath);
++    }
++  }
++
++  const userPath = deps.readUserPath();
++  const pathCleanup =
++    userPath !== null
++      ? stripLegacyBinFromUserPath(userPath, paths.legacyRoot)
++      : { nextPath: "", removed: [] };
++
++  const matchingUninstallKeys = deps
++    .listUninstallEntries()
++    .filter((entry) => isLegacyUninstallEntry(entry, paths.legacyRoot, paths.standaloneInstallRoot))
++    .map((entry) => entry.keyName);
++
++  const hasAnyLegacyArtifact =
++    dirExists ||
++    matchingShortcuts.length > 0 ||
++    pathCleanup.removed.length > 0 ||
++    matchingUninstallKeys.length > 0;
++
++  if (!hasAnyLegacyArtifact) {
++    writeCleanupMarker(paths.markerPath, {
++      version: 1,
++      status: "none",
++      checkedAt: new Date().toISOString(),
++    });
++    return {
++      status: "none",
++      runningProcesses: [],
++      removedDir: false,
++      removedShortcuts: [],
++      removedPathEntries: [],
++      removedUninstallKeys: [],
++      errors: [],
++    };
++  }
++
++  if (dirExists) {
++    const running = deps.findRunningProcesses(paths.legacyRoot);
++    if (running.length > 0) {
++      return {
++        status: "blocked-running",
++        runningProcesses: running,
++        removedDir: false,
++        removedShortcuts: [],
++        removedPathEntries: [],
++        removedUninstallKeys: [],
++        errors: [],
++      };
++    }
++  }
++
++  const errors: string[] = [];
++  let removedDir = false;
++  if (dirExists) {
++    if (!isSafeLegacyDirectory(paths)) {
++      errors.push(`Refused to remove unsafe legacy path: ${paths.legacyRoot}`);
++    } else {
++      try {
++        NodeFS.rmSync(paths.legacyRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
++        removedDir = !NodeFS.existsSync(paths.legacyRoot);
++        if (!removedDir) {
++          errors.push(`Legacy folder still exists after removal attempt: ${paths.legacyRoot}`);
++        }
++      } catch (error) {
++        errors.push(
++          `Could not remove legacy folder: ${error instanceof Error ? error.message : String(error)}`,
++        );
++      }
++    }
++  }
++
++  const removedShortcuts: string[] = [];
++  for (const shortcutPath of matchingShortcuts) {
++    try {
++      NodeFS.unlinkSync(shortcutPath);
++      removedShortcuts.push(shortcutPath);
++    } catch (error) {
++      errors.push(
++        `Could not remove shortcut ${shortcutPath}: ${error instanceof Error ? error.message : String(error)}`,
++      );
++    }
++  }
++
++  const removedPathEntries: string[] = [];
++  if (pathCleanup.removed.length > 0) {
++    if (deps.writeUserPath(pathCleanup.nextPath)) {
++      removedPathEntries.push(...pathCleanup.removed);
++    } else {
++      errors.push("Could not update user PATH to remove legacy t3-mod entry.");
++    }
++  }
++
++  const removedUninstallKeys: string[] = [];
++  for (const keyName of matchingUninstallKeys) {
++    if (deps.removeUninstallKey(keyName)) {
++      removedUninstallKeys.push(keyName);
++    } else {
++      errors.push(`Could not remove legacy uninstall entry: ${keyName}`);
++    }
++  }
++
++  const status = errors.length === 0 ? "cleaned" : "partial";
++  if (status === "cleaned") {
++    writeCleanupMarker(paths.markerPath, {
++      version: 1,
++      status: "cleaned",
++      checkedAt: new Date().toISOString(),
++      removedDir,
++      removedShortcuts,
++      removedPathEntries,
++      removedUninstallKeys,
++    });
++  }
++
++  return {
++    status,
++    runningProcesses: [],
++    removedDir,
++    removedShortcuts,
++    removedPathEntries,
++    removedUninstallKeys,
++    errors,
++  };
++}
++
++/**
++ * Runs the one-time legacy Brew & Build (Mod) cleanup after Electron is ready.
++ * Silent when clean or when no legacy process is running; prompts only if a legacy
++ * process is actively locking files.
++ */
++export async function runLegacyModCleanupIfNeeded(
++  electron: typeof ElectronModule,
++): Promise<LegacyCleanupResult | null> {
++  if (process.platform !== "win32") return null;
++  if (process.env.BREWANDBUILD_SKIP_LEGACY_CLEANUP === "1") return null;
++
++  const paths = resolveLegacyCleanupPaths({
++    appData: electron.app.getPath("appData"),
++    desktopDir: electron.app.getPath("desktop"),
++    execPath: process.execPath,
++  });
++
++  if (readCleanupMarker(paths.markerPath)) {
++    return {
++      status: "already-done",
++      runningProcesses: [],
++      removedDir: false,
++      removedShortcuts: [],
++      removedPathEntries: [],
++      removedUninstallKeys: [],
++      errors: [],
++    };
++  }
++
++  const deps = createWindowsLegacyCleanupDeps((shortcutPath) => {
++    try {
++      const link = electron.shell.readShortcutLink(shortcutPath);
++      return {
++        target: link.target,
++        args: link.args,
++        cwd: link.cwd,
++        icon: link.icon,
++      };
++    } catch {
++      return null;
++    }
++  });
++
++  let result = cleanupLegacyMod(paths, deps);
++  const nonInteractive = Boolean(process.env.CI || process.env.BREWANDBUILD_IMPORT);
++
++  while (result.status === "blocked-running" && !nonInteractive) {
++    const procList = result.runningProcesses.join(", ");
++    const { response } = await electron.dialog.showMessageBox({
++      type: "info",
++      title: "Brew & Build",
++      message: "Remove the old Brew & Build (Mod) install?",
++      detail: [
++        `An older Brew & Build (Mod) install is still running (${procList}).`,
++        "Close it and choose Remove now so you do not have two Brew & Build apps side by side.",
++        "Your standalone data (.brewandbuild) and backup data (.t3) will not be touched.",
++      ].join("\n\n"),
++      buttons: ["Remove now", "Later"],
++      defaultId: 0,
++      cancelId: 1,
++      noLink: true,
++    });
++    if (response !== 0) break;
++    result = cleanupLegacyMod(paths, deps, { ignoreMarker: true });
++  }
++
++  return result;
++}
 diff --git a/apps/desktop/src/main.ts b/apps/desktop/src/main.ts
 index 39cfe8b030..9fe842e8ed 100644
 --- a/apps/desktop/src/main.ts
@@ -2327,10 +3249,10 @@ index 0000000000..afd2506ebf
 +}
 diff --git a/apps/desktop/src/standaloneStartup.ts b/apps/desktop/src/standaloneStartup.ts
 new file mode 100644
-index 0000000000..041b84134b
+index 0000000000..ab7991a0e2
 --- /dev/null
 +++ b/apps/desktop/src/standaloneStartup.ts
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,85 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
 +/**
 + * Everything Brew & Build does before the app proper loads.
@@ -2341,6 +3263,7 @@ index 0000000000..041b84134b
 +import * as NodePath from "node:path";
 +import { UpdateManager, VelopackApp } from "velopack";
 +
++import { runLegacyModCleanupIfNeeded } from "./legacyModCleanup.ts";
 +import { applyPendingUpdateOnLock } from "./pendingUpdate.ts";
 +import { needsImport, runImport } from "./standaloneImport.ts";
 +
@@ -2405,6 +3328,11 @@ index 0000000000..041b84134b
 +      const manager = () => new UpdateManager("https://localhost");
 +      applyPendingUpdateOnLock(Electron.app, manager, process.argv.slice(1));
 +    }
++    void Electron.app.whenReady().then(() =>
++      runLegacyModCleanupIfNeeded(Electron).catch((error) => {
++        console.warn("[legacyModCleanup] Failed:", error);
++      }),
++    );
 +    return true;
 +  }
 +  void runImport(Electron);
