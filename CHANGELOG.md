@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.16.0 (2026-12-28)
+
+### Added
+- **Opt-in Suggest next prompt fallback.** Added an off-by-default **Use text generation model as fallback** switch directly below **Suggest next prompt** in **Settings > Threads** (reusing the **Text generation model** picker above it). When a provider does not send its own prompt suggestions (such as Antigravity or DeepSeek ACP), completed turns can ask your chosen text generation model using a bounded excerpt of the last exchange. Notes the extra lightweight model call per completed turn, cancels on new turns, and always yields when native provider suggestions arrive.
+
+### Fixed
+- **Compact sidebar update pill on wide sidebars.** The bottom update progress pill (`Downloading ...%`) and multi-machine update capsule now stay compact and right-aligned when widening the left sidebar instead of stretching across the entire footer, while still shrinking and truncating cleanly at narrow sidebar widths.
+- **Skills and OpenSpec polish.** Guarded **Open folder** and **Open SKILL.md** in **Settings > Tools > Skills** so synthetic `acp://` and `skill://` rows only show **Copy path**, and blocked **Move to Recycle Bin** on real personal skill folders (such as `~/.agents/skills/*`) while a symlink in another personal root (such as `~/.claude/skills/*`) still points to them.
+
 ## 1.15.0 (2026-12-28)
 
 ### Added

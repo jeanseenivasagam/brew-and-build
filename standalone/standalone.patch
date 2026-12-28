@@ -705,10 +705,10 @@ index a96d98c69e..98f537c2ba 100644
      const inspect = (resourcePath: string) =>
 diff --git a/apps/desktop/src/app/recycleBin.test.ts b/apps/desktop/src/app/recycleBin.test.ts
 new file mode 100644
-index 0000000000..a67108dad9
+index 0000000000..cc13bbf6cd
 --- /dev/null
 +++ b/apps/desktop/src/app/recycleBin.test.ts
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,122 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { assert, describe, it } from "@effect/vitest";
 +import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -784,6 +784,18 @@ index 0000000000..a67108dad9
 +
 +      assert.strictEqual(yield* attempt(own), "recycled");
 +      assert.isTrue(yield* fileSystem.exists(path.join(bin, "own", "SKILL.md")));
++
++      // Refuse recycling a real ~/.agents/skills/* folder if ~/.claude/skills/* symlinks to it.
++      const shared = yield* add(path.join(home, ".agents", "skills", "openspec-propose"));
++      const claudeLink = path.join(skills, "openspec-propose");
++      yield* linkDirectory(shared, claudeLink);
++      assert.strictEqual(yield* attempt(shared), "refused");
++      assert.isTrue(yield* fileSystem.exists(path.join(shared, "SKILL.md")));
++
++      // Removing the symlink makes the real folder recyclable again.
++      yield* fileSystem.remove(claudeLink);
++      assert.strictEqual(yield* attempt(shared), "recycled");
++      assert.isTrue(yield* fileSystem.exists(path.join(bin, "openspec-propose", "SKILL.md")));
 +    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 +  );
 +
@@ -821,13 +833,16 @@ index 0000000000..a67108dad9
 +});
 diff --git a/apps/desktop/src/app/recycleBin.ts b/apps/desktop/src/app/recycleBin.ts
 new file mode 100644
-index 0000000000..f6b652c379
+index 0000000000..925deabfec
 --- /dev/null
 +++ b/apps/desktop/src/app/recycleBin.ts
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,115 @@
 +import type { RecycleSkillResult } from "@t3tools/contracts/skillFile";
 +import * as HostProcess from "@t3tools/shared/HostProcess";
-+import { checkPersonalSkillFolder } from "@t3tools/shared/personalSkillFolder";
++import {
++  checkPersonalSkillFolder,
++  hasPersonalSkillSymlinkReference,
++} from "@t3tools/shared/personalSkillFolder";
 +import * as Effect from "effect/Effect";
 +import * as FileSystem from "effect/FileSystem";
 +import type * as Path from "effect/Path";
@@ -914,11 +929,17 @@ index 0000000000..f6b652c379
 +  const platform = yield* HostProcess.Platform;
 +  return yield* Effect.gen(function* () {
 +    const folder = yield* checkPersonalSkillFolder(requested);
++    if (yield* hasPersonalSkillSymlinkReference(folder)) {
++      return "refused" as const;
++    }
 +    if (platform === "win32" && (yield* bin.deletesAtOnce(folder))) {
 +      return "unavailable" as const;
 +    }
-+    // The settings read takes a moment, in which the folder could have become a link.
++    // The settings read takes a moment, in which the folder could have become a link or gained one.
 +    yield* checkPersonalSkillFolder(folder);
++    if (yield* hasPersonalSkillSymlinkReference(folder)) {
++      return "refused" as const;
++    }
 +    yield* bin.trash(folder);
 +    return (yield* fileSystem.exists(folder)) ? ("unavailable" as const) : ("recycled" as const);
 +  }).pipe(
@@ -3942,6 +3963,460 @@ index e55fee1c1e..a4a8b5456c 100644
  import {
    autoGuardLimits,
    consecutiveAutomatedTurns,
+diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
+index 9e2c38a80b..536d317aef 100644
+--- a/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
++++ b/apps/server/src/orchestration-v2/ProviderSessionManager.test.ts
+@@ -57,6 +57,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+ import * as SqlitePersistence from "../persistence/Sqlite.ts";
+ import * as ServerSettings from "../serverSettings.ts";
++import * as TextGeneration from "../textGeneration/TextGeneration.ts";
++import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+ import {
+   codexViewedIdlePolicy,
+   CodexProviderCapabilities,
+@@ -745,6 +747,7 @@ function layerTest(input: {
+     readonly resume: Deferred.Deferred<void>;
+   };
+   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
++  readonly textGenerationLayer?: Layer.Layer<TextGeneration.TextGeneration>;
+   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
+   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+   readonly commandOutputLayer?: Layer.Layer<CommandOutputHub.CommandOutputHub>;
+@@ -885,6 +888,7 @@ function layerTest(input: {
+           input.installationGateLayer ?? ProviderInstallationGate.layer,
+           ThreadCommandExecutor.layer,
+           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
++          ...(input.textGenerationLayer === undefined ? [] : [input.textGenerationLayer]),
+           layerTestProjectService,
+           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
+           ...(input.toolCallSweepGate === undefined
+@@ -3717,3 +3721,189 @@ it.effect("ProviderSessionManagerV2 sends the feedback mode with every turn it s
+     );
+   }),
+ );
++
++it.effect(
++  "ProviderSessionManagerV2 runs opt-in text-generation prompt suggestion fallback and yields to native suggestions",
++  () =>
++    Effect.gen(function* () {
++      const antigravityDriver = ProviderDriverKind.make("antigravity");
++      const antigravitySelection: ModelSelection = {
++        ...modelSelection,
++        model: "gemini-4-neon",
++      };
++      const prompts: Array<string> = [];
++      const fallbackLayer = Layer.succeed(
++        TextGeneration.TextGeneration,
++        TextGeneration.TextGeneration.of(
++          TextGenerationOperations.fromRunner("test", (request) => {
++            prompts.push(request.prompt);
++            return TextGenerationOperations.decodeJsonReply(
++              request,
++              "test",
++              '{"suggestion":"Run the browser tests next"}',
++            );
++          }),
++        ),
++      );
++
++      const runScenario = (options: {
++        readonly fallbackEnabled: boolean;
++        readonly emitNativeBeforeTerminal?: boolean;
++      }) =>
++        Effect.gen(function* () {
++          const state = yield* Ref.make(emptyState);
++          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
++          return yield* Effect.gen(function* () {
++            const eventSink = yield* EventSink.EventSinkV2;
++            const idAllocator = yield* IdAllocator.IdAllocatorV2;
++            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
++            const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
++            const now = yield* DateTime.now;
++            const threadId = ThreadId.make(
++              `thread-prompt-fallback-${options.fallbackEnabled}-${Boolean(options.emitNativeBeforeTerminal)}`,
++            );
++            const providerSessionId = idAllocator.derive.providerSession({
++              providerInstanceId: antigravitySelection.instanceId,
++            });
++            yield* eventSink.write({
++              events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
++            });
++            const runtime = yield* manager.open({
++              threadId,
++              providerSessionId,
++              modelSelection: antigravitySelection,
++              runtimePolicy,
++            });
++            const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
++            const messageId = yield* idAllocator.allocate.message({ threadId, ordinal: 1 });
++            const assistantMessageId = yield* idAllocator.allocate.message({
++              threadId,
++              ordinal: 2,
++            });
++            const providerThread = makeProviderThread({
++              idAllocator,
++              threadId,
++              providerSessionId,
++              now,
++            });
++            const turn = {
++              appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
++              threadId,
++              runId,
++              runOrdinal: 1,
++              providerTurnOrdinal: 1,
++              attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
++              rootNodeId: idAllocator.derive.rootNode({ runId }),
++              providerThread,
++              modelSelection: antigravitySelection,
++              runtimePolicy,
++              message: {
++                createdBy: "user" as const,
++                creationSource: "web" as const,
++                messageId,
++                text: "Fix the stretched sidebar update pill.",
++                attachments: [],
++              },
++            };
++            const firstNonNull = yield* manager.subscribePromptSuggestion(threadId).pipe(
++              Stream.filter((suggestion) => suggestion !== null),
++              Stream.runHead,
++              Effect.forkChild,
++            );
++            yield* runtime.startTurn(turn);
++            yield* eventSink.write({
++              events: [
++                {
++                  id: yield* idAllocator.allocate.event({ threadId }),
++                  type: "message.updated",
++                  threadId,
++                  driver: antigravityDriver,
++                  providerInstanceId: antigravitySelection.instanceId,
++                  occurredAt: now,
++                  payload: {
++                    id: assistantMessageId,
++                    threadId,
++                    runId,
++                    nodeId: null,
++                    role: "assistant",
++                    text: "Updated SidebarUpdatePill to stay compact on wide sidebars.",
++                    streaming: false,
++                    attachments: [],
++                    createdBy: "agent",
++                    creationSource: "server",
++                    createdAt: now,
++                    updatedAt: now,
++                  },
++                },
++              ],
++            });
++            if (options.emitNativeBeforeTerminal) {
++              yield* Queue.offer(events, {
++                type: "prompt_suggestion.updated",
++                driver: antigravityDriver,
++                threadId,
++                runId,
++                text: "Native ACP suggestion wins",
++              });
++            }
++            yield* Queue.offer(events, {
++              type: "turn.terminal",
++              driver: antigravityDriver,
++              providerThreadId: providerThread.id,
++              providerTurnId: idAllocator.derive.providerTurn({
++                driver: antigravityDriver,
++                nativeTurnId: "turn-1",
++              }),
++              runOrdinal: 1,
++              status: "completed",
++              failure: null,
++              threadDisposition: "reusable",
++            });
++            yield* Effect.yieldNow;
++            yield* Effect.yieldNow;
++            if (!options.fallbackEnabled && !options.emitNativeBeforeTerminal) {
++              yield* Fiber.interrupt(firstNonNull);
++              return null;
++            }
++            const suggestion = yield* Fiber.join(firstNonNull);
++            return Option.getOrNull(suggestion);
++          }).pipe(
++            Effect.provide(
++              layerTest({
++                state,
++                runtime: {
++                  driver: antigravityDriver,
++                  instanceId: antigravitySelection.instanceId,
++                  events: Stream.fromQueue(events),
++                },
++                serverSettingsLayer: ServerSettings.layerTest({
++                  promptSuggestionsEnabled: true,
++                  promptSuggestionsFallbackEnabled: options.fallbackEnabled,
++                }),
++                textGenerationLayer: fallbackLayer,
++              }),
++            ),
++            Effect.scoped,
++          );
++        });
++
++      // Off by default: never calls TextGeneration.
++      assert.isNull(yield* runScenario({ fallbackEnabled: false }));
++      assert.lengthOf(prompts, 0);
++
++      // Opt-in enabled: calls TextGeneration with the exchange tail and publishes suggestion.
++      const fallbackSuggestion = yield* runScenario({ fallbackEnabled: true });
++      assert.strictEqual(fallbackSuggestion?.text, "Run the browser tests next");
++      assert.lengthOf(prompts, 1);
++      assert.include(prompts[0]!, "Fix the stretched sidebar update pill.");
++      assert.include(prompts[0]!, "Updated SidebarUpdatePill to stay compact on wide sidebars.");
++
++      // Native suggestion always takes precedence and avoids calling fallback.
++      const nativeSuggestion = yield* runScenario({
++        fallbackEnabled: true,
++        emitNativeBeforeTerminal: true,
++      });
++      assert.strictEqual(nativeSuggestion?.text, "Native ACP suggestion wins");
++      assert.lengthOf(prompts, 1);
++    }),
++);
+diff --git a/apps/server/src/orchestration-v2/ProviderSessionManager.ts b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
+index 4bba602eb7..7e7eddba77 100644
+--- a/apps/server/src/orchestration-v2/ProviderSessionManager.ts
++++ b/apps/server/src/orchestration-v2/ProviderSessionManager.ts
+@@ -79,6 +79,13 @@ import {
+ } from "../mcp/mcpEnvironmentReferences.ts";
+ import { readLoginShellVariables } from "../os-jank.ts";
+ import * as ServerSettings from "../serverSettings.ts";
++import * as TextGeneration from "../textGeneration/TextGeneration.ts";
++import {
++  canSuggestPrompt,
++  makeLatestPromptSampler,
++  offerablePromptSuggestion,
++  shouldUsePromptSuggestionFallback,
++} from "@t3tools/provider-core/server/promptSuggestion";
+ import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
+ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+ import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
+@@ -569,6 +576,7 @@ export const layerWithOptions = (
+       const agentPullRequestEnds = yield* AgentPullRequestEnds.AgentPullRequestEnds;
+       /** Unreadable settings must preserve explicit browser-access opt-outs. */
+       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
++      const textGeneration = yield* Effect.serviceOption(TextGeneration.TextGeneration);
+       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
+       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+       const withEnvironmentReferences = Effect.fn(
+@@ -730,6 +738,95 @@ export const layerWithOptions = (
+         },
+       );
+       const layerScope = yield* Effect.scope;
++      const publishPromptSuggestion = (
++        threadId: ThreadId,
++        runId: RunId,
++        text: string,
++      ) =>
++        SubscriptionRef.update(promptSuggestionStore, (current) => {
++          const next = new Map(current);
++          next.delete(threadId);
++          if (text === "") return next;
++          next.set(threadId, { runId, text });
++          for (const candidate of next.keys()) {
++            if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
++            next.delete(candidate);
++          }
++          return next;
++        });
++      type FallbackPromptTurn = {
++        readonly threadId: ThreadId;
++        readonly runId: RunId;
++        readonly runOrdinal: number;
++        readonly providerThreadId: ProviderThreadId;
++        readonly appThread: OrchestrationV2AppThread;
++        readonly message: ProviderAdapter.ProviderAdapterTurnInput["message"];
++        readonly inlineContextLength?: number;
++        readonly cwd: string;
++      };
++      const fallbackTurnByKey = new Map<string, FallbackPromptTurn>();
++      const latestTurnRunByThread = new Map<ThreadId, RunId>();
++      const nativeSuggestionRunByThread = new Map<ThreadId, RunId>();
++      const runFallbackPromptSampler = makeLatestPromptSampler(
++        layerScope,
++        "orchestration-v2.prompt-suggestion-fallback-failed",
++      );
++      const clearFallbackTurnsForThread = (threadId: ThreadId) => {
++        for (const [key, candidate] of fallbackTurnByKey) {
++          if (candidate.threadId === threadId) fallbackTurnByKey.delete(key);
++        }
++      };
++      const scheduleFallbackPromptSuggestion = Effect.fn(
++        "ProviderSessionManagerV2.scheduleFallbackPromptSuggestion",
++      )(function* (turn: FallbackPromptTurn) {
++        if (Option.isNone(textGeneration) || Option.isNone(serverSettings)) return;
++        if (nativeSuggestionRunByThread.get(turn.threadId) === turn.runId) return;
++        const generatePromptSuggestion = textGeneration.value.generatePromptSuggestion;
++        if (generatePromptSuggestion === undefined) return;
++        const settings = yield* serverSettings.value.getSettings.pipe(
++          Effect.orElseSucceed(() => undefined),
++        );
++        if (
++          settings === undefined ||
++          !settings.promptSuggestionsEnabled ||
++          !settings.promptSuggestionsFallbackEnabled
++        ) {
++          return;
++        }
++        const { messages } = yield* projectionStore
++          .getThreadRecords(turn.threadId, ["messages"])
++          .pipe(Effect.orElseSucceed(() => ({ messages: [] })));
++        const runAssistantText = messages
++          .filter((message) => message.role === "assistant" && message.runId === turn.runId)
++          .map((message) => message.text.trim())
++          .filter((text) => text.length > 0)
++          .join("\n\n");
++        const assistantMessage =
++          runAssistantText ||
++          messages
++            .findLast((message) => message.role === "assistant" && message.text.trim().length > 0)
++            ?.text.trim() ||
++          "";
++        if (assistantMessage === "") return;
++        const userMessage = turn.message.text.slice(turn.inlineContextLength ?? 0).trim();
++        const generated = yield* generatePromptSuggestion({
++          cwd: turn.cwd,
++          userMessage,
++          assistantMessage,
++          modelSelection: settings.textGenerationModelSelection,
++          projectId: turn.appThread.projectId,
++          responseTimeout: "20 seconds",
++        });
++        if (
++          nativeSuggestionRunByThread.get(turn.threadId) === turn.runId ||
++          latestTurnRunByThread.get(turn.threadId) !== turn.runId
++        ) {
++          return;
++        }
++        const text = offerablePromptSuggestion(turn, generated.suggestion);
++        if (text === null) return;
++        yield* publishPromptSuggestion(turn.threadId, turn.runId, text);
++      });
+       // Group signals stop providers before restart capture; drop post-signal events so recovery owns that state.
+       const shutdownSignal = { received: false };
+       const onShutdownSignal = () => {
+@@ -3244,7 +3341,30 @@ export const layerWithOptions = (
+             ),
+           startTurn: (input) =>
+             busyTurn(input, () =>
+-              prepareTextCache(input.message.attachments).pipe(
++              Effect.sync(() => {
++                latestTurnRunByThread.set(input.threadId, input.runId);
++                clearFallbackTurnsForThread(input.threadId);
++                if (
++                  shouldUsePromptSuggestionFallback(runtime.driver) &&
++                  canSuggestPrompt(input) &&
++                  !input.message.text.trim().startsWith("/")
++                ) {
++                  fallbackTurnByKey.set(busyTurnKey(input.providerThread.id, input.runOrdinal), {
++                    threadId: input.threadId,
++                    runId: input.runId,
++                    runOrdinal: input.runOrdinal,
++                    providerThreadId: input.providerThread.id,
++                    appThread: input.appThread,
++                    message: input.message,
++                    ...(input.inlineContextLength === undefined
++                      ? {}
++                      : { inlineContextLength: input.inlineContextLength }),
++                    cwd: input.runtimePolicy.cwd ?? ".",
++                  });
++                }
++              }).pipe(
++                Effect.andThen(runFallbackPromptSampler(input.threadId, null)),
++                Effect.andThen(prepareTextCache(input.message.attachments)),
+                 Effect.andThen(agentFeedbackMode),
+                 Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                 turnMetrics("send", input.modelSelection.model),
+@@ -3255,7 +3375,12 @@ export const layerWithOptions = (
+             : {
+                 resumeTurn: (input: ProviderAdapter.ProviderAdapterResumeTurnInput) =>
+                   busyTurn(input, () =>
+-                    agentFeedbackMode.pipe(
++                    Effect.sync(() => {
++                      latestTurnRunByThread.set(input.threadId, input.runId);
++                      clearFallbackTurnsForThread(input.threadId);
++                    }).pipe(
++                      Effect.andThen(runFallbackPromptSampler(input.threadId, null)),
++                      Effect.andThen(agentFeedbackMode),
+                       Effect.flatMap((agentFeedback) =>
+                         runtime.resumeTurn!({ ...input, agentFeedback }),
+                       ),
+@@ -3268,7 +3393,12 @@ export const layerWithOptions = (
+             : {
+                 compactThread: (input: ProviderAdapter.ProviderAdapterTurnInput) =>
+                   busyTurn(input, () =>
+-                    agentFeedbackMode.pipe(
++                    Effect.sync(() => {
++                      latestTurnRunByThread.set(input.threadId, input.runId);
++                      clearFallbackTurnsForThread(input.threadId);
++                    }).pipe(
++                      Effect.andThen(runFallbackPromptSampler(input.threadId, null)),
++                      Effect.andThen(agentFeedbackMode),
+                       Effect.flatMap((agentFeedback) =>
+                         runtime.compactThread!({ ...input, agentFeedback }),
+                       ),
+@@ -3707,20 +3837,16 @@ export const layerWithOptions = (
+               );
+             }
+             if (nativeEvent.type === "prompt_suggestion.updated") {
+-              return SubscriptionRef.update(promptSuggestionStore, (current) => {
+-                const next = new Map(current);
+-                next.delete(nativeEvent.threadId);
+-                if (nativeEvent.text === "") return next;
+-                next.set(nativeEvent.threadId, {
+-                  runId: nativeEvent.runId,
+-                  text: nativeEvent.text,
+-                });
+-                for (const threadId of next.keys()) {
+-                  if (next.size <= MAX_PROMPT_SUGGESTIONS) break;
+-                  next.delete(threadId);
+-                }
+-                return next;
+-              });
++              nativeSuggestionRunByThread.set(nativeEvent.threadId, nativeEvent.runId);
++              return runFallbackPromptSampler(nativeEvent.threadId, null).pipe(
++                Effect.andThen(
++                  publishPromptSuggestion(
++                    nativeEvent.threadId,
++                    nativeEvent.runId,
++                    nativeEvent.text,
++                  ),
++                ),
++              );
+             }
+             const tracked = retryStalls.track(nativeEvent);
+             const event = tracked.event;
+@@ -3810,6 +3936,21 @@ export const layerWithOptions = (
+                   if (nativeEvent.type === "turn_item.updated") {
+                     entry.runtime.onTurnItemDelivered?.(nativeEvent.turnItem);
+                   }
++                  if (event.type === "turn.terminal") {
++                    const key = busyTurnKey(event.providerThreadId, event.runOrdinal);
++                    const turnCtx = fallbackTurnByKey.get(key);
++                    fallbackTurnByKey.delete(key);
++                    if (
++                      turnCtx !== undefined &&
++                      event.status === "completed" &&
++                      nativeSuggestionRunByThread.get(turnCtx.threadId) !== turnCtx.runId
++                    ) {
++                      yield* runFallbackPromptSampler(
++                        turnCtx.threadId,
++                        scheduleFallbackPromptSuggestion(turnCtx),
++                      );
++                    }
++                  }
+                 }),
+               ),
+               // A waiting update can release the session immediately when activity reschedules it.
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts b/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
 index 1f1ae76e4c..d68f39b60e 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
@@ -4467,6 +4942,29 @@ index f59f8c53f3..a985449ee5 100644
      inlinePluginDirectories,
      cwd,
      enabledPlugins,
+diff --git a/apps/server/src/provider/Drivers/CodexManagedProvider.ts b/apps/server/src/provider/Drivers/CodexManagedProvider.ts
+index 4551a46db4..33a7863ca3 100644
+--- a/apps/server/src/provider/Drivers/CodexManagedProvider.ts
++++ b/apps/server/src/provider/Drivers/CodexManagedProvider.ts
+@@ -396,6 +396,18 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
+         "generateTranscriptionPostProcessing",
+         nativeGeneration.generateTranscriptionPostProcessing(value),
+       ),
++    generatePromptSuggestion: (value) =>
++      protect(
++        "generatePromptSuggestion",
++        nativeGeneration.generatePromptSuggestion
++          ? nativeGeneration.generatePromptSuggestion(value)
++          : Effect.fail(
++              new TextGenerationError({
++                operation: "generatePromptSuggestion",
++                detail: "Codex text generation does not support prompt suggestions.",
++              }),
++            ),
++      ),
+   };
+   return {
+     instanceId,
 diff --git a/apps/server/src/provider/Drivers/antigravityUsageReader.test.ts b/apps/server/src/provider/Drivers/antigravityUsageReader.test.ts
 index ee871fb9e0..5b2fe3c3b1 100644
 --- a/apps/server/src/provider/Drivers/antigravityUsageReader.test.ts
@@ -5906,7 +6404,7 @@ index 0000000000..44a53016a3
 +  }
 +}
 diff --git a/apps/server/src/serverSettings.ts b/apps/server/src/serverSettings.ts
-index 1fbeb61a46..c92b2d2007 100644
+index 1fbeb61a46..d295e7251a 100644
 --- a/apps/server/src/serverSettings.ts
 +++ b/apps/server/src/serverSettings.ts
 @@ -53,6 +53,7 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
@@ -5917,7 +6415,15 @@ index 1fbeb61a46..c92b2d2007 100644
  import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
  import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
  import {
-@@ -1178,7 +1179,7 @@ function foldLegacyProjectSettings(
+@@ -859,6 +860,7 @@ const unreadableSettings = (
+   sidebarAutoSettleAfterDays: null,
+   sidebarAutoSettleOnMerge: false,
+   promptSuggestionsEnabled: false,
++  promptSuggestionsFallbackEnabled: false,
+   telemetryTier: "off",
+ });
+ 
+@@ -1178,7 +1180,7 @@ function foldLegacyProjectSettings(
  }
  
  const make = Effect.gen(function* () {
@@ -5926,7 +6432,7 @@ index 1fbeb61a46..c92b2d2007 100644
    const fs = yield* FileSystem.FileSystem;
    const pathService = yield* Path.Path;
    const secretStore = yield* ServerSecretStore.ServerSecretStore;
-@@ -1205,6 +1206,12 @@ const make = Effect.gen(function* () {
+@@ -1205,6 +1207,12 @@ const make = Effect.gen(function* () {
    const emitChange = (settings: ServerSettings) =>
      PubSub.publish(changesPubSub, settings).pipe(Effect.asVoid);
  
@@ -5939,7 +6445,7 @@ index 1fbeb61a46..c92b2d2007 100644
    const readConfigExists = fs.exists(settingsPath).pipe(
      Effect.mapError(
        (cause) =>
-@@ -1850,6 +1857,7 @@ const make = Effect.gen(function* () {
+@@ -1850,6 +1858,7 @@ const make = Effect.gen(function* () {
              return materialized.value;
            }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
          );
@@ -5947,7 +6453,7 @@ index 1fbeb61a46..c92b2d2007 100644
          yield* emitChange(resolved);
          return resolved;
        }),
-@@ -1872,6 +1880,7 @@ const make = Effect.gen(function* () {
+@@ -1872,6 +1881,7 @@ const make = Effect.gen(function* () {
            }).pipe(Effect.as(toEffective(settings))),
          ),
        );
@@ -5955,7 +6461,7 @@ index 1fbeb61a46..c92b2d2007 100644
        yield* emitChange(value);
      }),
    );
-@@ -1995,7 +2004,8 @@ const make = Effect.gen(function* () {
+@@ -1995,7 +2005,8 @@ const make = Effect.gen(function* () {
  
      const startup = Effect.gen(function* () {
        yield* startWatcher;
@@ -7733,6 +8239,64 @@ index 0df295ed86..558662c05b 100644
 +);
  
  export const layer = Layer.effect(HealthTelemetry, make);
+diff --git a/apps/server/src/textGeneration/CodexTextGeneration.ts b/apps/server/src/textGeneration/CodexTextGeneration.ts
+index 6756a8a373..f80b838b72 100644
+--- a/apps/server/src/textGeneration/CodexTextGeneration.ts
++++ b/apps/server/src/textGeneration/CodexTextGeneration.ts
+@@ -76,6 +76,7 @@ const CODEX_THREAD_SOURCE = {
+   generateBranchName: "branch_name",
+   generateReviewGuide: "review_guide",
+   generateTranscriptionPostProcessing: "transcription_post_processing",
++  generatePromptSuggestion: "prompt_suggestion",
+ } as const satisfies Record<TextGenerationOperations.Operation, string>;
+ // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
+ const codexThreadSourceArgs = (
+diff --git a/apps/server/src/textGeneration/TextGeneration.ts b/apps/server/src/textGeneration/TextGeneration.ts
+index 9aee5bb3f1..2b3cff8453 100644
+--- a/apps/server/src/textGeneration/TextGeneration.ts
++++ b/apps/server/src/textGeneration/TextGeneration.ts
+@@ -35,6 +35,8 @@ export type {
+   ThreadTitleGenerationResult,
+   TranscriptionPostProcessingInput,
+   TranscriptionPostProcessingResult,
++  PromptSuggestionGenerationInput,
++  PromptSuggestionGenerationResult,
+ } from "@t3tools/provider-core/server/textGeneration";
+ 
+ export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
+@@ -47,7 +49,8 @@ type TextGenerationOp =
+   | "generateBranchName"
+   | "generateThreadTitle"
+   | "generateReviewGuide"
+-  | "generateTranscriptionPostProcessing";
++  | "generateTranscriptionPostProcessing"
++  | "generatePromptSuggestion";
+ 
+ const resolveInstance = (
+   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
+@@ -230,6 +233,22 @@ export const make = Effect.gen(function* () {
+           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
+       );
+     }),
++    generatePromptSuggestion: Effect.fn("TextGeneration.generatePromptSuggestion")(function (input) {
++      return generate(
++        "generatePromptSuggestion",
++        input.modelSelection,
++        input.projectId,
++        (service, modelSelection) =>
++          service.generatePromptSuggestion
++            ? service.generatePromptSuggestion({ ...input, modelSelection })
++            : Effect.fail(
++                new TextGenerationError({
++                  operation: "generatePromptSuggestion",
++                  detail: "The selected text generation model does not support prompt suggestions.",
++                }),
++              ),
++      );
++    }),
+     generateThreadTitle: Effect.fn("TextGeneration.generateThreadTitle")(function (input) {
+       return generate(
+         "generateThreadTitle",
 diff --git a/apps/server/src/usage/WorkUsage.test.ts b/apps/server/src/usage/WorkUsage.test.ts
 index 0fce98254b..90b692408f 100644
 --- a/apps/server/src/usage/WorkUsage.test.ts
@@ -23051,7 +23615,7 @@ index f15d119a26..502ddae1f9 100644
          key={environmentId}
          environmentId={environmentId}
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index f3f391e2e9..41ad930ebc 100644
+index f3f391e2e9..a28764a416 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
 +++ b/apps/web/src/components/settings/SettingsPanels.tsx
 @@ -4,7 +4,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -23073,6 +23637,64 @@ index f3f391e2e9..41ad930ebc 100644
      </SettingsPageContainer>
    );
  }
+@@ -2140,6 +2135,49 @@ function PromptSuggestionsRow() {
+   );
+ }
+ 
++function PromptSuggestionsFallbackRow() {
++  const setting = useSearchableSetting();
++  const settings = useScopedSettings();
++  const updateSettings = useUpdateScopedSettings();
++  const mixed = useScopedSettingsMixed(["promptSuggestionsFallbackEnabled"]);
++  const gt = useGT();
++  const enabled = settings.promptSuggestionsEnabled;
++  return (
++    <SettingsRow
++      serverScoped
++      {...setting("prompt-suggestions-fallback")}
++      settingKeys={["promptSuggestionsFallbackEnabled"]}
++      description={gt`When a provider does not send its own prompt suggestions (such as Antigravity or DeepSeek), ask your Text generation model above after a completed turn. Adds one extra lightweight model call per turn using a short excerpt of the last exchange. Native suggestions always take priority.`}
++      resetAction={
++        mixed ||
++        settings.promptSuggestionsFallbackEnabled !==
++          DEFAULT_UNIFIED_SETTINGS.promptSuggestionsFallbackEnabled ? (
++          <SettingResetButton
++            ariaLabel={gt`Reset prompt suggestion fallback to default`}
++            onClick={() =>
++              updateSettings({
++                promptSuggestionsFallbackEnabled:
++                  DEFAULT_UNIFIED_SETTINGS.promptSuggestionsFallbackEnabled,
++              })
++            }
++          />
++        ) : null
++      }
++      control={
++        <ScopedSwitch
++          settingKeys={["promptSuggestionsFallbackEnabled"]}
++          checked={settings.promptSuggestionsFallbackEnabled}
++          disabled={!enabled}
++          onCheckedChange={(checked) =>
++            updateSettings({ promptSuggestionsFallbackEnabled: Boolean(checked) })
++          }
++          aria-label={gt`Use text generation model as fallback`}
++        />
++      }
++    />
++  );
++}
++
+ /** The Providers panel can render without a settings scope, as its tests do; this row needs one. */
+ export function CompactIdleThreadsRow() {
+   return useOptionalSettingsScope() === null ? null : <ScopedCompactIdleThreadsRow />;
+@@ -2686,6 +2724,7 @@ export function ThreadsSettingsPanel() {
+           }
+         />
+         <PromptSuggestionsRow />
++        <PromptSuggestionsFallbackRow />
+         <AdvancedSettings
+           targetIds={[setting("thread-title-instructions").id, setting("response-streaming").id]}
+         >
 diff --git a/apps/web/src/components/settings/SettingsSidebarNav.tsx b/apps/web/src/components/settings/SettingsSidebarNav.tsx
 index d43416c392..32158cb505 100644
 --- a/apps/web/src/components/settings/SettingsSidebarNav.tsx
@@ -23356,10 +23978,10 @@ index 0000000000..fd5bd71fef
 +}
 diff --git a/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx b/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx
 new file mode 100644
-index 0000000000..70c073b03e
+index 0000000000..6f90422748
 --- /dev/null
 +++ b/apps/web/src/components/settings/SkillsSettingsSection.browser.test.tsx
-@@ -0,0 +1,322 @@
+@@ -0,0 +1,363 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
 +import { createMemoryHistory } from "@tanstack/react-router";
 +import { ProjectId } from "@t3tools/contracts/baseSchemas";
@@ -23682,12 +24304,53 @@ index 0000000000..70c073b03e
 +  await expect.element(edit).not.toBeInTheDocument();
 +  await expect.element(recycle).not.toBeInTheDocument();
 +});
++
++it("hides file-open buttons for synthetic acp:// skills while keeping Copy path", async () => {
++  await page.viewport(1300, 1100);
++  const ACP_SKILL_PATH = "acp://skill/openspec-propose";
++  const thread = threadWithHistory("acp-skill-uri", 1);
++  using _environment = installFakeEnvironment([thread], {
++    providers: [
++      {
++        ...CLAUDE,
++        instanceId: "deepseek-acp",
++        driver: "acpRegistry",
++        displayName: "DeepSeek",
++        skills: [skill("openspec-propose", ACP_SKILL_PATH, "agent", "Propose a spec change.")],
++      },
++    ],
++  });
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(
++    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
++  );
++  await router.load();
++  using _tracking = { [Symbol.dispose]: startMainAppLocationTracking(router) };
++  await using _app = await render(<AppRoot router={router} />, { router: false });
++  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
++  await router.navigate({ to: "/settings/tools" });
++
++  const acpRow = page.getByRole("button", { name: /^openspec-propose/ });
++  await expect.element(acpRow).toBeVisible();
++  await acpRow.click();
++  await expect.element(page.getByText(ACP_SKILL_PATH)).toBeVisible();
++  await expect.element(page.getByRole("button", { name: "Copy path" })).toBeVisible();
++  await expect.element(page.getByRole("button", { name: "Open folder" })).not.toBeInTheDocument();
++  await expect.element(page.getByRole("button", { name: "Open SKILL.md" })).not.toBeInTheDocument();
++  await expect.element(page.getByRole("button", { name: "Edit" })).not.toBeInTheDocument();
++  await expect
++    .element(page.getByRole("button", { name: "Move to Recycle Bin" }))
++    .not.toBeInTheDocument();
++});
 diff --git a/apps/web/src/components/settings/SkillsSettingsSection.tsx b/apps/web/src/components/settings/SkillsSettingsSection.tsx
 new file mode 100644
-index 0000000000..1a2c0dede9
+index 0000000000..7fc7eca86e
 --- /dev/null
 +++ b/apps/web/src/components/settings/SkillsSettingsSection.tsx
-@@ -0,0 +1,702 @@
+@@ -0,0 +1,704 @@
 +import { useAtomValue } from "@effect/atom-react";
 +import { AuthOrchestrationOperateScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 +import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
@@ -23696,7 +24359,8 @@ index 0000000000..1a2c0dede9
 +import type { SkillFileContents } from "@t3tools/contracts/skillFile";
 +import type { BundledSkillPackState } from "@t3tools/shared/bundledSkillPacks";
 +import { isSkillDisabled } from "@t3tools/shared/agentTools";
-+import { AsyncResult } from "effect/reactivity";
++import { providerSkillHasFile } from "@t3tools/client-runtime/providerSkills";
++import * as AsyncResult from "effect/reactivity/AsyncResult";
 +import { T, useGT, useMessages, plural, part as gtPart } from "gt-react";
 +import {
 +  ChevronRightIcon,
@@ -24251,6 +24915,7 @@ index 0000000000..1a2c0dede9
 +  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
 +  // Opening happens on the host, which only helps someone sitting at it.
 +  const local = useRemoteOpenState(props.environmentId).mode === "local-exec" && canOperate;
++  const hasFile = providerSkillHasFile({ path: props.path });
 +  const openFile = useOpenInPreferredEditor(props.environmentId, editors);
 +  const openPath = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
 +  const { copyToClipboard, isCopied } = useCopyToClipboard({
@@ -24271,7 +24936,7 @@ index 0000000000..1a2c0dede9
 +  };
 +  return (
 +    <>
-+      {local && editors.includes("file-manager") ? (
++      {local && hasFile && editors.includes("file-manager") ? (
 +        <Button
 +          size="sm"
 +          variant="outline"
@@ -24286,7 +24951,7 @@ index 0000000000..1a2c0dede9
 +          <T>Open folder</T>
 +        </Button>
 +      ) : null}
-+      {local && editors.length > 0 ? (
++      {local && hasFile && editors.length > 0 ? (
 +        <Button
 +          size="sm"
 +          variant="outline"
@@ -24449,7 +25114,7 @@ index bd0ef4474d..b3d994060f 100644
      const ids = (query: string) => searchSettings(query).map((item) => item.id);
      expect(ids("creation")).toEqual(
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index c9534fc93c..0271fba4f7 100644
+index c9534fc93c..71e0241655 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -67,6 +67,7 @@ export interface SettingsSearchItem {
@@ -24531,7 +25196,25 @@ index c9534fc93c..0271fba4f7 100644
    {
      id: "language",
      title: msg("Language"),
-@@ -1217,9 +1227,9 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1208,6 +1218,17 @@ const SETTINGS_SEARCH_ITEMS = [
+       ),
+     ],
+   },
++  {
++    id: "prompt-suggestions-fallback",
++    title: msg("Use text generation model as fallback"),
++    to: "/settings/threads",
++    scope: "environment-defaults",
++    searchTerms: [
++      msg(
++        "suggest next prompt fallback antigravity deepseek text generation model tab complete ghost text",
++      ),
++    ],
++  },
+   {
+     id: "thread-title-instructions",
+     title: msg("Thread title instructions"),
+@@ -1217,9 +1238,9 @@ const SETTINGS_SEARCH_ITEMS = [
    },
    {
      id: "app-version",
@@ -24543,7 +25226,7 @@ index c9534fc93c..0271fba4f7 100644
    },
    {
      id: "update-track",
-@@ -1359,6 +1369,16 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1359,6 +1380,16 @@ const SETTINGS_SEARCH_ITEMS = [
        ),
      ],
    },
@@ -24560,7 +25243,7 @@ index c9534fc93c..0271fba4f7 100644
    {
      id: "usage-providers",
      title: msg("Usage sources"),
-@@ -1407,6 +1427,7 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1407,6 +1438,7 @@ const SETTINGS_SEARCH_ITEMS = [
      title: msg("MCP servers"),
      to: "/settings/tools",
      scope: "environment",
@@ -24568,7 +25251,7 @@ index c9534fc93c..0271fba4f7 100644
      // One entry: Found in your agents is hidden from connections that can't add servers.
      searchTerms: [
        msg("Found in your agents"),
-@@ -1414,6 +1435,18 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1414,6 +1446,18 @@ const SETTINGS_SEARCH_ITEMS = [
        msg("import mcp servers claude codex grok cursor kiro antigravity config"),
      ],
    },
@@ -24587,7 +25270,7 @@ index c9534fc93c..0271fba4f7 100644
    {
      id: "agent-browser-access",
      title: msg("Agent browser access"),
-@@ -1533,6 +1566,27 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1533,6 +1577,27 @@ const SETTINGS_SEARCH_ITEMS = [
      to: "/settings/browser",
      searchTerms: [msg("agent opens browser device simulator pop into view hide")],
    },
@@ -24615,7 +25298,7 @@ index c9534fc93c..0271fba4f7 100644
    {
      id: "automatic-pull",
      title: msg("Automatically pull"),
-@@ -2018,7 +2072,8 @@ export function filterAvailableSettingsSearchItems(
+@@ -2018,7 +2083,8 @@ export function filterAvailableSettingsSearchItems(
        (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
        (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
        (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
@@ -24625,7 +25308,7 @@ index c9534fc93c..0271fba4f7 100644
    );
  }
  
-@@ -2030,7 +2085,8 @@ export function settingsForThisPlatform(
+@@ -2030,7 +2096,8 @@ export function settingsForThisPlatform(
    return items.filter(
      (item) =>
        (isElectron || item.desktopOnly !== true) &&
@@ -26251,8 +26934,35 @@ index b7ea208d2b..c66e102cb1 100644
      </li>
    );
  });
+diff --git a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
+index 848d4eb6e6..74910c3893 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdateCapsule.tsx
+@@ -125,7 +125,7 @@ export function SidebarUpdateCapsule({
+     <Popover>
+       <div
+         className={cn(
+-          "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none @min-[5rem]/sidebar-update:w-full",
++          "relative ml-auto flex h-8 w-8 shrink-0 items-center justify-end rounded-full bg-sidebar-control-surface text-sidebar-foreground transition-[width] duration-200 ease-out motion-reduce:transition-none @min-[5rem]/sidebar-update:w-fit @min-[5rem]/sidebar-update:max-w-full",
+           // Keeps the icon's badge clear of the curve; a text action brings its own padding.
+           view.action === null && "@min-[5rem]/sidebar-update:pe-1.5",
+           view.tone === "slow" && "ring-1 ring-warning/40 ring-inset",
+@@ -143,7 +143,12 @@ export function SidebarUpdateCapsule({
+             />
+           }
+         />
+-        <span className="pointer-events-none relative hidden min-w-0 flex-1 truncate pl-3 text-xs transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none @min-[5rem]/sidebar-update:block">
++        <span
++          className={cn(
++            "pointer-events-none relative hidden min-w-0 truncate pl-3 pr-0.5 text-xs transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none @min-[5rem]/sidebar-update:block",
++            compactCountdown !== null && "flex-1",
++          )}
++        >
+           {compactCountdown !== null ? (
+             // The seconds start at zero width. If the label wraps to the clipped second line,
+             // the seconds fill the first line.
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
-index 4b34c71f26..7732d13d72 100644
+index 4b34c71f26..0716a27616 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
 @@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
@@ -26364,11 +27074,10 @@ index 4b34c71f26..7732d13d72 100644
    it("renders a determinate amber progress bar during Downloading", async () => {
      setup({
        ...nightlyUpdate([]),
-@@ -329,85 +256,4 @@ describe("SidebarUpdatePill mod build progress and stall state", () => {
-     const bar = screen.container.querySelector<HTMLElement>("[data-update-progress-bar]")!;
+@@ -330,84 +257,46 @@ describe("SidebarUpdatePill mod build progress and stall state", () => {
      expect(bar.style.width).toBe("64%");
    });
--
+ 
 -  it("renders a calm on-hold pill when a newer upstream release is blocked and re-checks on click", async () => {
 -    const state: DesktopUpdateState = {
 -      ...nightlyUpdate([]),
@@ -26413,14 +27122,20 @@ index 4b34c71f26..7732d13d72 100644
 -  });
 -
 -  it("renders Build failed, not on hold, when a newer release fails for any other reason", async () => {
--    setup({
--      ...nightlyUpdate([]),
++  it("stays compact and right-aligned on wide sidebars without clipping on narrow sidebars", async () => {
++    await page.viewport(1280, 800);
+     setup({
+       ...nightlyUpdate([]),
 -      status: "downloaded",
 -      currentVersion: "0.1.13",
 -      availableVersion: "0.1.14",
 -      downloadedVersion: "0.1.14",
 -      mod: { phase: "blocked", version: "0.1.14", message: "vp i failed (exit 1)." },
--    });
++      status: "downloading",
++      currentVersion: "1.15.0",
++      availableVersion: "1.16.0",
++      downloadPercent: 70,
+     });
 -    const container = document.createElement("div");
 -    container.style.width = "220px";
 -    await using screen = await render(<SidebarUpdatePill />, { container });
@@ -26429,7 +27144,7 @@ index 4b34c71f26..7732d13d72 100644
 -    const button = screen.getByRole("button", { name: /Build failed/i });
 -    expect(button.element().className).toContain("text-destructive");
 -  });
--
+ 
 -  it("renders Build failed when a local mod rebuild for the current version is blocked", async () => {
 -    setup({
 -      ...nightlyUpdate([]),
@@ -26444,12 +27159,64 @@ index 4b34c71f26..7732d13d72 100644
 -    const container = document.createElement("div");
 -    container.style.width = "220px";
 -    await using screen = await render(<SidebarUpdatePill />, { container });
--
++    await using wide = await render(
++      <SidebarProvider style={{ "--sidebar-width": "30rem" } as CSSProperties}>
++        <Sidebar>
++          <SidebarChromeFooter isElectron />
++        </Sidebar>
++      </SidebarProvider>,
++    );
++    const widePill = wide.getByRole("progressbar", { name: /Downloading/i });
++    await expect.element(widePill).toBeVisible();
++    await expect.element(wide.getByText("Downloading 70%")).toBeVisible();
++    const wideFooter = widePill.element().closest('[data-sidebar="footer"]')!;
++    const widePillRect = widePill.element().getBoundingClientRect();
++    const wideFooterRect = wideFooter.getBoundingClientRect();
++    expect(widePillRect.width).toBeLessThan(220);
++    expect(widePillRect.right).toBeLessThanOrEqual(wideFooterRect.right);
++    expect(wideFooterRect.right - widePillRect.right).toBeLessThan(24);
+ 
 -    await expect.element(screen.getByText("Build failed")).toBeVisible();
 -    const button = screen.getByRole("button", { name: /Build failed/i });
 -    expect(button.element().className).toContain("text-destructive");
--  });
++    await using narrow = await render(
++      <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
++        <Sidebar>
++          <SidebarChromeFooter isElectron />
++        </Sidebar>
++      </SidebarProvider>,
++    );
++    const narrowPill = narrow.getByRole("progressbar", { name: /Downloading/i });
++    await expect.element(narrowPill).toBeVisible();
++    const narrowFooter = narrowPill.element().closest('[data-sidebar="footer"]')!;
++    const narrowPillRect = narrowPill.element().getBoundingClientRect();
++    const narrowFooterRect = narrowFooter.getBoundingClientRect();
++    expect(narrowPillRect.right).toBeLessThanOrEqual(narrowFooterRect.right);
++    expect(narrowPillRect.left).toBeGreaterThanOrEqual(narrowFooterRect.left);
+   });
  });
+diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+index e34f0942a2..4febfc3a64 100644
+--- a/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
++++ b/apps/web/src/components/sidebar/SidebarUpdatePill.tsx
+@@ -627,7 +627,7 @@ function SidebarUpdateControl() {
+                   aria-valuemin={0}
+                   aria-valuemax={100}
+                   aria-valuenow={updateProgress.percent ?? undefined}
+-                  className="relative ms-auto flex h-8 w-8 shrink-0 items-center justify-end overflow-hidden rounded-full bg-sidebar-control-surface text-sidebar-foreground @min-[7rem]/sidebar-update:w-full @min-[7rem]/sidebar-update:pe-1.5"
++                  className="relative ms-auto flex h-8 w-8 shrink-0 items-center justify-end overflow-hidden rounded-full bg-sidebar-control-surface text-sidebar-foreground @min-[7rem]/sidebar-update:w-fit @min-[7rem]/sidebar-update:max-w-full @min-[7rem]/sidebar-update:pe-1.5"
+                 >
+                   <span aria-hidden className="pointer-events-none absolute inset-0">
+                     <span
+@@ -669,7 +669,7 @@ function SidebarUpdateControl() {
+                       }
+                     />
+                   </span>
+-                  <span className="pointer-events-none relative hidden min-w-0 flex-1 truncate ps-3 text-xs tabular-nums @min-[7rem]/sidebar-update:block">
++                  <span className="pointer-events-none relative hidden min-w-0 truncate ps-3 pe-0.5 text-xs tabular-nums @min-[7rem]/sidebar-update:block">
+                     {updateProgress.shortLabel}
+                   </span>
+                   <span className="pointer-events-none relative grid size-8 shrink-0 place-items-center pb-0.75 text-brew">
 diff --git a/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts b/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts
 new file mode 100644
 index 0000000000..6ff1b056d3
@@ -32223,10 +32990,21 @@ index 36646d1dd3..d127818e9c 100644
    WsWorkflowsGetDefinitionRpc,
    WsWorkflowsSaveDefinitionRpc,
 diff --git a/packages/contracts/src/settings.ts b/packages/contracts/src/settings.ts
-index 86859a04c8..90b2c64c66 100644
+index 86859a04c8..8df3f513cb 100644
 --- a/packages/contracts/src/settings.ts
 +++ b/packages/contracts/src/settings.ts
-@@ -1860,6 +1860,19 @@ export const ServerSettings = Schema.Struct({
+@@ -1711,6 +1711,10 @@ export const ServerSettings = Schema.Struct({
+   ),
+   /** Claude and Codex predict the next prompt after completed turns. On unless stored false; see `ServerSettingsFullWire`. Codex follows a change at once; open Claude threads after they restart. */
+   promptSuggestionsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
++  /** Opt-in fallback: ask the configured text generation model when a provider does not send its own prompt suggestions. Off by default. */
++  promptSuggestionsFallbackEnabled: Schema.Boolean.pipe(
++    Schema.withDecodingDefault(Effect.succeed(false)),
++  ),
+   /** Beta: harnesses compact a thread's context beside the turn. Codex threads follow a change at their next turn. */
+   backgroundCompactionEnabled: Schema.Boolean.pipe(
+     Schema.withDecodingDefault(Effect.succeed(false)),
+@@ -1860,6 +1864,19 @@ export const ServerSettings = Schema.Struct({
    ),
    /** Skill names hidden from every agent on this environment. */
    disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
@@ -32246,7 +33024,15 @@ index 86859a04c8..90b2c64c66 100644
  });
  export type ServerSettings = typeof ServerSettings.Type;
  
-@@ -2594,6 +2607,16 @@ export const ServerSettingsPatch = Schema.Struct({
+@@ -2490,6 +2507,7 @@ export const ServerSettingsPatch = Schema.Struct({
+   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
+   workflowSkippedRunsKept: Schema.optionalKey(WorkflowSkippedRunsKept),
+   promptSuggestionsEnabled: Schema.optionalKey(Schema.Boolean),
++  promptSuggestionsFallbackEnabled: Schema.optionalKey(Schema.Boolean),
+   backgroundCompactionEnabled: Schema.optionalKey(Schema.Boolean),
+   eagerMcpServers: Schema.optionalKey(Schema.Array(Schema.String)),
+   setMcpServerEager: Schema.optionalKey(
+@@ -2594,6 +2612,16 @@ export const ServerSettingsPatch = Schema.Struct({
      Schema.Struct({ projectId: ProjectId, name: McpServerName, server: McpServerProjectOverride }),
    ),
    disabledSkills: Schema.optionalKey(DisabledSkills),
@@ -32469,6 +33255,28 @@ index e50f2a76c7..6426f142ad 100644
        : createModelCapabilities({ optionDescriptors });
    };
    const builtInModels: ReadonlyArray<ServerProviderModel> =
+diff --git a/packages/provider-core/src/server/lazyAdapter.ts b/packages/provider-core/src/server/lazyAdapter.ts
+index 8b59c230e1..6a2d5740a8 100644
+--- a/packages/provider-core/src/server/lazyAdapter.ts
++++ b/packages/provider-core/src/server/lazyAdapter.ts
+@@ -211,6 +211,17 @@ export const makeLazyProviderTextGeneration = Effect.fn("ProviderTextGeneration.
+         Effect.flatMap(resolve("generateTranscriptionPostProcessing"), (service) =>
+           service.generateTranscriptionPostProcessing(input),
+         ),
++      generatePromptSuggestion: (input) =>
++        Effect.flatMap(resolve("generatePromptSuggestion"), (service) =>
++          service.generatePromptSuggestion
++            ? service.generatePromptSuggestion(input)
++            : Effect.fail(
++                new TextGenerationError({
++                  operation: "generatePromptSuggestion",
++                  detail: "This provider does not support prompt suggestion text generation.",
++                }),
++              ),
++        ),
+       generateCommitMessage: (input) =>
+         Effect.flatMap(resolve("generateCommitMessage"), (service) =>
+           service.generateCommitMessage(input),
 diff --git a/packages/provider-core/src/server/orchestrationInstructions.test.ts b/packages/provider-core/src/server/orchestrationInstructions.test.ts
 index 6d013ba6f7..f35891e529 100644
 --- a/packages/provider-core/src/server/orchestrationInstructions.test.ts
@@ -32602,6 +33410,234 @@ index 24e687f4ae..c76d9a6fab 100644
  }
  
  const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
+diff --git a/packages/provider-core/src/server/promptSuggestion.test.ts b/packages/provider-core/src/server/promptSuggestion.test.ts
+index bb0ae1bc62..aed418d864 100644
+--- a/packages/provider-core/src/server/promptSuggestion.test.ts
++++ b/packages/provider-core/src/server/promptSuggestion.test.ts
+@@ -2,7 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
+ import { MessageId } from "@t3tools/contracts/baseSchemas";
+ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
+ 
+-import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
++import {
++  buildPromptSuggestionFallbackPrompt,
++  repeatsAttachmentPrompt,
++  shouldUsePromptSuggestionFallback,
++} from "./promptSuggestion.ts";
+ 
+ describe("repeatsAttachmentPrompt", () => {
+   it("rejects the attachment-only placeholder after a text-only turn", () => {
+@@ -25,3 +29,34 @@ describe("repeatsAttachmentPrompt", () => {
+     assert.isFalse(repeatsAttachmentPrompt(turn, "Run the tests."));
+   });
+ });
++
++describe("prompt suggestion fallback helpers", () => {
++  it("skips providers with native prompt suggestion pipelines and enables fallback for others", () => {
++    assert.isFalse(shouldUsePromptSuggestionFallback("claudeAgent"));
++    assert.isFalse(shouldUsePromptSuggestionFallback("codex"));
++    assert.isFalse(shouldUsePromptSuggestionFallback("pi"));
++    assert.isTrue(shouldUsePromptSuggestionFallback("antigravity"));
++    assert.isTrue(shouldUsePromptSuggestionFallback("acpRegistry"));
++    assert.isTrue(shouldUsePromptSuggestionFallback("opencode"));
++  });
++
++  it("builds a bounded prompt with JSON instructions when requested", () => {
++    const longUser = `prefix-${"u".repeat(1_400)}-user-tail`;
++    const longAssistant = `prefix-${"a".repeat(2_400)}-assistant-tail`;
++    const built = buildPromptSuggestionFallbackPrompt({
++      userMessage: longUser,
++      assistantMessage: longAssistant,
++    });
++    assert.include(built.prompt, "-user-tail");
++    assert.include(built.prompt, "-assistant-tail");
++    assert.notInclude(built.prompt, "prefix-");
++    assert.include(built.prompt, '"suggestion"');
++
++    const schemaEnforced = buildPromptSuggestionFallbackPrompt({
++      userMessage: "Run tests",
++      assistantMessage: "All 10 tests passed.",
++      enforceJsonInstruction: false,
++    });
++    assert.notInclude(schemaEnforced.prompt, "Return only a JSON object");
++  });
++});
+diff --git a/packages/provider-core/src/server/promptSuggestion.ts b/packages/provider-core/src/server/promptSuggestion.ts
+index 80c6456dd2..a1b4153dae 100644
+--- a/packages/provider-core/src/server/promptSuggestion.ts
++++ b/packages/provider-core/src/server/promptSuggestion.ts
+@@ -6,6 +6,7 @@ import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContex
+ import { causeErrorTag } from "@t3tools/shared/observability";
+ import * as Effect from "effect/Effect";
+ import * as Fiber from "effect/Fiber";
++import * as Schema from "effect/Schema";
+ import type * as Scope from "effect/Scope";
+ 
+ import type { ProviderAdapterTurnInput } from "./ProviderAdapter.ts";
+@@ -47,6 +48,56 @@ export function canSuggestPrompt(turn: {
+ export const PROMPT_SUGGESTION_INSTRUCTION =
+   "Predict the human user's next message in their own words, under 20 words. Never mimic automatic notifications. If there's no clear follow-up, reply with nothing. Output only the message. Do not use tools.";
+ 
++export const PromptSuggestionOutput = Schema.Struct({ suggestion: Schema.String });
++
++const MAX_FALLBACK_USER_CHARS = 1_000;
++const MAX_FALLBACK_ASSISTANT_CHARS = 2_000;
++
++/** Providers whose adapters already generate native prompt suggestions after completed turns. */
++export const NATIVE_PROMPT_SUGGESTION_DRIVERS: ReadonlySet<string> = new Set([
++  "claudeAgent",
++  "codex",
++  "pi",
++]);
++
++/** Whether `driver` can use the opt-in text-generation fallback when no native suggestion arrives. */
++export function shouldUsePromptSuggestionFallback(driver: string): boolean {
++  return !NATIVE_PROMPT_SUGGESTION_DRIVERS.has(driver);
++}
++
++function boundedTail(text: string, maxChars: number): string {
++  const trimmed = text.trim();
++  if (trimmed.length <= maxChars) return trimmed;
++  return trimmed.slice(trimmed.length - maxChars).trim();
++}
++
++/** Builds a bounded prompt for the opt-in text-generation prompt suggestion fallback. */
++export function buildPromptSuggestionFallbackPrompt(input: {
++  readonly userMessage: string;
++  readonly assistantMessage: string;
++  readonly enforceJsonInstruction?: boolean;
++}): { readonly prompt: string; readonly outputSchema: typeof PromptSuggestionOutput } {
++  const userTail = boundedTail(input.userMessage, MAX_FALLBACK_USER_CHARS);
++  const assistantTail = boundedTail(input.assistantMessage, MAX_FALLBACK_ASSISTANT_CHARS);
++  const lines = [
++    PROMPT_SUGGESTION_INSTRUCTION,
++    "",
++    "Latest exchange:",
++    `User: ${userTail || "(no text)"}`,
++    `Assistant: ${assistantTail}`,
++  ];
++  if (input.enforceJsonInstruction !== false) {
++    lines.push(
++      "",
++      'Return only a JSON object with a single "suggestion" string (use "" when there is no clear follow-up). Do not include Markdown fences or commentary.',
++    );
++  }
++  return {
++    prompt: lines.join("\n"),
++    outputSchema: PromptSuggestionOutput,
++  };
++}
++
+ const ATTACHMENT_PLACEHOLDER_OPENING = ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.slice(
+   0,
+   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.indexOf("."),
+diff --git a/packages/provider-core/src/server/textGeneration.ts b/packages/provider-core/src/server/textGeneration.ts
+index 27187e8090..56678b5d7b 100644
+--- a/packages/provider-core/src/server/textGeneration.ts
++++ b/packages/provider-core/src/server/textGeneration.ts
+@@ -121,11 +121,28 @@ export interface TranscriptionPostProcessingResult {
+   transcription: string;
+ }
+ 
++export interface PromptSuggestionGenerationInput {
++  cwd: string;
++  userMessage: string;
++  assistantMessage: string;
++  modelSelection: ModelSelection;
++  projectId?: ProjectId | null | undefined;
++  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
++}
++
++export interface PromptSuggestionGenerationResult {
++  suggestion: string;
++}
++
+ export interface ProviderTextGeneration {
+   readonly generateTranscriptionPostProcessing: (
+     input: TranscriptionPostProcessingInput,
+   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;
+ 
++  readonly generatePromptSuggestion?: (
++    input: PromptSuggestionGenerationInput,
++  ) => Effect.Effect<PromptSuggestionGenerationResult, TextGenerationError>;
++
+   readonly generateCommitMessage: (
+     input: CommitMessageGenerationInput,
+   ) => Effect.Effect<CommitMessageGenerationResult, TextGenerationError>;
+diff --git a/packages/provider-core/src/server/textGenerationOperations.test.ts b/packages/provider-core/src/server/textGenerationOperations.test.ts
+index 31f2c3b8ce..c39afe6f4e 100644
+--- a/packages/provider-core/src/server/textGenerationOperations.test.ts
++++ b/packages/provider-core/src/server/textGenerationOperations.test.ts
+@@ -39,3 +39,25 @@ describe("generateTranscriptionPostProcessing", () => {
+     );
+   });
+ });
++
++describe("generatePromptSuggestion", () => {
++  it("generates and trims a suggested follow-up prompt", async () => {
++    let seenPrompt = "";
++    const textGeneration = fromRunner("test", (request) => {
++      seenPrompt = request.prompt;
++      return decodeJsonReply(request, "test", '{"suggestion":"  Run the test suite next  "}');
++    });
++    const result = await textGeneration
++      .generatePromptSuggestion!({
++        cwd: "/",
++        userMessage: "Fix the sidebar update pill.",
++        assistantMessage: "I updated SidebarUpdatePill to stay compact on wide sidebars.",
++        modelSelection: { instanceId: ProviderInstanceId.make("test"), model: "test" },
++      })
++      .pipe(Effect.runPromise);
++
++    expect(result).toEqual({ suggestion: "Run the test suite next" });
++    expect(seenPrompt).toContain('Return only a JSON object with a single "suggestion"');
++    expect(seenPrompt).toContain("Fix the sidebar update pill.");
++  });
++});
+diff --git a/packages/provider-core/src/server/textGenerationOperations.ts b/packages/provider-core/src/server/textGenerationOperations.ts
+index d634ef8f7d..a33843599d 100644
+--- a/packages/provider-core/src/server/textGenerationOperations.ts
++++ b/packages/provider-core/src/server/textGenerationOperations.ts
+@@ -9,6 +9,7 @@ import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/s
+ import { extractJsonObject } from "@t3tools/shared/schemaJson";
+ 
+ import type { ProviderTextGeneration } from "./textGeneration.ts";
++import { buildPromptSuggestionFallbackPrompt } from "./promptSuggestion.ts";
+ import {
+   buildBranchNamePrompt,
+   buildCommitMessagePrompt,
+@@ -235,6 +236,24 @@ export function fromRunner(
+       });
+     });
+ 
++  const generatePromptSuggestion: NonNullable<ProviderTextGeneration["generatePromptSuggestion"]> =
++    Effect.fn(`${name}.generatePromptSuggestion`)(function* (input) {
++      const built = buildPromptSuggestionFallbackPrompt({
++        userMessage: input.userMessage,
++        assistantMessage: input.assistantMessage,
++        enforceJsonInstruction: options?.enforcesOutputSchema !== true,
++      });
++      const generated = yield* run({
++        operation: "generatePromptSuggestion",
++        cwd: input.cwd,
++        prompt: built.prompt,
++        outputSchema: built.outputSchema,
++        modelSelection: input.modelSelection,
++        responseTimeout: input.responseTimeout,
++      });
++      return { suggestion: generated.suggestion.trim() };
++    });
++
+   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = Effect.fn(
+     `${name}.generateReviewGuide`,
+   )(function* (input) {
+@@ -254,5 +273,6 @@ export function fromRunner(
+     generateThreadTitle,
+     generateReviewGuide,
+     generateTranscriptionPostProcessing,
++    generatePromptSuggestion,
+   } satisfies ProviderTextGeneration;
+ }
 diff --git a/packages/shared/package.json b/packages/shared/package.json
 index 348613a584..62c53330bf 100644
 --- a/packages/shared/package.json
@@ -33023,10 +34059,10 @@ index 41a31a14b6..18f064ed9c 100644
  
 diff --git a/packages/shared/src/personalSkillFolder.test.ts b/packages/shared/src/personalSkillFolder.test.ts
 new file mode 100644
-index 0000000000..2040465a25
+index 0000000000..3c161545dd
 --- /dev/null
 +++ b/packages/shared/src/personalSkillFolder.test.ts
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,109 @@
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { describe, expect, it } from "@effect/vitest";
 +import * as Effect from "effect/Effect";
@@ -33034,7 +34070,10 @@ index 0000000000..2040465a25
 +import * as Path from "effect/Path";
 +
 +import * as HostProcess from "./HostProcess.ts";
-+import { checkPersonalSkillFolder } from "./personalSkillFolder.ts";
++import {
++  checkPersonalSkillFolder,
++  hasPersonalSkillSymlinkReference,
++} from "./personalSkillFolder.ts";
 +import { linkDirectory } from "./testing/symlinks.ts";
 +
 +const inHome = <A, E>(
@@ -33115,13 +34154,30 @@ index 0000000000..2040465a25
 +      }),
 +    ),
 +  );
++
++  it.effect("detects when a symlink in another personal skill root targets a folder", () =>
++    inHome((home) =>
++      Effect.gen(function* () {
++        const { join } = yield* Path.Path;
++        const shared = yield* addSkill(join(home, ".agents", "skills", "openspec-propose"));
++        const unreferenced = yield* addSkill(join(home, ".agents", "skills", "standalone"));
++        yield* (yield* FileSystem.FileSystem).makeDirectory(join(home, ".claude", "skills"), {
++          recursive: true,
++        });
++        yield* linkDirectory(shared, join(home, ".claude", "skills", "openspec-propose"));
++
++        expect(yield* hasPersonalSkillSymlinkReference(shared)).toBe(true);
++        expect(yield* hasPersonalSkillSymlinkReference(unreferenced)).toBe(false);
++      }),
++    ),
++  );
 +});
 diff --git a/packages/shared/src/personalSkillFolder.ts b/packages/shared/src/personalSkillFolder.ts
 new file mode 100644
-index 0000000000..573b56d656
+index 0000000000..a749aceab6
 --- /dev/null
 +++ b/packages/shared/src/personalSkillFolder.ts
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,124 @@
 +import * as Effect from "effect/Effect";
 +import * as FileSystem from "effect/FileSystem";
 +import * as Path from "effect/Path";
@@ -33200,6 +34256,52 @@ index 0000000000..573b56d656
 +  if (info.type !== "File") return yield* refuse("missing");
 +  return resolved;
 +});
++
++/**
++ * Returns true if any symlink or junction inside a personal skill root (such as `~/.claude/skills/*`)
++ * resolves to `folder` (for example `~/.agents/skills/openspec-*`), so recycling `folder` would
++ * leave broken symlinks behind.
++ */
++export const hasPersonalSkillSymlinkReference = Effect.fn("hasPersonalSkillSymlinkReference")(
++  function* (folder: string) {
++    const fileSystem = yield* FileSystem.FileSystem;
++    const path = yield* Path.Path;
++    const home = yield* HostProcess.HomeDirectory;
++    const platform = yield* HostProcess.Platform;
++    const same = (left: string, right: string) =>
++      platform === "win32" ? left.toLowerCase() === right.toLowerCase() : left === right;
++    const realTarget = yield* fileSystem
++      .realPath(path.resolve(folder))
++      .pipe(Effect.orElseSucceed(() => undefined));
++    if (realTarget === undefined) return false;
++
++    for (const segments of PERSONAL_SKILL_ROOTS) {
++      const rootDir = path.join(home, ...segments);
++      const entries = yield* fileSystem
++        .readDirectoryEntries(rootDir)
++        .pipe(Effect.orElseSucceed(() => []));
++      for (const entry of entries) {
++        const candidate = path.join(rootDir, entry.name);
++        if (same(path.resolve(candidate), path.resolve(folder))) continue;
++        const isLink =
++          entry.type === "SymbolicLink" ||
++          (entry.type === "Unknown" &&
++            (yield* fileSystem
++              .lstat(candidate)
++              .pipe(
++                Effect.map((info) => info.type === "SymbolicLink"),
++                Effect.orElseSucceed(() => false),
++              )));
++        if (!isLink) continue;
++        const resolved = yield* fileSystem
++          .realPath(candidate)
++          .pipe(Effect.orElseSucceed(() => undefined));
++        if (resolved !== undefined && same(resolved, realTarget)) return true;
++      }
++    }
++    return false;
++  },
++);
 diff --git a/packages/shared/src/promptLinks.test.ts b/packages/shared/src/promptLinks.test.ts
 index 8893bd335a..658e4d76c2 100644
 --- a/packages/shared/src/promptLinks.test.ts

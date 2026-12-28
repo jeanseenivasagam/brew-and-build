@@ -246,6 +246,13 @@ Pair a stronger **Orchestrator Model** (Planner) with a faster **Executor Model*
 - **No silent fallbacks.** If a chosen Planner or Executor provider is signed out, disabled, missing, or unavailable, Settings and the model picker footer show a warning and sending is blocked until you sign in or pick another model.
 - **Separate from Antigravity Orchestrator.** Antigravity's own built-in **Orchestrator** row in the model list stays untouched and distinct.
 
+## Suggest next prompt fallback
+
+Under **Settings → Threads → Suggest next prompt**, Brew & Build adds an opt-in **Use text generation model as fallback** switch (off by default).
+
+- **Works for non-native providers.** Reuses your **Text generation model** selection right above it so providers that do not emit native prompt suggestions (such as Antigravity and DeepSeek ACP) can still offer `Tab` ghost-text follow-ups in the empty composer.
+- **Transparent and bounded.** Sends only a short tail excerpt of the last user message and assistant reply after a completed human turn (one extra lightweight model call per turn), cancels if you start a new turn, and always yields to native provider suggestions when available.
+
 ## Gemini App
 
 Use Google's own Gemini web app beside your work, in the desktop app. You sign in with your own Google account, so your chats, models and plan are the same as on the Gemini website. It needs no API key.
@@ -318,10 +325,10 @@ If the Recycle Bin is not available, the app says so and keeps the files. It nev
 
 | Skill | Edit | Move to Recycle Bin |
 | --- | --- | --- |
-| Personal, in a standard folder | Yes | Yes, in the desktop app |
+| Personal, in a standard folder | Yes | Yes, in the desktop app (refused if another personal skills folder symlinks to it) |
 | In a project | Yes | No |
 | Linked from another folder | No | No |
-| Built-in, plugin or synced | No | No |
+| Built-in, plugin, ACP (`acp://`) or synced | No | No |
 | In an extra account's own folder | No | No |
 
 ## Connect your phone
