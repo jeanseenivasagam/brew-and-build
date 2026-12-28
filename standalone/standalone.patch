@@ -992,13 +992,103 @@ index b7e77c1aa8..2ff364690a 100644
  
  export function getDesktopScheme(isDevelopment: boolean): string {
    return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+diff --git a/apps/desktop/src/electron/VelopackUpdater.test.ts b/apps/desktop/src/electron/VelopackUpdater.test.ts
+new file mode 100644
+index 0000000000..21cbe93f7e
+--- /dev/null
++++ b/apps/desktop/src/electron/VelopackUpdater.test.ts
+@@ -0,0 +1,84 @@
++import { assert, it } from "@effect/vitest";
++import type { DesktopUpdateState } from "@t3tools/contracts/ipc";
++
++import {
++  createVelopackProgressMapper,
++  formatVelopackDownloadError,
++} from "./VelopackUpdater.ts";
++import { shouldBroadcastDownloadProgress } from "../updates/DesktopUpdates.ts";
++
++const downloadingState: DesktopUpdateState = {
++  enabled: true,
++  status: "downloading",
++  channel: "latest",
++  currentVersion: "1.16.1",
++  hostArch: "x64",
++  appArch: "x64",
++  runningUnderArm64Translation: false,
++  availableVersion: "1.17.0",
++  downloadedVersion: null,
++  releaseNotes: [],
++  omittedReleaseCount: 0,
++  downloadPercent: 40,
++  downloadPhase: "downloading",
++  checkedAt: null,
++  message: null,
++  errorContext: null,
++  canRetry: false,
++};
++
++it("maps delta updates from scaled download into indeterminate preparing without flickering at 100%", () => {
++  const map = createVelopackProgressMapper(true);
++  assert.deepEqual(map(0), { percent: 0, phase: "downloading" });
++  assert.deepEqual(map(35), { percent: 50, phase: "downloading" });
++  assert.deepEqual(map(70), { percent: null, phase: "preparing" });
++  assert.deepEqual(map(85), { percent: null, phase: "preparing" });
++  assert.deepEqual(map(100), { percent: null, phase: "preparing" });
++});
++
++it("latches fallbackToFull when delta fails and progress drops below 70, staying unscaled past 70%", () => {
++  const map = createVelopackProgressMapper(true);
++  assert.deepEqual(map(0), { percent: 0, phase: "downloading" });
++  assert.deepEqual(map(70), { percent: null, phase: "preparing" });
++  // Delta patch failed -> Velopack restarts full download from 0
++  assert.deepEqual(map(5), { percent: 5, phase: "downloading" });
++  assert.deepEqual(map(50), { percent: 50, phase: "downloading" });
++  // Reaching 70% on the full fallback must NOT flip back to preparing
++  assert.deepEqual(map(70), { percent: 70, phase: "downloading" });
++  assert.deepEqual(map(95), { percent: 95, phase: "downloading" });
++  assert.deepEqual(map(100), { percent: 100, phase: "downloading" });
++});
++
++it("keeps full updates as unscaled determinate downloading 0..100", () => {
++  const map = createVelopackProgressMapper(false);
++  assert.deepEqual(map(0), { percent: 0, phase: "downloading" });
++  assert.deepEqual(map(70), { percent: 70, phase: "downloading" });
++  assert.deepEqual(map(100), { percent: 100, phase: "downloading" });
++});
++
++it("translates Velopack packages lock errors into plain language", () => {
++  const translated = formatVelopackDownloadError(
++    new Error("Failed to acquire exclusive lock on packages directory"),
++  );
++  assert.equal(
++    translated.message,
++    "An update is still finishing in the background. Wait a moment and try again.",
++  );
++
++  const other = formatVelopackDownloadError(new Error("ECONNRESET"));
++  assert.equal(other.message, "ECONNRESET");
++});
++
++it("always broadcasts transitions into and out of percent: null and phase changes", () => {
++  // Determinate -> preparing (percent: null)
++  assert.equal(shouldBroadcastDownloadProgress(downloadingState, null, "preparing"), true);
++  // Staying in preparing (null -> null) does not spam
++  const preparingState: DesktopUpdateState = {
++    ...downloadingState,
++    downloadPercent: null,
++    downloadPhase: "preparing",
++  };
++  assert.equal(shouldBroadcastDownloadProgress(preparingState, null, "preparing"), false);
++  // Preparing -> fallback full download (percent: 5) broadcasts immediately
++  assert.equal(shouldBroadcastDownloadProgress(preparingState, 5, "downloading"), true);
++});
 diff --git a/apps/desktop/src/electron/VelopackUpdater.ts b/apps/desktop/src/electron/VelopackUpdater.ts
 new file mode 100644
-index 0000000000..bf17f9a04f
+index 0000000000..764c6e14f6
 --- /dev/null
 +++ b/apps/desktop/src/electron/VelopackUpdater.ts
-@@ -0,0 +1,135 @@
-+// oxlint-disable effecttsgo/node-builtin-import -- Velopack is a callback API outside Effect.
+@@ -0,0 +1,255 @@
++// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Velopack is a callback API outside Effect.
 +/**
 + * Upstream's updater interface, backed by Velopack, so its update state and screens stay as they
 + * are. A downloaded update installs when the app is closed, or at once on "Restart now".
@@ -1013,6 +1103,64 @@ index 0000000000..bf17f9a04f
 +import { HttpSource, UpdateManager, type UpdateInfo } from "velopack";
 +
 +import * as ElectronUpdater from "./ElectronUpdater.ts";
++
++/** Total HTTP request timeout (connection + transfer) generous enough for ~325 MB on ~5 Mbps. */
++export const VELOPACK_HTTP_TIMEOUT_MS = 20 * 60_000;
++/** Inactivity timeout reset on every progress event (also bounds a hung local delta rebuild). */
++export const VELOPACK_INACTIVITY_TIMEOUT_MS = 5 * 60_000;
++/** Overall download + rebuild cap. */
++export const VELOPACK_OVERALL_TIMEOUT_MS = 20 * 60_000;
++
++export interface MappedDownloadProgress {
++  readonly percent: number | null;
++  readonly phase: "downloading" | "preparing";
++}
++
++/**
++ * Maps Velopack's 0..100 progress into determinate download and indeterminate "preparing"
++ * during delta rebuilds (70..100), latching fallbackToFull if a failed delta drops below 70.
++ */
++export function createVelopackProgressMapper(
++  isDelta: boolean,
++): (rawPercent: number) => MappedDownloadProgress {
++  let enteredPreparing = false;
++  let fallbackToFull = false;
++
++  return (rawPercent: number): MappedDownloadProgress => {
++    const clamped = Math.max(0, Math.min(100, Math.floor(rawPercent)));
++    if (!isDelta || fallbackToFull) {
++      return { percent: clamped, phase: "downloading" };
++    }
++    if (enteredPreparing) {
++      if (clamped < 70) {
++        fallbackToFull = true;
++        return { percent: clamped, phase: "downloading" };
++      }
++      return { percent: null, phase: "preparing" };
++    }
++    if (clamped >= 70) {
++      enteredPreparing = true;
++      return { percent: null, phase: "preparing" };
++    }
++    return {
++      percent: Math.min(99, Math.round((clamped / 70) * 100)),
++      phase: "downloading",
++    };
++  };
++}
++
++/** Translates Velopack's non-blocking packages lock error into plain language. */
++export function formatVelopackDownloadError(cause: unknown): Error {
++  const message = cause instanceof Error ? cause.message : String(cause);
++  if (
++    /exclusive lock|packages.*lock|another update|already.*in progress|failed to acquire.*lock/i.test(
++      message,
++    )
++  ) {
++    return new Error("An update is still finishing in the background. Wait a moment and try again.");
++  }
++  return cause instanceof Error ? cause : new Error(message);
++}
 +
 +const events = new NodeEvents.EventEmitter();
 +let feedUrl: string | undefined;
@@ -1035,7 +1183,11 @@ index 0000000000..bf17f9a04f
 +// gets 404. HttpSource makes it read the release files as plain downloads.
 +const manager = () => {
 +  const feed = feedUrl ?? process.env.BREWANDBUILD_UPDATE_FEED ?? releaseFeed();
-+  return new UpdateManager(/^https?:/i.test(feed) ? new HttpSource(feed) : feed);
++  return new UpdateManager(
++    /^https?:/i.test(feed)
++      ? new HttpSource(feed, { Headers: [], TimeoutMilliseconds: VELOPACK_HTTP_TIMEOUT_MS })
++      : feed,
++  );
 +};
 +
 +function installOnClose(): void {
@@ -1051,6 +1203,55 @@ index 0000000000..bf17f9a04f
 +    if (!downloaded || applying || relaunching) return;
 +    applying = true;
 +    manager().waitExitThenApplyUpdate(downloaded, true, false);
++  });
++}
++
++function runWithDownloadTimeouts<T>(
++  work: (touchProgress: () => void) => Promise<T>,
++  inactivityMs = VELOPACK_INACTIVITY_TIMEOUT_MS,
++  overallMs = VELOPACK_OVERALL_TIMEOUT_MS,
++): Promise<T> {
++  return new Promise<T>((resolve, reject) => {
++    let settled = false;
++    let inactivityTimer: ReturnType<typeof setTimeout> | undefined;
++    const clearAll = () => {
++      if (inactivityTimer) clearTimeout(inactivityTimer);
++      clearTimeout(overallTimer);
++    };
++    const fail = (message: string) => {
++      if (settled) return;
++      settled = true;
++      clearAll();
++      reject(new Error(message));
++    };
++    const resetInactivity = () => {
++      if (settled) return;
++      if (inactivityTimer) clearTimeout(inactivityTimer);
++      inactivityTimer = setTimeout(
++        () => fail("Update download stalled with no progress. Try again in a moment."),
++        inactivityMs,
++      );
++    };
++    const overallTimer = setTimeout(
++      () => fail("Update download timed out. Try again in a moment."),
++      overallMs,
++    );
++    resetInactivity();
++    Promise.resolve()
++      .then(() => work(resetInactivity))
++      .then(
++        (value) => {
++          if (settled) return;
++          settled = true;
++          resolve(value);
++        },
++        (error) => {
++          if (settled) return;
++          settled = true;
++          reject(error);
++        },
++      )
++      .finally(clearAll);
 +  });
 +}
 +
@@ -1091,15 +1292,24 @@ index 0000000000..bf17f9a04f
 +    try: async () => {
 +      if (!available) throw new Error("No update was found to download.");
 +      const target = available;
-+      await manager().downloadUpdateAsync(target, (percent) => {
-+        events.emit("download-progress", { percent });
-+      });
++      const isDelta = target.DeltasToTarget.length > 0 && !target.IsDowngrade;
++      const mapProgress = createVelopackProgressMapper(isDelta);
++      await runWithDownloadTimeouts((touchProgress) =>
++        manager().downloadUpdateAsync(target, (rawPercent) => {
++          touchProgress();
++          const mapped = mapProgress(rawPercent);
++          events.emit("download-progress", mapped);
++        }),
++      );
 +      downloaded = target;
 +      installOnClose();
 +      events.emit("update-downloaded", { version: target.TargetFullRelease.Version });
 +    },
 +    catch: (cause) =>
-+      new ElectronUpdater.ElectronUpdaterDownloadUpdateError({ channel: null, cause }),
++      new ElectronUpdater.ElectronUpdaterDownloadUpdateError({
++        channel: null,
++        cause: formatVelopackDownloadError(cause),
++      }),
 +  }),
 +  prepareInstall: Effect.void,
 +  quitAndInstall: ({ isSilent, isForceRunAfter }) =>
@@ -1298,10 +1508,10 @@ index 0000000000..01132a3543
 +});
 diff --git a/apps/desktop/src/legacyModCleanup.test.ts b/apps/desktop/src/legacyModCleanup.test.ts
 new file mode 100644
-index 0000000000..809a577acc
+index 0000000000..202d75f565
 --- /dev/null
 +++ b/apps/desktop/src/legacyModCleanup.test.ts
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,334 @@
 +// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
 +import * as NodeFS from "node:fs";
 +import * as NodeOS from "node:os";
@@ -1380,43 +1590,54 @@ index 0000000000..809a577acc
 +function makeDeps(overrides: Partial<LegacyCleanupDeps> = {}): LegacyCleanupDeps {
 +  return {
 +    readShortcutLink: () => null,
-+    findRunningProcesses: () => [],
-+    readUserPath: () => "C:\\Windows\\System32",
-+    writeUserPath: () => true,
-+    listUninstallEntries: () => [],
-+    removeUninstallKey: () => true,
++    findRunningProcesses: async () => [],
++    readUserPath: async () => "C:\\Windows\\System32",
++    writeUserPath: async () => true,
++    listUninstallEntries: async () => [],
++    removeUninstallKey: async () => true,
 +    ...overrides,
 +  };
 +}
 +
-+it("is a no-op on a clean standalone install and writes the one-time marker", () => {
++it("is a no-op on a clean standalone install, skips readUserPath, and writes the one-time marker", async () => {
 +  const sb = makeSandbox();
 +  try {
-+    const result1 = cleanupLegacyMod(sb.paths, makeDeps());
++    let readPathCalls = 0;
++    const deps = makeDeps({
++      readUserPath: async () => {
++        readPathCalls += 1;
++        return "C:\\Windows\\System32";
++      },
++    });
++    const result1 = await cleanupLegacyMod(sb.paths, deps, {
++      processPathEnv: "C:\\Windows\\System32;C:\\Tools",
++    });
 +    assert.equal(result1.status, "none");
 +    assert.equal(result1.removedDir, false);
 +    assert.deepEqual(result1.removedShortcuts, []);
 +    assert.deepEqual(result1.errors, []);
++    assert.equal(readPathCalls, 0);
 +    assert.equal(NodeFS.existsSync(sb.paths.markerPath), true);
 +
-+    const result2 = cleanupLegacyMod(sb.paths, makeDeps());
++    const result2 = await cleanupLegacyMod(sb.paths, deps);
 +    assert.equal(result2.status, "already-done");
 +  } finally {
 +    sb.cleanup();
 +  }
 +});
 +
-+it("removes legacy mod folder, shortcuts, PATH entry, and uninstall key while preserving .t3, .brewandbuild, and standalone", () => {
++it("removes legacy mod folder, shortcuts, PATH entry, and uninstall key while preserving .t3, .brewandbuild, and standalone", async () => {
 +  const sb = makeSandbox();
 +  try {
-+    // Create mock legacy mod directory
 +    NodeFS.mkdirSync(NodePath.join(sb.paths.legacyRoot, "app"), { recursive: true });
 +    NodeFS.mkdirSync(NodePath.join(sb.paths.legacyRoot, "bin"), { recursive: true });
 +    NodeFS.mkdirSync(NodePath.join(sb.paths.legacyRoot, "mod", "lib"), { recursive: true });
 +    NodeFS.writeFileSync(NodePath.join(sb.paths.legacyRoot, "bin", "t3-mod.cmd"), "@echo off");
-+    NodeFS.writeFileSync(NodePath.join(sb.paths.legacyRoot, "state.json"), '{"version":"0.1.16-mod.5"}');
++    NodeFS.writeFileSync(
++      NodePath.join(sb.paths.legacyRoot, "state.json"),
++      '{"version":"0.1.16-mod.5"}',
++    );
 +
-+    // Create shortcuts: legacy Start Menu, legacy Desktop, standalone Start Menu, stock upstream
 +    const legacyStartLnk = NodePath.join(sb.startMenuPrograms, LEGACY_MOD_SHORTCUT_NAME);
 +    const legacyDesktopLnk = NodePath.join(sb.desktopDir, LEGACY_MOD_SHORTCUT_NAME);
 +    const standaloneStartLnk = NodePath.join(sb.startMenuPrograms, "Brew & Build.lnk");
@@ -1449,21 +1670,29 @@ index 0000000000..809a577acc
 +    const removedKeys: string[] = [];
 +    const uninstallEntries: UninstallEntry[] = [
 +      { keyName: "BrewAndBuild", displayName: "Brew & Build", installLocation: sb.standaloneRoot },
-+      { keyName: LEGACY_MOD_DIR_NAME, displayName: "Brew & Build (Mod)", installLocation: sb.paths.legacyRoot },
-+      { keyName: "SomeOtherApp", displayName: "Some Other App", installLocation: "C:\\Program Files\\Other" },
++      {
++        keyName: LEGACY_MOD_DIR_NAME,
++        displayName: "Brew & Build (Mod)",
++        installLocation: sb.paths.legacyRoot,
++      },
++      {
++        keyName: "SomeOtherApp",
++        displayName: "Some Other App",
++        installLocation: "C:\\Program Files\\Other",
++      },
 +    ];
 +
-+    const result = cleanupLegacyMod(
++    const result = await cleanupLegacyMod(
 +      sb.paths,
 +      makeDeps({
 +        readShortcutLink: (p) => shortcutMap.get(p) ?? null,
-+        readUserPath: () => currentPath,
-+        writeUserPath: (next) => {
++        readUserPath: async () => currentPath,
++        writeUserPath: async (next) => {
 +          currentPath = next;
 +          return true;
 +        },
-+        listUninstallEntries: () => uninstallEntries,
-+        removeUninstallKey: (key) => {
++        listUninstallEntries: async () => uninstallEntries,
++        removeUninstallKey: async (key) => {
 +          removedKeys.push(key);
 +          return true;
 +        },
@@ -1481,7 +1710,6 @@ index 0000000000..809a577acc
 +    assert.deepEqual(removedKeys, [LEGACY_MOD_DIR_NAME]);
 +    assert.deepEqual(result.errors, []);
 +
-+    // Verify .t3, .brewandbuild, and standalone Brew & Build are 100% untouched
 +    assert.equal(
 +      NodeFS.readFileSync(NodePath.join(sb.t3DataDir, "statev2.sqlite"), "utf8"),
 +      "legacy-backup-db",
@@ -1504,16 +1732,16 @@ index 0000000000..809a577acc
 +  }
 +});
 +
-+it("blocks cleanup and does not write marker when a legacy process is still running", () => {
++it("blocks cleanup and does not write marker when a legacy process is still running", async () => {
 +  const sb = makeSandbox();
 +  try {
 +    NodeFS.mkdirSync(sb.paths.legacyRoot, { recursive: true });
 +    NodeFS.writeFileSync(NodePath.join(sb.paths.legacyRoot, "state.json"), "{}");
 +
-+    const blocked = cleanupLegacyMod(
++    const blocked = await cleanupLegacyMod(
 +      sb.paths,
 +      makeDeps({
-+        findRunningProcesses: () => ["legacy-app.exe"],
++        findRunningProcesses: async () => ["legacy-app.exe"],
 +      }),
 +    );
 +    assert.equal(blocked.status, "blocked-running");
@@ -1521,15 +1749,43 @@ index 0000000000..809a577acc
 +    assert.equal(NodeFS.existsSync(sb.paths.legacyRoot), true);
 +    assert.equal(NodeFS.existsSync(sb.paths.markerPath), false);
 +
-+    // Once the process exits, cleanup succeeds cleanly
-+    const cleaned = cleanupLegacyMod(
++    const cleaned = await cleanupLegacyMod(
 +      sb.paths,
 +      makeDeps({
-+        findRunningProcesses: () => [],
++        findRunningProcesses: async () => [],
 +      }),
 +    );
 +    assert.equal(cleaned.status, "cleaned");
 +    assert.equal(NodeFS.existsSync(sb.paths.legacyRoot), false);
++    assert.equal(NodeFS.existsSync(sb.paths.markerPath), true);
++  } finally {
++    sb.cleanup();
++  }
++});
++
++it("does not write marker on partial deletion so the next launch retries cleanly", async () => {
++  const sb = makeSandbox();
++  try {
++    NodeFS.mkdirSync(sb.paths.legacyRoot, { recursive: true });
++    NodeFS.writeFileSync(NodePath.join(sb.paths.legacyRoot, "state.json"), "{}");
++
++    const partial = await cleanupLegacyMod(
++      sb.paths,
++      makeDeps({
++        removeLegacyDir: async () => {
++          throw new Error("EBUSY: resource busy or locked");
++        },
++      }),
++    );
++    assert.equal(partial.status, "partial");
++    assert.equal(partial.removedDir, false);
++    assert.equal(partial.errors.length, 1);
++    assert.equal(NodeFS.existsSync(sb.paths.markerPath), false);
++
++    // Retry once unlocked succeeds and writes the marker
++    const retried = await cleanupLegacyMod(sb.paths, makeDeps());
++    assert.equal(retried.status, "cleaned");
++    assert.equal(retried.removedDir, true);
 +    assert.equal(NodeFS.existsSync(sb.paths.markerPath), true);
 +  } finally {
 +    sb.cleanup();
@@ -1592,21 +1848,14 @@ index 0000000000..809a577acc
 +});
 diff --git a/apps/desktop/src/legacyModCleanup.ts b/apps/desktop/src/legacyModCleanup.ts
 new file mode 100644
-index 0000000000..e01af41d71
+index 0000000000..a862b43ee8
 --- /dev/null
 +++ b/apps/desktop/src/legacyModCleanup.ts
-@@ -0,0 +1,635 @@
-+// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
+@@ -0,0 +1,676 @@
++// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers, t3code/no-global-process-runtime -- runs before any Effect runtime exists
 +/**
-+ * One-time safe cleanup of the legacy patch-mod install ("Brew & Build (Mod)" under
-+ * %LOCALAPPDATA%\t3code-telemetry-mod) after standalone Brew & Build is running.
-+ *
-+ * Strict safety boundaries:
-+ * - Never touches %USERPROFILE%\.brewandbuild or %USERPROFILE%\.t3.
-+ * - Never touches standalone Brew & Build (%LOCALAPPDATA%\BrewAndBuild) or its shortcuts/registry.
-+ * - Never touches stock upstream installs or their shortcuts/registry.
-+ * - Checks for running processes under the legacy mod folder before deleting anything.
-+ *
++ * One-time async cleanup of legacy "Brew & Build (Mod)" (%LOCALAPPDATA%\t3code-telemetry-mod).
++ * Never touches .brewandbuild, .t3, standalone BrewAndBuild, or stock upstream installs.
 + * @module legacyModCleanup
 + */
 +import type * as ElectronModule from "electron";
@@ -1621,18 +1870,18 @@ index 0000000000..e01af41d71
 +export const CLEANUP_MARKER_FILE = "legacy-mod-cleanup.json";
 +
 +export interface ShortcutDetails {
-+  readonly target?: string;
-+  readonly args?: string;
-+  readonly cwd?: string;
-+  readonly icon?: string;
++  readonly target?: string | undefined;
++  readonly args?: string | undefined;
++  readonly cwd?: string | undefined;
++  readonly icon?: string | undefined;
 +}
 +
 +export interface UninstallEntry {
 +  readonly keyName: string;
-+  readonly displayName?: string;
-+  readonly installLocation?: string;
-+  readonly uninstallString?: string;
-+  readonly displayIcon?: string;
++  readonly displayName?: string | undefined;
++  readonly installLocation?: string | undefined;
++  readonly uninstallString?: string | undefined;
++  readonly displayIcon?: string | undefined;
 +}
 +
 +export interface LegacyCleanupPaths {
@@ -1642,16 +1891,21 @@ index 0000000000..e01af41d71
 +  readonly desktopDirs: ReadonlyArray<string>;
 +  readonly legacyRoot: string;
 +  readonly markerPath: string;
-+  readonly standaloneInstallRoot?: string;
++  readonly standaloneInstallRoot?: string | undefined;
 +}
 +
 +export interface LegacyCleanupDeps {
 +  readonly readShortcutLink: (shortcutPath: string) => ShortcutDetails | null;
-+  readonly findRunningProcesses: (legacyRoot: string) => ReadonlyArray<string>;
-+  readonly readUserPath: () => string | null;
-+  readonly writeUserPath: (nextPath: string) => boolean;
-+  readonly listUninstallEntries: () => ReadonlyArray<UninstallEntry>;
-+  readonly removeUninstallKey: (keyName: string) => boolean;
++  readonly findRunningProcesses: (
++    legacyRoot: string,
++  ) => Promise<ReadonlyArray<string>> | ReadonlyArray<string>;
++  readonly readUserPath: () => Promise<string | null> | string | null;
++  readonly writeUserPath: (nextPath: string) => Promise<boolean> | boolean;
++  readonly listUninstallEntries: () =>
++    | Promise<ReadonlyArray<UninstallEntry>>
++    | ReadonlyArray<UninstallEntry>;
++  readonly removeUninstallKey: (keyName: string) => Promise<boolean> | boolean;
++  readonly removeLegacyDir?: (legacyRoot: string) => Promise<void>;
 +}
 +
 +export interface LegacyCleanupResult {
@@ -1804,11 +2058,11 @@ index 0000000000..e01af41d71
 +
 +export function resolveLegacyCleanupPaths(
 +  options: {
-+    readonly env?: NodeJS.ProcessEnv;
-+    readonly homeDir?: string;
-+    readonly appData?: string;
-+    readonly desktopDir?: string;
-+    readonly execPath?: string;
++    readonly env?: NodeJS.ProcessEnv | undefined;
++    readonly homeDir?: string | undefined;
++    readonly appData?: string | undefined;
++    readonly desktopDir?: string | undefined;
++    readonly execPath?: string | undefined;
 +  } = {},
 +): LegacyCleanupPaths {
 +  const env = options.env ?? process.env;
@@ -1838,7 +2092,7 @@ index 0000000000..e01af41d71
 +  };
 +}
 +
-+function readCleanupMarker(markerPath: string): CleanupMarker | null {
++export function readCleanupMarker(markerPath: string): CleanupMarker | null {
 +  try {
 +    if (!NodeFS.existsSync(markerPath)) return null;
 +    const parsed = JSON.parse(NodeFS.readFileSync(markerPath, "utf8")) as Partial<CleanupMarker>;
@@ -1893,21 +2147,43 @@ index 0000000000..e01af41d71
 +  return candidates;
 +}
 +
-+function runPowerShell(script: string): { readonly ok: boolean; readonly stdout: string } {
-+  const encoded = Buffer.from(script, "utf16le").toString("base64");
-+  const result = NodeChildProcess.spawnSync(
-+    "powershell.exe",
-+    ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-+    {
-+      encoding: "utf8",
-+      windowsHide: true,
-+      timeout: 15_000,
-+    },
-+  );
-+  return {
-+    ok: result.status === 0 && !result.error,
-+    stdout: typeof result.stdout === "string" ? result.stdout.trim() : "",
-+  };
++function runPowerShellAsync(
++  script: string,
++  timeoutMs = 15_000,
++): Promise<{ readonly ok: boolean; readonly stdout: string }> {
++  return new Promise((resolve) => {
++    const encoded = Buffer.from(script, "utf16le").toString("base64");
++    const child = NodeChildProcess.spawn(
++      "powershell.exe",
++      ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
++      {
++        windowsHide: true,
++        stdio: ["ignore", "pipe", "ignore"],
++      },
++    );
++    let stdout = "";
++    let settled = false;
++    const finish = (ok: boolean) => {
++      if (settled) return;
++      settled = true;
++      clearTimeout(timer);
++      resolve({ ok, stdout: stdout.trim() });
++    };
++    const timer = setTimeout(() => {
++      try {
++        child.kill();
++      } catch {
++        // Process already exited.
++      }
++      finish(false);
++    }, timeoutMs);
++    child.stdout?.setEncoding("utf8");
++    child.stdout?.on("data", (chunk: string) => {
++      stdout += chunk;
++    });
++    child.on("error", () => finish(false));
++    child.on("close", (code) => finish(code === 0));
++  });
 +}
 +
 +function psSingleQuote(value: string): string {
@@ -1919,7 +2195,7 @@ index 0000000000..e01af41d71
 +): LegacyCleanupDeps {
 +  return {
 +    readShortcutLink,
-+    findRunningProcesses(legacyRoot: string): ReadonlyArray<string> {
++    async findRunningProcesses(legacyRoot: string): Promise<ReadonlyArray<string>> {
 +      const prefix = `${normalizeWinPath(legacyRoot)}\\`;
 +      const script = [
 +        `$prefix = ${psSingleQuote(prefix)}`,
@@ -1933,7 +2209,7 @@ index 0000000000..e01af41d71
 +        `} | ForEach-Object { $_.Name } | Sort-Object -Unique)`,
 +        `ConvertTo-Json -InputObject @($procs) -Compress`,
 +      ].join("\n");
-+      const { ok, stdout } = runPowerShell(script);
++      const { ok, stdout } = await runPowerShellAsync(script);
 +      if (!ok || !stdout) return [];
 +      try {
 +        const parsed = JSON.parse(stdout) as unknown;
@@ -1945,17 +2221,17 @@ index 0000000000..e01af41d71
 +        return [];
 +      }
 +    },
-+    readUserPath(): string | null {
-+      const { ok, stdout } = runPowerShell(
++    async readUserPath(): Promise<string | null> {
++      const { ok, stdout } = await runPowerShellAsync(
 +        "[Environment]::GetEnvironmentVariable('Path', 'User')",
 +      );
 +      return ok ? stdout : null;
 +    },
-+    writeUserPath(nextPath: string): boolean {
++    async writeUserPath(nextPath: string): Promise<boolean> {
 +      const script = `[Environment]::SetEnvironmentVariable('Path', ${psSingleQuote(nextPath)}, 'User')`;
-+      return runPowerShell(script).ok;
++      return (await runPowerShellAsync(script)).ok;
 +    },
-+    listUninstallEntries(): ReadonlyArray<UninstallEntry> {
++    async listUninstallEntries(): Promise<ReadonlyArray<UninstallEntry>> {
 +      const script = [
 +        "$base = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'",
 +        "if (-not (Test-Path -LiteralPath $base)) { '[]'; exit 0 }",
@@ -1971,7 +2247,7 @@ index 0000000000..e01af41d71
 +        "})",
 +        "ConvertTo-Json -InputObject @($items) -Compress",
 +      ].join("\n");
-+      const { ok, stdout } = runPowerShell(script);
++      const { ok, stdout } = await runPowerShellAsync(script);
 +      if (!ok || !stdout) return [];
 +      try {
 +        const parsed = JSON.parse(stdout) as unknown;
@@ -1986,21 +2262,24 @@ index 0000000000..e01af41d71
 +        return [];
 +      }
 +    },
-+    removeUninstallKey(keyName: string): boolean {
++    async removeUninstallKey(keyName: string): Promise<boolean> {
 +      const safeKey = keyName.trim();
 +      if (!safeKey || safeKey.includes("\\") || safeKey.includes("/")) return false;
 +      const keyPath = `HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\${safeKey}`;
 +      const script = `if (Test-Path -LiteralPath ${psSingleQuote(keyPath)}) { Remove-Item -LiteralPath ${psSingleQuote(keyPath)} -Recurse -Force }`;
-+      return runPowerShell(script).ok;
++      return (await runPowerShellAsync(script)).ok;
 +    },
 +  };
 +}
 +
-+export function cleanupLegacyMod(
++export async function cleanupLegacyMod(
 +  paths: LegacyCleanupPaths,
 +  deps: LegacyCleanupDeps,
-+  options: { readonly ignoreMarker?: boolean } = {},
-+): LegacyCleanupResult {
++  options: {
++    readonly ignoreMarker?: boolean;
++    readonly processPathEnv?: string;
++  } = {},
++): Promise<LegacyCleanupResult> {
 +  if (!options.ignoreMarker && readCleanupMarker(paths.markerPath)) {
 +    return {
 +      status: "already-done",
@@ -2027,14 +2306,17 @@ index 0000000000..e01af41d71
 +    }
 +  }
 +
-+  const userPath = deps.readUserPath();
++  const envPath = options.processPathEnv ?? process.env.PATH ?? process.env.Path ?? "";
++  const pathEnvMentionsLegacy = envPath.toLowerCase().includes(LEGACY_MOD_DIR_NAME);
++  const shouldReadUserPath = dirExists || matchingShortcuts.length > 0 || pathEnvMentionsLegacy;
++
++  const userPath = shouldReadUserPath ? await deps.readUserPath() : null;
 +  const pathCleanup =
 +    userPath !== null
 +      ? stripLegacyBinFromUserPath(userPath, paths.legacyRoot)
 +      : { nextPath: "", removed: [] };
 +
-+  const matchingUninstallKeys = deps
-+    .listUninstallEntries()
++  const matchingUninstallKeys = (await deps.listUninstallEntries())
 +    .filter((entry) => isLegacyUninstallEntry(entry, paths.legacyRoot, paths.standaloneInstallRoot))
 +    .map((entry) => entry.keyName);
 +
@@ -2062,7 +2344,7 @@ index 0000000000..e01af41d71
 +  }
 +
 +  if (dirExists) {
-+    const running = deps.findRunningProcesses(paths.legacyRoot);
++    const running = await deps.findRunningProcesses(paths.legacyRoot);
 +    if (running.length > 0) {
 +      return {
 +        status: "blocked-running",
@@ -2083,7 +2365,16 @@ index 0000000000..e01af41d71
 +      errors.push(`Refused to remove unsafe legacy path: ${paths.legacyRoot}`);
 +    } else {
 +      try {
-+        NodeFS.rmSync(paths.legacyRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
++        if (deps.removeLegacyDir) {
++          await deps.removeLegacyDir(paths.legacyRoot);
++        } else {
++          await NodeFS.promises.rm(paths.legacyRoot, {
++            recursive: true,
++            force: true,
++            maxRetries: 3,
++            retryDelay: 200,
++          });
++        }
 +        removedDir = !NodeFS.existsSync(paths.legacyRoot);
 +        if (!removedDir) {
 +          errors.push(`Legacy folder still exists after removal attempt: ${paths.legacyRoot}`);
@@ -2099,7 +2390,7 @@ index 0000000000..e01af41d71
 +  const removedShortcuts: string[] = [];
 +  for (const shortcutPath of matchingShortcuts) {
 +    try {
-+      NodeFS.unlinkSync(shortcutPath);
++      await NodeFS.promises.unlink(shortcutPath);
 +      removedShortcuts.push(shortcutPath);
 +    } catch (error) {
 +      errors.push(
@@ -2110,7 +2401,7 @@ index 0000000000..e01af41d71
 +
 +  const removedPathEntries: string[] = [];
 +  if (pathCleanup.removed.length > 0) {
-+    if (deps.writeUserPath(pathCleanup.nextPath)) {
++    if (await deps.writeUserPath(pathCleanup.nextPath)) {
 +      removedPathEntries.push(...pathCleanup.removed);
 +    } else {
 +      errors.push("Could not update user PATH to remove legacy t3-mod entry.");
@@ -2119,7 +2410,7 @@ index 0000000000..e01af41d71
 +
 +  const removedUninstallKeys: string[] = [];
 +  for (const keyName of matchingUninstallKeys) {
-+    if (deps.removeUninstallKey(keyName)) {
++    if (await deps.removeUninstallKey(keyName)) {
 +      removedUninstallKeys.push(keyName);
 +    } else {
 +      errors.push(`Could not remove legacy uninstall entry: ${keyName}`);
@@ -2150,8 +2441,14 @@ index 0000000000..e01af41d71
 +  };
 +}
 +
++/** Fast synchronous check so already-checked installs do not even schedule a deferred listener. */
++export function hasCompletedLegacyCleanup(appData?: string): boolean {
++  const paths = resolveLegacyCleanupPaths({ appData });
++  return readCleanupMarker(paths.markerPath) !== null;
++}
++
 +/**
-+ * Runs the one-time legacy Brew & Build (Mod) cleanup after Electron is ready.
++ * Runs the one-time legacy Brew & Build (Mod) cleanup asynchronously off the startup path.
 + * Silent when clean or when no legacy process is running; prompts only if a legacy
 + * process is actively locking files.
 + */
@@ -2206,7 +2503,7 @@ index 0000000000..e01af41d71
 +    }
 +  });
 +
-+  let result = cleanupLegacyMod(paths, deps);
++  let result = await cleanupLegacyMod(paths, deps);
 +  const nonInteractive = Boolean(process.env.CI || process.env.BREWANDBUILD_IMPORT);
 +
 +  while (result.status === "blocked-running" && !nonInteractive) {
@@ -2226,7 +2523,7 @@ index 0000000000..e01af41d71
 +      noLink: true,
 +    });
 +    if (response !== 0) break;
-+    result = cleanupLegacyMod(paths, deps, { ignoreMarker: true });
++    result = await cleanupLegacyMod(paths, deps, { ignoreMarker: true });
 +  }
 +
 +  return result;
@@ -3262,11 +3559,11 @@ index 0000000000..afd2506ebf
 +}
 diff --git a/apps/desktop/src/standaloneStartup.ts b/apps/desktop/src/standaloneStartup.ts
 new file mode 100644
-index 0000000000..ab7991a0e2
+index 0000000000..379879585c
 --- /dev/null
 +++ b/apps/desktop/src/standaloneStartup.ts
-@@ -0,0 +1,85 @@
-+// oxlint-disable effecttsgo/node-builtin-import -- runs before any Effect runtime exists
+@@ -0,0 +1,102 @@
++// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers, effecttsgo/global-console, t3code/no-global-process-runtime -- runs before any Effect runtime exists
 +/**
 + * Everything Brew & Build does before the app proper loads.
 + * @module standaloneStartup
@@ -3276,7 +3573,7 @@ index 0000000000..ab7991a0e2
 +import * as NodePath from "node:path";
 +import { UpdateManager, VelopackApp } from "velopack";
 +
-+import { runLegacyModCleanupIfNeeded } from "./legacyModCleanup.ts";
++import { hasCompletedLegacyCleanup, runLegacyModCleanupIfNeeded } from "./legacyModCleanup.ts";
 +import { applyPendingUpdateOnLock } from "./pendingUpdate.ts";
 +import { needsImport, runImport } from "./standaloneImport.ts";
 +
@@ -3341,11 +3638,28 @@ index 0000000000..ab7991a0e2
 +      const manager = () => new UpdateManager("https://localhost");
 +      applyPendingUpdateOnLock(Electron.app, manager, process.argv.slice(1));
 +    }
-+    void Electron.app.whenReady().then(() =>
-+      runLegacyModCleanupIfNeeded(Electron).catch((error) => {
-+        console.warn("[legacyModCleanup] Failed:", error);
-+      }),
-+    );
++    if (
++      process.platform === "win32" &&
++      process.env.BREWANDBUILD_SKIP_LEGACY_CLEANUP !== "1" &&
++      !hasCompletedLegacyCleanup(Electron.app.getPath("appData"))
++    ) {
++      let scheduled = false;
++      const scheduleCleanup = () => {
++        if (scheduled) return;
++        scheduled = true;
++        const timer = setTimeout(() => {
++          void runLegacyModCleanupIfNeeded(Electron).catch((error) => {
++            console.warn("[legacyModCleanup] Failed:", error);
++          });
++        }, 7_000);
++        timer.unref();
++      };
++      // Wait until the main window has loaded so background cleanup never competes with startup I/O.
++      Electron.app.on("browser-window-created", (_event, win) => {
++        if (scheduled) return;
++        win.webContents.once("did-finish-load", scheduleCleanup);
++      });
++    }
 +    return true;
 +  }
 +  void runImport(Electron);
@@ -3763,6 +4077,137 @@ index e497c953b6..62f6940be1 100644
 -    },
 -  );
 -});
+diff --git a/apps/desktop/src/updates/DesktopUpdates.ts b/apps/desktop/src/updates/DesktopUpdates.ts
+index 007af75329..637ed56cf1 100644
+--- a/apps/desktop/src/updates/DesktopUpdates.ts
++++ b/apps/desktop/src/updates/DesktopUpdates.ts
+@@ -100,7 +100,8 @@ const UpdateInfo = Schema.Struct({
+ });
+ 
+ const DownloadProgressInfo = Schema.Struct({
+-  percent: Schema.Number,
++  percent: Schema.NullOr(Schema.Number),
++  phase: Schema.optional(Schema.Literals(["downloading", "preparing"])),
+ });
+ export const DESKTOP_UPDATE_INSTALL_RECORD_FILE = "desktop-update-install.json";
+ const DesktopUpdateInstallRecord = Schema.fromJsonString(
+@@ -354,9 +355,10 @@ function isOffered(state: DesktopUpdateState): boolean {
+   return state.status === "available" || state.status === "manual" || state.status === "downloaded";
+ }
+ 
+-function shouldBroadcastDownloadProgress(
++export function shouldBroadcastDownloadProgress(
+   currentState: DesktopUpdateState,
+-  nextPercent: number,
++  nextPercent: number | null,
++  nextPhase?: "downloading" | "preparing",
+ ): boolean {
+   if (currentState.status === "downloaded") {
+     return false;
+@@ -364,11 +366,17 @@ function shouldBroadcastDownloadProgress(
+   if (currentState.status !== "downloading") {
+     return true;
+   }
++  if (currentState.downloadPhase !== nextPhase) {
++    return true;
++  }
+ 
+   const currentPercent = currentState.downloadPercent;
+-  if (currentPercent === null) {
++  if ((currentPercent === null) !== (nextPercent === null)) {
+     return true;
+   }
++  if (currentPercent === null || nextPercent === null) {
++    return false;
++  }
+ 
+   const previousStep = Math.floor(currentPercent / 10);
+   const nextStep = Math.floor(nextPercent / 10);
+@@ -1523,7 +1531,7 @@ export const make = Effect.gen(function* () {
+     yield* decodeDownloadProgressInfo(raw).pipe(
+       Effect.flatMap(
+         Effect.fn("desktop.updates.applyDownloadProgress")(function* (progress) {
+-          const percent = Math.floor(progress.percent);
++          const percent = progress.percent === null ? null : Math.floor(progress.percent);
+           const outcome = yield* stateMutex.withPermits(1)(
+             Effect.gen(function* () {
+               const state = yield* Ref.get(updateStateRef);
+@@ -1531,12 +1539,16 @@ export const make = Effect.gen(function* () {
+                 return "ignored" as const;
+               }
+               if (
+-                !shouldBroadcastDownloadProgress(state, progress.percent) &&
++                !shouldBroadcastDownloadProgress(state, progress.percent, progress.phase) &&
+                 state.message === null
+               ) {
+                 return "unchanged" as const;
+               }
+-              const nextState = reduceDesktopUpdateStateOnDownloadProgress(state, progress.percent);
++              const nextState = reduceDesktopUpdateStateOnDownloadProgress(
++                state,
++                progress.percent,
++                progress.phase,
++              );
+               yield* Ref.set(updateStateRef, nextState);
+               yield* PubSub.publish(stateChanges, nextState);
+               return "updated" as const;
+@@ -1548,11 +1560,15 @@ export const make = Effect.gen(function* () {
+           if (outcome === "updated") {
+             yield* emitState;
+           }
+-          const milestone = percent - (percent % 10);
+-          const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
+-          if (milestone > lastLoggedMilestone) {
+-            yield* Ref.set(lastLoggedDownloadMilestoneRef, milestone);
+-            yield* logUpdaterInfo("download progress", { percent });
++          if (percent !== null) {
++            const milestone = percent - (percent % 10);
++            const lastLoggedMilestone = yield* Ref.get(lastLoggedDownloadMilestoneRef);
++            if (milestone > lastLoggedMilestone) {
++              yield* Ref.set(lastLoggedDownloadMilestoneRef, milestone);
++              yield* logUpdaterInfo("download progress", { percent });
++            }
++          } else if (outcome === "updated" && progress.phase === "preparing") {
++            yield* logUpdaterInfo("preparing update");
+           }
+         }),
+       ),
+diff --git a/apps/desktop/src/updates/updateMachine.ts b/apps/desktop/src/updates/updateMachine.ts
+index a16a470ab5..83f5e1067d 100644
+--- a/apps/desktop/src/updates/updateMachine.ts
++++ b/apps/desktop/src/updates/updateMachine.ts
+@@ -14,6 +14,7 @@ function nextStatusAfterDownloadFailure(
+ // A mismatch describes only the check that found it.
+ function withoutTrackMismatch({
+   trackMismatch: _trackMismatch,
++  downloadPhase: _downloadPhase,
+   ...state
+ }: DesktopUpdateState): DesktopUpdateState {
+   return state;
+@@ -159,6 +160,7 @@ export function reduceDesktopUpdateStateOnDownloadStart(
+     ...withoutTrackMismatch(state),
+     status: "downloading",
+     downloadPercent: 0,
++    downloadPhase: "downloading",
+     message: null,
+     errorContext: null,
+     canRetry: false,
+@@ -181,12 +183,14 @@ export function reduceDesktopUpdateStateOnDownloadFailure(
+ 
+ export function reduceDesktopUpdateStateOnDownloadProgress(
+   state: DesktopUpdateState,
+-  percent: number,
++  percent: number | null,
++  phase?: "downloading" | "preparing",
+ ): DesktopUpdateState {
+   return {
+     ...withoutTrackMismatch(state),
+     status: "downloading",
+     downloadPercent: percent,
++    ...(phase !== undefined ? { downloadPhase: phase } : {}),
+     message: null,
+     errorContext: null,
+     canRetry: false,
 diff --git a/apps/desktop/src/updates/updatesTestHarness.ts b/apps/desktop/src/updates/updatesTestHarness.ts
 index 8b8d95c3de..baca6cc57d 100644
 --- a/apps/desktop/src/updates/updatesTestHarness.ts
@@ -11980,6 +12425,19 @@ index 6f6b25dd8f..07a59d2ff8 100644
    it.effect(
      "queues a steering message until turn completion when the provider declines steering",
      () => {
+diff --git a/apps/web/index.html b/apps/web/index.html
+index 1c952880ba..a12d70bd75 100644
+--- a/apps/web/index.html
++++ b/apps/web/index.html
+@@ -822,7 +822,7 @@
+           byId("track").hidden = !progress;
+           if (!progress) {
+             if (count.textContent !== connecting) count.textContent = connecting;
+-            elapsedLabel.textContent = ` · ${formatElapsed(waiting)}`;
++            elapsedLabel.textContent = waiting >= 25000 ? ` · ${formatElapsed(waiting)}` : "";
+             hint.hidden = true;
+             return;
+           }
 diff --git a/apps/web/src/AppRoot.tsx b/apps/web/src/AppRoot.tsx
 index 2c3f671ec0..dcb04e6b9a 100644
 --- a/apps/web/src/AppRoot.tsx
@@ -18093,7 +18551,7 @@ index 12858bec2f..1b4918be74 100644
      expect(importPastedComposerText(withBrackets, importAll([]))).toBe(chip("Fix login"));
    });
 diff --git a/apps/web/src/components/desktopUpdate.logic.test.ts b/apps/web/src/components/desktopUpdate.logic.test.ts
-index 7133cc377a..adbb464168 100644
+index 7133cc377a..934bd406e6 100644
 --- a/apps/web/src/components/desktopUpdate.logic.test.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.test.ts
 @@ -2,15 +2,11 @@ import { describe, expect, it, vi } from "vite-plus/test";
@@ -18123,7 +18581,7 @@ index 7133cc377a..adbb464168 100644
      expect(settled).toBe(false);
      emit(failed);
      const result = await install;
-@@ -109,185 +105,20 @@ describe("desktop update button state", () => {
+@@ -109,185 +105,41 @@ describe("desktop update button state", () => {
    });
  });
  
@@ -18149,7 +18607,13 @@ index 7133cc377a..adbb464168 100644
 -    expect(getDesktopUpdateButtonTooltip(ready)).toBe(
 -      "Update 1.1.0 ready. Click to update and restart.",
 -    );
--  });
++it("reports progress for checking and downloading only", () => {
++  expect(resolveDesktopUpdateProgress({ ...baseState, status: "checking" })).toEqual({
++    stage: "checking",
++    label: "Checking for updates…",
++    shortLabel: "Checking…",
++    percent: null,
+   });
 -
 -  it("says why a release is on hold and keeps re-check available", () => {
 -    const blocked = {
@@ -18174,27 +18638,41 @@ index 7133cc377a..adbb464168 100644
 -    ).toBe(
 -      "The mod could not be built for T3 Code 1.1.0. Your current version keeps working. vp i failed (exit 1).",
 -    );
-+it("reports progress for checking and downloading only", () => {
-+  expect(resolveDesktopUpdateProgress({ ...baseState, status: "checking" })).toEqual({
-+    stage: "checking",
-+    label: "Checking for updates…",
-+    shortLabel: "Checking…",
-+    percent: null,
++  expect(
++    resolveDesktopUpdateProgress({ ...baseState, status: "downloading", downloadPercent: 42.9 }),
++  ).toEqual({
++    stage: "downloading",
++    label: "Downloading update (42%)…",
++    shortLabel: "Downloading 42%",
++    percent: 42,
    });
 -
 -  it("offers a mod-only update with no release downloaded", () => {
 -    const modOnly = {
--      ...baseState,
++  expect(
++    resolveDesktopUpdateProgress({
+       ...baseState,
 -      status: "up-to-date",
 -      mod: { phase: "ready", version: "1.0.0", message: null },
 -    } as const;
 -    expect(resolveDesktopUpdateButtonAction(modOnly)).toBe("install");
 -    expect(getDesktopUpdateButtonTooltip(modOnly)).toBe("Mod update ready. Click to restart.");
--  });
++      status: "downloading",
++      downloadPercent: null,
++      downloadPhase: "preparing",
++    }),
++  ).toEqual({
++    stage: "downloading",
++    label: "Preparing update…",
++    shortLabel: "Preparing…",
++    percent: null,
+   });
 -
 -  it("says waiting, not building, until the build slot is held", () => {
 -    const waiting = {
--      ...baseState,
++  expect(
++    getDesktopUpdateButtonTooltip({
+       ...baseState,
 -      mod: { phase: "preparing" as const, version: "1.2.3", message: null, waiting: true },
 -    };
 -    expect(resolveDesktopUpdateProgress(waiting)).toEqual({
@@ -18313,21 +18791,44 @@ index 7133cc377a..adbb464168 100644
 -        mod: { phase: "ready", version: "1.0.0", message: null },
 -      }),
 -    ).toBe(false);
-+  expect(
-+    resolveDesktopUpdateProgress({ ...baseState, status: "downloading", downloadPercent: 42.9 }),
-+  ).toEqual({
-+    stage: "downloading",
-+    label: "Downloading update (42%)…",
-+    shortLabel: "Downloading 42%",
-+    percent: 42,
-   });
+-  });
++      status: "downloading",
++      downloadPercent: null,
++      downloadPhase: "preparing",
++    }),
++  ).toBe("Preparing update…");
 +  expect(resolveDesktopUpdateProgress({ ...baseState, status: "up-to-date" })).toBeNull();
  });
 diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index 64b789c16c..3d53277c7d 100644
+index 64b789c16c..71c1150a64 100644
 --- a/apps/web/src/components/desktopUpdate.logic.ts
 +++ b/apps/web/src/components/desktopUpdate.logic.ts
-@@ -299,6 +299,8 @@ export const updateInstalling = {
+@@ -143,6 +143,9 @@ export function getDesktopUpdateButtonTooltip(
+       : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
+   }
+   if (state.status === "downloading") {
++    if (state.downloadPhase === "preparing") {
++      return resolve(msg("Preparing update…"));
++    }
+     return typeof state.downloadPercent === "number"
+       ? resolve(msg`Downloading update (${{ percent: Math.floor(state.downloadPercent) }}%)`)
+       : resolve(msg("Downloading update"));
+@@ -223,6 +226,14 @@ export function resolveDesktopUpdateProgress(
+   resolve: MessageResolver = mSource,
+ ): DesktopUpdateProgress | null {
+   if (state?.status === "downloading") {
++    if (state.downloadPhase === "preparing") {
++      return {
++        stage: "downloading",
++        label: resolve(msg("Preparing update…")),
++        shortLabel: resolve(msg("Preparing…")),
++        percent: null,
++      };
++    }
+     const percent =
+       typeof state.downloadPercent === "number"
+         ? Math.max(0, Math.min(100, Math.floor(state.downloadPercent)))
+@@ -299,6 +310,8 @@ export const updateInstalling = {
    },
  };
  
@@ -18336,7 +18837,7 @@ index 64b789c16c..3d53277c7d 100644
  /**
   * macOS can refuse the restart after installUpdate resolves; the desktop then reports it as a
   * later state with errorContext "install". Success quits the app, so this never resolves then.
-@@ -317,8 +319,8 @@ export async function installDesktopUpdate(
+@@ -317,8 +330,8 @@ export async function installDesktopUpdate(
    });
    setInstalling(true);
    try {
@@ -26506,10 +27007,16 @@ index c4a869b01b..0b4dff49e5 100644
    const { environments } = useEnvironments();
    // Explicit booleans keep flags out of the filter cache so environment updates do not rebuild the list.
 diff --git a/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx b/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
-index 35a6f78069..4f67f4c592 100644
+index 35a6f78069..b5659e170a 100644
 --- a/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
 +++ b/apps/web/src/components/sidebar/DesktopUpdateStatusIcon.tsx
-@@ -57,7 +57,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
+@@ -53,14 +53,20 @@ function DesktopUpdateAvailableIcon() {
+ }
+ 
+ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number | null }) {
+-  const normalizedPercent = normalizeDesktopUpdateDownloadPercent(percent);
++  const isIndeterminate = percent === null || !Number.isFinite(percent);
++  const normalizedPercent = isIndeterminate ? 30 : normalizeDesktopUpdateDownloadPercent(percent);
    const progressOffset = DOWNLOAD_PROGRESS_CIRCUMFERENCE * (1 - normalizedPercent / 100);
  
    return (
@@ -26517,8 +27024,17 @@ index 35a6f78069..4f67f4c592 100644
 +    <span className="relative grid size-6 place-items-center">
        <svg
          aria-hidden="true"
-         className="pointer-events-none absolute inset-0 size-full -rotate-90"
-@@ -69,7 +69,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
+-        className="pointer-events-none absolute inset-0 size-full -rotate-90"
++        data-indeterminate={isIndeterminate ? "true" : undefined}
++        className={
++          isIndeterminate
++            ? "pointer-events-none absolute inset-0 size-full animate-spin motion-reduce:animate-none"
++            : "pointer-events-none absolute inset-0 size-full -rotate-90"
++        }
+         viewBox="0 0 32 32"
+       >
+         <circle
+@@ -69,7 +75,7 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
            r={DOWNLOAD_PROGRESS_RADIUS}
            fill="none"
            className="stroke-current/22"
@@ -26527,7 +27043,7 @@ index 35a6f78069..4f67f4c592 100644
          />
          <circle
            cx="16"
-@@ -80,11 +80,11 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
+@@ -80,11 +86,11 @@ function DesktopUpdateDownloadingIcon({ percent }: { readonly percent: number |
            strokeDasharray={DOWNLOAD_PROGRESS_CIRCUMFERENCE}
            strokeDashoffset={progressOffset}
            strokeLinecap="round"
@@ -27903,7 +28419,7 @@ index 848d4eb6e6..74910c3893 100644
              // The seconds start at zero width. If the label wraps to the clipped second line,
              // the seconds fill the first line.
 diff --git a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
-index 4b34c71f26..0716a27616 100644
+index 4b34c71f26..96eb2b89ca 100644
 --- a/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
 +++ b/apps/web/src/components/sidebar/SidebarUpdatePill.browser.test.tsx
 @@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
@@ -28015,7 +28531,7 @@ index 4b34c71f26..0716a27616 100644
    it("renders a determinate amber progress bar during Downloading", async () => {
      setup({
        ...nightlyUpdate([]),
-@@ -330,84 +257,46 @@ describe("SidebarUpdatePill mod build progress and stall state", () => {
+@@ -330,84 +257,67 @@ describe("SidebarUpdatePill mod build progress and stall state", () => {
      expect(bar.style.width).toBe("64%");
    });
  
@@ -28063,8 +28579,7 @@ index 4b34c71f26..0716a27616 100644
 -  });
 -
 -  it("renders Build failed, not on hold, when a newer release fails for any other reason", async () => {
-+  it("stays compact and right-aligned on wide sidebars without clipping on narrow sidebars", async () => {
-+    await page.viewport(1280, 800);
++  it("renders an indeterminate Preparing pill and rotating ring during local delta rebuild", async () => {
      setup({
        ...nightlyUpdate([]),
 -      status: "downloaded",
@@ -28073,22 +28588,31 @@ index 4b34c71f26..0716a27616 100644
 -      downloadedVersion: "0.1.14",
 -      mod: { phase: "blocked", version: "0.1.14", message: "vp i failed (exit 1)." },
 +      status: "downloading",
-+      currentVersion: "1.15.0",
-+      availableVersion: "1.16.0",
-+      downloadPercent: 70,
++      currentVersion: "1.16.1",
++      availableVersion: "1.17.0",
++      downloadPercent: null,
++      downloadPhase: "preparing",
      });
--    const container = document.createElement("div");
--    container.style.width = "220px";
--    await using screen = await render(<SidebarUpdatePill />, { container });
--
+     const container = document.createElement("div");
+     container.style.width = "220px";
+     await using screen = await render(<SidebarUpdatePill />, { container });
+ 
 -    await expect.element(screen.getByText("Build failed")).toBeVisible();
 -    const button = screen.getByRole("button", { name: /Build failed/i });
 -    expect(button.element().className).toContain("text-destructive");
--  });
++    await expect.element(screen.getByText("Preparing…")).toBeVisible();
++    const bar = screen.container.querySelector<HTMLElement>("[data-update-progress-bar]")!;
++    expect(bar.className).toContain("sidebar-update-indeterminate");
++    expect(bar.style.width).toBe("");
++    const ring = screen.container.querySelector<SVGElement>('svg[data-indeterminate="true"]');
++    expect(ring).not.toBeNull();
+   });
  
 -  it("renders Build failed when a local mod rebuild for the current version is blocked", async () => {
--    setup({
--      ...nightlyUpdate([]),
++  it("stays compact and right-aligned on wide sidebars without clipping on narrow sidebars", async () => {
++    await page.viewport(1280, 800);
+     setup({
+       ...nightlyUpdate([]),
 -      status: "up-to-date",
 -      currentVersion: "0.1.13",
 -      mod: {
@@ -28096,10 +28620,18 @@ index 4b34c71f26..0716a27616 100644
 -        version: "0.1.13",
 -        message: "Build failed (exit code 1).",
 -      },
--    });
++      status: "downloading",
++      currentVersion: "1.15.0",
++      availableVersion: "1.16.0",
++      downloadPercent: 70,
+     });
 -    const container = document.createElement("div");
 -    container.style.width = "220px";
 -    await using screen = await render(<SidebarUpdatePill />, { container });
+ 
+-    await expect.element(screen.getByText("Build failed")).toBeVisible();
+-    const button = screen.getByRole("button", { name: /Build failed/i });
+-    expect(button.element().className).toContain("text-destructive");
 +    await using wide = await render(
 +      <SidebarProvider style={{ "--sidebar-width": "30rem" } as CSSProperties}>
 +        <Sidebar>
@@ -28116,10 +28648,7 @@ index 4b34c71f26..0716a27616 100644
 +    expect(widePillRect.width).toBeLessThan(220);
 +    expect(widePillRect.right).toBeLessThanOrEqual(wideFooterRect.right);
 +    expect(wideFooterRect.right - widePillRect.right).toBeLessThan(24);
- 
--    await expect.element(screen.getByText("Build failed")).toBeVisible();
--    const button = screen.getByRole("button", { name: /Build failed/i });
--    expect(button.element().className).toContain("text-destructive");
++
 +    await using narrow = await render(
 +      <SidebarProvider style={{ "--sidebar-width": "13rem" } as CSSProperties}>
 +        <Sidebar>
@@ -33741,7 +34270,7 @@ index 4f23797e24..d34e7cc0f5 100644
      .check(
        Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),
 diff --git a/packages/contracts/src/ipc.ts b/packages/contracts/src/ipc.ts
-index 7b5faaf459..9f1826237c 100644
+index 7b5faaf459..758a113ab5 100644
 --- a/packages/contracts/src/ipc.ts
 +++ b/packages/contracts/src/ipc.ts
 @@ -1,3 +1,4 @@
@@ -33749,7 +34278,15 @@ index 7b5faaf459..9f1826237c 100644
  import * as Schema from "effect/Schema";
  import type { DatabaseMigrationProgress } from "./server.ts";
  import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
-@@ -302,34 +303,6 @@ export interface DesktopUpdateState {
+@@ -293,6 +294,7 @@ export interface DesktopUpdateState {
+   releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>;
+   omittedReleaseCount: number;
+   downloadPercent: number | null;
++  downloadPhase?: "downloading" | "preparing";
+   checkedAt: string | null;
+   message: string | null;
+   errorContext: "check" | "download" | "install" | null;
+@@ -302,34 +304,6 @@ export interface DesktopUpdateState {
    channelBlockedByPolicy?: true;
    /** The check failed only because this build's track differs from the saved `channel`. */
    trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
@@ -33784,7 +34321,15 @@ index 7b5faaf459..9f1826237c 100644
  }
  
  export interface DesktopUpdateReleaseNote {
-@@ -375,19 +348,6 @@ export const DesktopUpdateStateSchema = Schema.Struct({
+@@ -368,6 +342,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
+   releaseNotes: Schema.Array(DesktopUpdateReleaseNoteSchema),
+   omittedReleaseCount: Schema.Number,
+   downloadPercent: Schema.NullOr(Schema.Number),
++  downloadPhase: Schema.optionalKey(Schema.Literals(["downloading", "preparing"])),
+   checkedAt: Schema.NullOr(Schema.String),
+   message: Schema.NullOr(Schema.String),
+   errorContext: Schema.NullOr(Schema.Literals(["check", "download", "install"])),
+@@ -375,19 +350,6 @@ export const DesktopUpdateStateSchema = Schema.Struct({
    notAppliedVersion: Schema.optionalKey(Schema.String),
    channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
    trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
@@ -33804,7 +34349,7 @@ index 7b5faaf459..9f1826237c 100644
  });
  
  export const DesktopCliCommandStateSchema = Schema.Struct({
-@@ -702,6 +662,8 @@ export interface DesktopPreviewOpenLinkEvent {
+@@ -702,6 +664,8 @@ export interface DesktopPreviewOpenLinkEvent {
    tabId: string;
    url: string;
    background: boolean;
@@ -33813,7 +34358,7 @@ index 7b5faaf459..9f1826237c 100644
  }
  
  export interface DesktopPreviewFindResultEvent {
-@@ -1316,6 +1278,13 @@ export interface DesktopBridge {
+@@ -1316,6 +1280,13 @@ export interface DesktopBridge {
    copyFile?: (input: DesktopCopyFileInput) => Promise<DesktopCopyFileResult>;
    /** Consumes a native Ctrl+V in a WSL desktop window when Chromium supplied no paste data. */
    takeWslImagePaste?: () => Promise<Uint8Array | null>;

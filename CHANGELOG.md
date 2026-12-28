@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.17.0 (2026-12-28)
+
+### Improved
+- **Two-phase update progress pill (`Downloading` -> `Preparing...`).** Delta updates now show determinate transfer progress while downloading, then switch to an indeterminate **Preparing…** pill with a rotating icon ring (respecting `prefers-reduced-motion`) while Velopack rebuilds the package locally, instead of pausing on `Downloading 70%`. If a delta rebuild falls back to the full package, the pill latches back to unscaled determinate `Downloading N%`. Added a 20-minute HTTP timeout, a 5-minute progress-resetting inactivity watchdog, and a plain-language message if Velopack's `packages` lock is still held by a finishing update.
+- **Calmer startup splash.** On slower cold starts, the splash screen keeps the clean Brew & Build logo for the first 5 seconds, then shows static **Connecting to environment** text without an anxious ticking stopwatch (reserving the elapsed counter for database migrations or stalls past 25 seconds).
+
+### Fixed
+- **Async, deferred legacy mod cleanup off the startup path.** Moved the one-time `Brew & Build (Mod)` cleanup out of `app.whenReady()` so it runs asynchronously 7 seconds after the main window finishes loading, uses async PowerShell and `fs.promises.rm` instead of blocking the main thread, skips the user `PATH` check on clean installs, and only writes its completion marker after full removal succeeds.
+
 ## 1.16.1 (2026-12-28)
 
 ### Fixed
