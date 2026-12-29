@@ -282,7 +282,30 @@ Use Google's own Gemini web app beside your work, in the desktop app. You sign i
 
 If Google refuses to sign you in inside the app, a note says so and offers **Open in system browser**.
 
-Your agents never read your Gemini replies, and Gemini gets no access to the app. What you send or upload in Gemini goes to Google, just like on its website.
+Your agents never read your Gemini replies, and Gemini gets no access to the app. With **Agent right panel access** on, agents can see that a Gemini App tab is open, but not what is in it. What you send or upload in Gemini goes to Google, just like on its website.
+
+## Agent right panel access
+
+Let your agents show you things in the right panel, such as the file and line they are talking about. It is off until you turn on **Settings → Browser → Agent right panel access**. The switch covers all projects and works from an agent's next turn.
+
+**What agents can do, in their own thread only**
+
+- See which tabs and terminals are open.
+- Open a file at a line, the diff, a terminal you already started, linked items, subagents, a side chat of the thread, or a device if device support is on.
+- Switch to a tab, close or reopen one, and maximize or restore the panel.
+- Read the last lines of the thread's terminals.
+
+**What they cannot do**
+
+- Type in a terminal, start one, or close one.
+- Close a side chat, or open a file outside the project.
+- Open, close or read the Gemini App tab.
+
+If you change the panel, your choice wins: the agent's next change is refused once and it has to look again. Agents never move you to another thread or take the cursor out of your message. An agent doing delegated work can look at the main thread's panel, but not change it.
+
+**Terminal output can contain passwords and keys.** What an agent reads goes to its AI provider, like the rest of the chat. Leave the switch off if your terminals show secrets. Turning it off stops agents at once, even in the middle of a turn.
+
+This works in the desktop app on this PC. We tested it with Claude, and with OpenCode using a test model. It has not been tried live with the other providers yet.
 
 ## Tools
 

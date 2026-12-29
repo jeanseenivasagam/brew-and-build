@@ -4,6 +4,14 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.18.0 (2026-12-29)
+
+### Added
+- **Agent right panel access (off by default).** A new switch in **Settings > Browser** lets agents see and arrange the right panel of their own thread: open a file at a line, the diff, a terminal, linked items, subagents, a side chat or a device, switch, close and reopen tabs, and maximize or restore the panel. They can also read the last lines of that thread's terminals. If you change the panel yourself, your choice wins and the agent has to look again first. Agents cannot type in a terminal, close a terminal or side chat, or use the Gemini App tab. Agents doing delegated work can look at the main thread's panel but not change it. Turning the switch off stops them at once, even in the middle of a turn.
+
+### Improved
+- **Fewer tokens with OpenCode 1.x.** OpenCode now starts with only the core app tools and loads the others when it needs them, instead of sending every tool description with each request.
+
 ## 1.17.0 (2026-12-28)
 
 ### Improved
