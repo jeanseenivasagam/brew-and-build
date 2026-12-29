@@ -111,7 +111,7 @@ Also included:
 - [Cross-Provider Orchestrator](docs/features.md#cross-provider-orchestrator): pair a Planner model with an Executor from any enabled provider, toggle it per thread in the model picker footer, and override either model per thread.
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
 - [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click. Each thread keeps its own Gemini chat, and switching between the last two is instant.
-- [Agent right panel access](docs/features.md#agent-right-panel-access): optional, off by default. Lets agents open files, diffs and other tabs beside the chat, and read terminal output.
+- [Agent right panel access](docs/features.md#agent-right-panel-access): optional, off by default. Lets agents open files, diffs and other tabs beside the chat, and read terminal output. A second switch lets them [read the last reply in the thread's linked Gemini chat](docs/features.md#let-agents-read-gemini-replies).
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 - [Skills](docs/features.md#skills): see every skill your agents can find, enable the opt-in Superpowers built-in pack, edit your own skills, and switch off or safely recycle the ones you do not need.
 - [Suggest next prompt fallback](docs/features.md#suggest-next-prompt-fallback): optional, off-by-default fallback using your configured Text generation model for providers without native prompt suggestions (such as Antigravity and DeepSeek ACP).

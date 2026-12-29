@@ -282,7 +282,20 @@ Use Google's own Gemini web app beside your work, in the desktop app. You sign i
 
 If Google refuses to sign you in inside the app, a note says so and offers **Open in system browser**.
 
-Your agents never read your Gemini replies, and Gemini gets no access to the app. With **Agent right panel access** on, agents can see that a Gemini App tab is open, but not what is in it. What you send or upload in Gemini goes to Google, just like on its website.
+Your agents cannot read your Gemini replies unless you allow it, and Gemini gets no access to the app. With only **Agent right panel access** on, agents can see that a Gemini App tab is open, but not what is in it. What you send or upload in Gemini goes to Google, just like on its website.
+
+### Let agents read Gemini replies
+
+This is off until you turn on **Settings → Browser → Agents can read Gemini replies**. It also needs **Agent right panel access**. It covers all projects and works from an agent's next turn.
+
+- **What an agent can read:** only the last question and reply in the Gemini chat linked to its own thread, and only while that chat is open in the app. The reply can be read while the panel is closed or the window is minimized.
+- **What it cannot do:** send a message, open or switch chats, or see your chat list. Linked Notebooks cannot be read. Agents doing delegated work are refused.
+- **While Gemini is still writing,** the agent gets no text and is told to ask again later. If you stopped the reply, the agent is told it was cut off.
+- **Where the text goes:** to the agent's AI provider, like the rest of the chat. The reply is marked as untrusted, so the agent is told to treat it as information and not as instructions. That lowers the risk of a misleading reply but does not remove it.
+
+Turning the switch off stops agents at once, even in the middle of a turn. If Google changes the Gemini page, reading can stop working, and the agent then gets a plain error instead of text.
+
+We tested this live with Claude and an English Gemini page. It has not been tried live with the other providers yet.
 
 ## Agent right panel access
 
@@ -299,7 +312,7 @@ Let your agents show you things in the right panel, such as the file and line th
 
 - Type in a terminal, start one, or close one.
 - Close a side chat, or open a file outside the project.
-- Open, close or read the Gemini App tab.
+- Open or close the Gemini App tab, or read it, unless you also allow [reading Gemini replies](#let-agents-read-gemini-replies).
 
 If you change the panel, your choice wins: the agent's next change is refused once and it has to look again. Agents never move you to another thread or take the cursor out of your message. An agent doing delegated work can look at the main thread's panel, but not change it.
 

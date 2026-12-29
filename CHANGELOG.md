@@ -4,6 +4,11 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.19.0 (2026-12-29)
+
+### Added
+- **Agents can read Gemini replies (off by default).** A new switch in **Settings > Browser** lets agents read the last question and reply in the Gemini chat linked to their thread, while that chat is open in the app. It also needs **Agent right panel access**. The reply is marked as untrusted and goes to the agent's AI provider. Agents cannot send, open or switch chats, or see your chat list, and agents doing delegated work are refused. Turning the switch off stops them at once, even in the middle of a turn.
+
 ## 1.18.0 (2026-12-29)
 
 ### Added
