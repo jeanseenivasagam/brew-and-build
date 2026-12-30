@@ -4,6 +4,10 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.20.0 (2026-12-30)
+
+- **Text Polish** (off by default). Select text in the composer and click the wand to fix spelling, grammar and wording. You see the result before it replaces anything, and `Ctrl+Z` brings your own words back. Turn it on and choose its model in **Settings > Threads**. Nothing is sent until you click, and only the selected text is sent. See [Text Polish](docs/features.md#text-polish).
+
 ## 1.19.0 (2026-12-29)
 
 ### Added
