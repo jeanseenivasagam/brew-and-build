@@ -4,6 +4,20 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.22.0 (2026-12-30)
+
+### Added
+- **See who did the work.** With the Cross-Provider Orchestrator on, each message shows one line: "Handed to" your Executor with its state and a button to open its thread, or "handled this itself" with the Planner's name.
+- **Auto or Always hand over.** Choose per thread in the model picker. **Always** sends every job that changes files or runs a build to the Executor.
+
+### Improved
+- **A clear handoff rule.** The Planner hands over jobs that change two or more files, or that need both edits and a test or build. Before, "larger job" was left to the model to judge.
+- **A short explanation at the switch** says which model does what.
+
+### Fixed
+- **The To-dos strip can appear with current Claude models.** Claude Code leaves out its to-do tools by default on newer models. Brew & Build now turns them on and asks for a list on longer jobs. The model still decides: in our tests Opus 5.6 kept a list and Sonnet 5.5 did not.
+- **The Planner shown is the one that runs.** It could name your default from Settings while the thread used another model.
+
 ## 1.21.0 (2026-12-30)
 
 ### Added

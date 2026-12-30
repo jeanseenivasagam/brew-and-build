@@ -114,7 +114,7 @@ When an agent keeps a to-do list, a line above the composer shows how many steps
 
 - **It goes away by itself** when the list is done and the turn ends. An unfinished list stays through your next message, so the agent can pick it up again.
 - **It uses no extra tokens.** It shows the list the agent already reports.
-- **Not every agent reports one.** Claude and Antigravity do. DeepSeek does not yet, so you will not see the strip there.
+- **Not every agent reports one.** Claude decides per job: in our tests Opus 5.6 kept a list and Sonnet 5.5 did not. Antigravity does too. DeepSeek does not yet, so you will not see the strip there.
 
 ### Quote a Thought
 
@@ -269,7 +269,10 @@ Pair a stronger **Orchestrator Model** (Planner) with a faster **Executor Model*
 - **Configure defaults** in **Settings → Providers → Orchestrator** (also reachable from Settings search, `Ctrl+K`, or **Configure** in the model picker footer). Pick any model and effort/thinking level (including `thought_level`, `reasoning_effort`, and `Extra High`) from any enabled provider, including ACP providers such as Antigravity and DeepSeek.
 - **Toggle per thread** in the model picker footer. Turning **Cross-Provider Orchestrator** on switches the thread to your Planner model, shows the active `Planner -> Executor` pair, and lets you override either model for that thread without changing your Settings defaults. Use **Reset** to return the thread to your defaults.
 - **Clean chat history.** Routing instructions are injected on the server side only, so your visible user messages stay clean and the Planner delegates work to your Executor in the same workspace via `delegate_task`.
-- **Clear limits.** The Planner does jobs of a few steps itself, hands larger ones over whole, reviews the result once and sends work back at most once. It is told not to start extra planners or reviewers unless you ask, even when a skill suggests it. These are instructions to a model, so it can still stray from them.
+- **See who did the work.** Each message sent with the Orchestrator on gets one line: "Handed to" your Executor with its state and an **Open thread** button, or "handled this itself" with the Planner's name. It reads what really happened, not what the model says.
+- **Auto or Always.** In **Auto**, the Planner hands over jobs that change two or more files, or that need both edits and a test or build. Questions, reviews and single-file edits stay with it. In **Always**, every job that changes files or runs a build goes to the Executor. If the Planner edits files without handing over in **Always**, the line says so; changes made through shell commands are not detected.
+- **The Planner shown is the one that runs.** If the thread's model differs from your chosen Planner, the footer offers a button to switch.
+- **Clear limits.** The Planner reviews the result once and sends work back at most once. It is told not to start extra planners or reviewers unless you ask, even when a skill suggests it. These are instructions to a model, so it can still stray from them.
 - **No silent fallbacks.** If a chosen Planner or Executor provider is signed out, disabled, missing, or unavailable, Settings and the model picker footer show a warning and sending is blocked until you sign in or pick another model.
 - **Separate from Antigravity Orchestrator.** Antigravity's own built-in **Orchestrator** row in the model list stays untouched and distinct.
 
