@@ -4,6 +4,17 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.20.1 (2026-12-30)
+
+### Improved
+- **Text Polish is faster.** The model program now starts when the wand appears, so a click no longer waits for it. That step sends no text and uses no tokens. Each request is also much smaller.
+- **Text Polish picks a fast model for you.** The model is now **Automatic**: Claude Sonnet at a low thinking level when Claude is signed in, or else the lightest model of another provider you use. A model you already chose in **Settings > Threads** stays as it is; reset it there to use Automatic.
+- **New Text Polish bar.** The result now floats just above the composer in one slim line. Longer texts mark the changed words. `Enter` replaces, `Esc` cancels.
+- **Code is never touched.** Code blocks, inline code, web links and Windows paths are not sent to the model, and are put back exactly as you wrote them.
+
+### Fixed
+- The Text Polish result no longer overlaps the edge of the composer.
+
 ## 1.20.0 (2026-12-30)
 
 ### Added
