@@ -4,6 +4,18 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.21.0 (2026-12-30)
+
+### Added
+- **To-dos strip above the composer.** When an agent keeps a to-do list, one line shows how far it is, for example "2 completed · 1 in progress · 2 pending". Click it to see every step. It remembers whether you left it open, and it goes away when the list is done. It reads data the app already has, so it uses no extra tokens. It needs an agent that reports a to-do list; DeepSeek does not report one yet.
+
+### Improved
+- **Clearer rules for the Cross-Provider Orchestrator.** The Planner is now told to hand over larger jobs whole with a short brief, do jobs of a few steps itself, review the result once and send work back at most once. These rules come before skills, so a skill should not start extra planners or reviewers unless you ask.
+- **Text Polish stays clear of the to-do list.** Its bar now opens above anything docked on the composer.
+
+### Fixed
+- **Agent access switches in Settings > Browser now reach open threads.** Turning on **Agents can read Gemini replies** or **Agent right panel access** did nothing in a thread whose agent session was already open. It now works from your next message. If the agent still has background work running, it works once that is finished.
+
 ## 1.20.1 (2026-12-30)
 
 ### Improved

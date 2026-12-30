@@ -16,6 +16,7 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Recover without AI](#recover-without-ai) | A fresh thread from local notes, even at 0% quota. | Thread menu |
 | [Send shortcuts](#sending-while-the-ai-works) | Queue, steer, or send and move on. | Settings → Keybindings |
 | [Text Polish](#text-polish) | Select text in the composer and clean it up. | Settings → Threads |
+| [To-dos strip](#to-dos-strip) | How far the agent is with its to-do list. | Above the composer |
 | [Auto-Guard](#auto-guard) | Pauses automated work past your limits. | Settings → Threads |
 | [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
 | [Cost by project](#cost-by-project) | Tokens and cost per project and thread. | Usage → Cost → Project |
@@ -106,6 +107,14 @@ Text Polish fixes the spelling, grammar and wording of a message before you send
 - **To close it,** press `Esc`, keep typing or clear the selection. That also cancels a request that is still running.
 - **The model is Automatic** until you choose one: Claude Sonnet at a low thinking level when Claude is signed in, or else the lightest model of another provider you use. To override it, choose a model and thinking level under **Text Polish model**, just below the switch.
 - **It asks the model to keep** your meaning, language and tone. It is still a model, so read the result before you replace.
+
+### To-dos strip
+
+When an agent keeps a to-do list, a line above the composer shows how many steps are completed, in progress and pending. Click it to see every step, and click again to close it. The app remembers which you chose.
+
+- **It goes away by itself** when the list is done and the turn ends. An unfinished list stays through your next message, so the agent can pick it up again.
+- **It uses no extra tokens.** It shows the list the agent already reports.
+- **Not every agent reports one.** Claude and Antigravity do. DeepSeek does not yet, so you will not see the strip there.
 
 ### Quote a Thought
 
@@ -260,6 +269,7 @@ Pair a stronger **Orchestrator Model** (Planner) with a faster **Executor Model*
 - **Configure defaults** in **Settings → Providers → Orchestrator** (also reachable from Settings search, `Ctrl+K`, or **Configure** in the model picker footer). Pick any model and effort/thinking level (including `thought_level`, `reasoning_effort`, and `Extra High`) from any enabled provider, including ACP providers such as Antigravity and DeepSeek.
 - **Toggle per thread** in the model picker footer. Turning **Cross-Provider Orchestrator** on switches the thread to your Planner model, shows the active `Planner -> Executor` pair, and lets you override either model for that thread without changing your Settings defaults. Use **Reset** to return the thread to your defaults.
 - **Clean chat history.** Routing instructions are injected on the server side only, so your visible user messages stay clean and the Planner delegates work to your Executor in the same workspace via `delegate_task`.
+- **Clear limits.** The Planner does jobs of a few steps itself, hands larger ones over whole, reviews the result once and sends work back at most once. It is told not to start extra planners or reviewers unless you ask, even when a skill suggests it. These are instructions to a model, so it can still stray from them.
 - **No silent fallbacks.** If a chosen Planner or Executor provider is signed out, disabled, missing, or unavailable, Settings and the model picker footer show a warning and sending is blocked until you sign in or pick another model.
 - **Separate from Antigravity Orchestrator.** Antigravity's own built-in **Orchestrator** row in the model list stays untouched and distinct.
 
@@ -303,7 +313,7 @@ Your agents cannot read your Gemini replies unless you allow it, and Gemini gets
 
 ### Let agents read Gemini replies
 
-This is off until you turn on **Settings → Browser → Agents can read Gemini replies**. It also needs **Agent right panel access**. It covers all projects and works from an agent's next turn.
+This is off until you turn on **Settings → Browser → Agents can read Gemini replies**. It also needs **Agent right panel access**. It covers all projects and works from your next message, also in a thread that is already open. If the agent still has background work running, it works once that is finished.
 
 - **What an agent can read:** only the last question and reply in the Gemini chat linked to its own thread, and only while that chat is open in the app. The reply can be read while the panel is closed or the window is minimized.
 - **What it cannot do:** send a message, open or switch chats, or see your chat list. Linked Notebooks cannot be read. Agents doing delegated work are refused.
@@ -316,7 +326,7 @@ We tested this live with Claude and an English Gemini page. It has not been trie
 
 ## Agent right panel access
 
-Let your agents show you things in the right panel, such as the file and line they are talking about. It is off until you turn on **Settings → Browser → Agent right panel access**. The switch covers all projects and works from an agent's next turn.
+Let your agents show you things in the right panel, such as the file and line they are talking about. It is off until you turn on **Settings → Browser → Agent right panel access**. The switch covers all projects and works from your next message, also in a thread that is already open. If the agent still has background work running, it works once that is finished.
 
 **What agents can do, in their own thread only**
 
