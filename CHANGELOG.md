@@ -4,6 +4,14 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.23.0 (2026-12-31)
+
+### Removed
+- **The Superpowers skill pack is gone.** The opt-in **Built-in packs** card in **Settings > Tools > Skills** is removed. It was off by default, so most people see no change. If you had turned it on, its skills no longer show, and the app deletes the copied files from its data folder the next time it starts. Your own skills and your other plugins are not touched. An Antigravity `skills.json` that the app wrote for the pack is tidied the next time the app writes it; one you edited yourself is left alone.
+
+### Notes
+- The To-dos strip and the Claude to-do tools from 1.22.0 are unchanged. The text Brew & Build adds for them is about 80 tokens.
+
 ## 1.22.0 (2026-12-30)
 
 ### Added

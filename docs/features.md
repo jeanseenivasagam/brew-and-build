@@ -4,7 +4,7 @@ What Brew & Build adds to the [T3 Code](https://github.com/pingdotgg/t3code) app
 
 ## All features in one place
 
-Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 16 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. The hub lists 16 of the 17 features below, each with its own icon, and each entry takes you to the feature or its setting. The To-dos strip is not in the hub yet. Entries that live in a thread's Thread menu open that menu for you.
 
 <!-- features:start -->
 | Feature | What it does | Where |
@@ -363,15 +363,6 @@ This works in the desktop app on this PC. We tested it with Claude, and with Ope
 - The switch turns a skill off for Claude, Codex and OpenCode, in every project. It covers every skill with that name.
 - **Always on** marks skills that cannot be switched off here, such as Antigravity skills and Claude plugin skills.
 - A skill you switch off can still show in the `$` picker, and a running thread may keep it until you start a new one.
-
-### Built-in skill packs
-
-At the top of **Settings → Tools → Skills**, **Built-in packs** offers an opt-in **Superpowers** pack from [obra/superpowers](https://github.com/obra/superpowers) (`v7.1.0`, MIT).
-
-- **Off by default (0 tokens when off).** Nothing is loaded or materialized until you turn the pack on.
-- **Markdown-only and non-invasive.** Includes no scripts or hooks, never writes to `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, or your personal provider configs, and stays read-only in the Skills list below (no **Edit** or **Move to Recycle Bin** actions).
-- **Two tiers.** Enabling the pack turns on 6 Core skills (`verification-before-completion`, `requesting-code-review`, `receiving-code-review`, `systematic-debugging`, `test-driven-development`, `writing-plans`). 4 optional higher-token skills (`brainstorming`, `executing-plans`, `diagnosing-superpowers`, `writing-skills`) stay off inside a collapsed section with explicit warnings.
-- **Provider support.** Supported on **Claude Code** and **Antigravity**. If you already maintain your own custom Antigravity `skills.json`, Brew & Build leaves it untouched instead of overwriting it. Not supported on **DeepSeek ACP** yet.
 
 ### Edit a skill
 
