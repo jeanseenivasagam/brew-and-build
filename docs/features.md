@@ -4,7 +4,7 @@ What Brew & Build adds to the [T3 Code](https://github.com/pingdotgg/t3code) app
 
 ## All features in one place
 
-Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 15 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
+Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+K` and type `Brew` or a feature's name. All 16 features are listed, each with its own icon, and each entry takes you to the feature or its setting. Entries that live in a thread's Thread menu open that menu for you.
 
 <!-- features:start -->
 | Feature | What it does | Where |
@@ -15,6 +15,7 @@ Click the mug beside **Brew & Build** at the top of the sidebar, or press `Ctrl+
 | [Cheat sheet](#thread-menu-and-quick-reference) | When to hand off, and what the keys do. | Info button on the telemetry bar |
 | [Recover without AI](#recover-without-ai) | A fresh thread from local notes, even at 0% quota. | Thread menu |
 | [Send shortcuts](#sending-while-the-ai-works) | Queue, steer, or send and move on. | Settings → Keybindings |
+| [Text Polish](#text-polish) | Select text in the composer and clean it up. | Settings → Threads |
 | [Auto-Guard](#auto-guard) | Pauses automated work past your limits. | Settings → Threads |
 | [Subscription quota](#subscription-quota) | How much of your plan limit is left. | Telemetry bar and Usage |
 | [Cost by project](#cost-by-project) | Tokens and cost per project and thread. | Usage → Cost → Project |
@@ -89,6 +90,21 @@ The notes are written on your PC from what is already stored, so no model is cal
 | `Ctrl+Enter` | The other of steer and queue | Sends and opens the next thread |
 
 A thread can look busy while no turn is running, for example while it waits on background tests. So that you are not moved by surprise, `Ctrl+Enter` sends and **stays** while background work is running, while a queue is on hold, and for two seconds after a turn ends. A note says when that happened (a dictated message stays without one). You can change or unassign these keys under **Settings → Keybindings**; the cheat sheet shows the keys you have.
+
+### Text Polish
+
+Text Polish fixes the spelling, grammar and wording of a message before you send it. It is off by default; turn on **Settings → Threads → Enable Text Polish**.
+
+1. Select some text in the composer, or press `Ctrl+A` for all of it.
+2. Click the wand button beside the selection.
+3. Read the polished text, then choose **Replace** or **Cancel**. After replacing, `Ctrl+Z` brings your own words back.
+
+<img src="images/text-polish.png" alt="Polished text above the composer with Cancel and Replace buttons, and the original text selected" width="640">
+
+- **Nothing is sent until you click the button.** Each click makes one model call with only the selected text, up to 20,000 characters. The rest of your draft and the thread stay out of it. File, skill and secret chips are left out too, and put back in the result.
+- **To close it,** press `Esc`, keep typing or clear the selection. That also cancels a request that is still running.
+- **Choose the model** and its thinking level under **Text Polish model**, just below the switch. Until you do, it follows your **Text generation model**. A fast model at a low level works best.
+- **It asks the model to keep** your meaning, language, code, commands, file paths and links as they are. It is still a model, so read the result before you replace.
 
 ### Quote a Thought
 

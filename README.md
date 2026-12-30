@@ -115,6 +115,7 @@ Also included:
 - [Tools](docs/features.md#tools): add MCP servers for your agents to use.
 - [Skills](docs/features.md#skills): see every skill your agents can find, enable the opt-in Superpowers built-in pack, edit your own skills, and switch off or safely recycle the ones you do not need.
 - [Suggest next prompt fallback](docs/features.md#suggest-next-prompt-fallback): optional, off-by-default fallback using your configured Text generation model for providers without native prompt suggestions (such as Antigravity and DeepSeek ACP).
+- [Text Polish](docs/features.md#text-polish): optional, off by default. Select text in the composer and click the wand to fix spelling, grammar and wording. You see the result before it replaces anything.
 - [Quote a Thought](docs/features.md#quote-a-thought): cite part of the AI's thinking in your message, or ask about it in a side chat.
 - [Side chats](docs/features.md#side-chats): ask something on the side, click an active thread row or its count pill to expand saved ones (newest created first), start one from `+ New side chat` or the thread right-click menu, rename them, and find them by title in sidebar search.
 - [Connect your phone](docs/features.md#connect-your-phone) over your own Wi-Fi or Tailscale.
