@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.23.2 (2026-12-31)
+
+### Improved
+- **Side chats open in the main pane from the sidebar.** Click a saved side chat under its thread, or press `Enter` on it, and it takes the main pane. The top bar shows **Project / Main thread / Side chat**, and clicking the main thread's name takes you back. `Ctrl`-click (`Cmd` on a Mac) or middle-click opens it in the right panel beside the main thread, as before. The same applies to side chats found through sidebar search.
+- **The open side chat is always visible.** Opening a side chat expands its thread's list in the sidebar, and only the side chat in the main pane is highlighted, even if another side chat has a tab open in the right panel.
+
+### Notes
+- Opening a side chat from the right panel's **Side chat** list or the `+` menu, from **New side chat**, or from a link in a message works as before. In **Settings**, **Open subagents and side chats in** still decides where those links go.
+
 ## 1.23.1 (2026-12-31)
 
 ### Improved

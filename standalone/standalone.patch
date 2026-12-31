@@ -15856,8 +15856,136 @@ index 32047c8803..0a8ef806c0 100644
 +    });
 +  });
 +});
+diff --git a/apps/web/src/components/Sidebar.sideChatMain.browser.test.tsx b/apps/web/src/components/Sidebar.sideChatMain.browser.test.tsx
+new file mode 100644
+index 0000000000..2518757ce2
+--- /dev/null
++++ b/apps/web/src/components/Sidebar.sideChatMain.browser.test.tsx
+@@ -0,0 +1,122 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
++import type * as Context from "effect/Context";
++import { expect, it, vi } from "vite-plus/test";
++import { page, userEvent } from "vite-plus/test/browser";
++
++// The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
++import "~/components/ChatView";
++import "~/index.css";
++import { setAppearanceMode, setTheme } from "../hooks/useTheme";
++import { resetSidebarSideChatExpandedCache } from "./sidebar/SidebarSideChats";
++import { SIDEBAR_EXPANDED_SIDE_CHATS_KEY } from "./sidebar/sidebarSideChats.logic";
++import {
++  ENVIRONMENT_ID,
++  installFakeEnvironment,
++  threadWithHistory,
++  type FakeDriver,
++} from "../../test/fakeEnvironment";
++import { openApp } from "../../test/openApp";
++
++// The socket is the only fake layer of the app.
++vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
++  const [actual, { fakeDriver }, Layer] = await Promise.all([
++    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++    import("../../test/fakeEnvironment"),
++    import("effect/Layer"),
++  ]);
++  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++});
++
++const breadcrumb = () => page.getByRole("navigation", { name: "Thread breadcrumb" });
++const sideRow = (title: string) =>
++  page.getByTestId("sidebar-side-chat-item").filter({ hasText: title });
++
++function threads() {
++  const parent = { ...threadWithHistory("parent", 1), title: "Integrate skill bookmarks" };
++  const sideA = {
++    ...threadWithHistory("side-a", 1),
++    title: "Evaluate mattpocock/skills",
++    sideChatOf: parent.id,
++  };
++  const sideB = { ...threadWithHistory("side-b", 1), title: "Other chat", sideChatOf: parent.id };
++  return { parent, sideA, sideB };
++}
++
++function resetExpanded() {
++  window.localStorage.removeItem(SIDEBAR_EXPANDED_SIDE_CHATS_KEY);
++  resetSidebarSideChatExpandedCache();
++}
++
++const open = (row: ReturnType<typeof sideRow>) => row.element().getAttribute("aria-current");
++
++it.each(["dark", "light"] as const)(
++  "opens a side chat in the main pane from the sidebar (%s)",
++  async (mode) => {
++    await page.viewport(1400, 900);
++    setTheme("draft-malt");
++    setAppearanceMode(mode);
++    resetExpanded();
++    const { parent, sideA, sideB } = threads();
++    using _environment = installFakeEnvironment([parent, sideA, sideB], { acceptCommands: true });
++    await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
++    await expect.element(page.getByText("Answer 0 for parent.")).toBeVisible();
++    await userEvent.click(page.getByTestId("sidebar-side-chat-pill"));
++    await userEvent.click(sideRow("Evaluate mattpocock/skills"));
++
++    await expect.element(page.getByText("Answer 0 for side-a.")).toBeVisible();
++    await expect.element(page.getByText("Answer 0 for parent.")).not.toBeInTheDocument();
++    await expect.element(page.getByTestId("side-thread-pane")).not.toBeInTheDocument();
++    await expect
++      .poll(() =>
++        breadcrumb()
++          .element()
++          .textContent?.replace(/[^\x20-\x7e]/g, ""),
++      )
++      .toMatch(/render\s*\/\s*Integrate skill bookmarks\s*\/\s*Evaluate mattpocock\/skills$/);
++    expect(open(sideRow("Evaluate mattpocock/skills"))).toBe("true");
++    expect(open(sideRow("Other chat"))).toBeNull();
++
++    await userEvent.click(
++      page.getByRole("button", { name: "Open parent thread: Integrate skill bookmarks" }),
++    );
++    await expect.element(page.getByText("Answer 0 for parent.")).toBeVisible();
++    await expect
++      .poll(() => breadcrumb().element().textContent)
++      .not.toContain("Evaluate mattpocock/skills");
++    resetExpanded();
++  },
++);
++
++it("opens beside the parent on a Ctrl-click, and the main route wins over a panel tab", async () => {
++  await page.viewport(1400, 900);
++  resetExpanded();
++  const { parent, sideA, sideB } = threads();
++  using _environment = installFakeEnvironment([parent, sideA, sideB], { acceptCommands: true });
++  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
++  await expect.element(page.getByText("Answer 0 for parent.")).toBeVisible();
++  await userEvent.click(page.getByTestId("sidebar-side-chat-pill"));
++
++  await sideRow("Other chat").click({ modifiers: ["Control"] });
++  await expect.element(page.getByTestId("side-thread-pane")).toBeVisible();
++  await expect.element(page.getByText("Answer 0 for side-b.")).toBeVisible();
++  await expect.element(page.getByText("Answer 0 for parent.")).toBeVisible();
++
++  // The panel tab stays while another side chat takes the main pane, and only the route's row is open.
++  await userEvent.click(sideRow("Evaluate mattpocock/skills"));
++  await expect.element(page.getByText("Answer 0 for side-a.")).toBeVisible();
++  expect(open(sideRow("Evaluate mattpocock/skills"))).toBe("true");
++  expect(open(sideRow("Other chat"))).toBeNull();
++  resetExpanded();
++});
++
++it("shows the parent's side chats when a side chat is opened directly", async () => {
++  await page.viewport(1400, 900);
++  resetExpanded();
++  const { parent, sideA, sideB } = threads();
++  using _environment = installFakeEnvironment([parent, sideA, sideB], { acceptCommands: true });
++  await using _app = await openApp(`/${ENVIRONMENT_ID}/${sideA.id}`);
++  await expect.element(page.getByText("Answer 0 for side-a.")).toBeVisible();
++  await expect.element(sideRow("Evaluate mattpocock/skills")).toBeVisible();
++  expect(open(sideRow("Evaluate mattpocock/skills"))).toBe("true");
++  resetExpanded();
++});
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 51e109708f..010b6e0618 100644
+index 51e109708f..e786a58a5f 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -3,7 +3,7 @@ import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
@@ -15869,7 +15997,7 @@ index 51e109708f..010b6e0618 100644
  import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
  import type { ContextMenuSource } from "@t3tools/contracts/ipc";
  import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
-@@ -114,7 +114,7 @@ import {
+@@ -114,11 +114,12 @@ import {
    threadTraversalDirectionFromCommand,
  } from "../keybindings";
  import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -15878,7 +16006,12 @@ index 51e109708f..010b6e0618 100644
  import { readLocalApi } from "../localApi";
  import { configuredHostedAppUrl } from "../hostedPairing";
  import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
-@@ -151,6 +151,13 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
+ import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
++import { expandSidebarSideChats, type SideChatOpenIntent } from "./sidebar/SidebarSideChats";
+ import {
+   pickableProjectGroups,
+   projectDisplayNamesByKey,
+@@ -151,6 +152,13 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
  import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
  import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
  import { readNewThreadProjectRef } from "../lib/newThreadProject";
@@ -15892,7 +16025,7 @@ index 51e109708f..010b6e0618 100644
  import { useClientSettings } from "../hooks/useSettings";
  import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
  import { useLocalStorage } from "../hooks/useLocalStorage";
-@@ -168,6 +175,7 @@ import {
+@@ -168,6 +176,7 @@ import {
    useServerConfigEnvironmentIds,
    useQuietThreadShells,
    readEnvironmentThreadGroupsEnabled,
@@ -15900,7 +16033,7 @@ index 51e109708f..010b6e0618 100644
  } from "../state/entities";
  import { usePagePanelRef } from "../state/pagePanel";
  import { environmentPresentations } from "../state/presentation";
-@@ -176,6 +184,7 @@ import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/pro
+@@ -176,6 +185,7 @@ import { environmentProjects, projectIconFallbacksByKeyAtom } from "../state/pro
  import { threadEnvironment } from "../state/threads";
  import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
  import { useThreadSearch } from "../state/queries";
@@ -15908,7 +16041,7 @@ index 51e109708f..010b6e0618 100644
  import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
  import {
    readEnvironmentScope,
-@@ -371,6 +380,58 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
+@@ -371,6 +381,58 @@ export const sidebarProviderEntriesAtom = Atom.make((get) => {
    return !changed && previous !== null ? previous : next;
  }).pipe(Atom.withLabel("sidebar-provider-entries"));
  
@@ -15967,7 +16100,7 @@ index 51e109708f..010b6e0618 100644
  // Most sidebar renders, such as each environment's reconnect, leave a row's props unchanged.
  const MemoSortableThreadRow = memo(SortableThreadRow);
  
-@@ -1063,6 +1124,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1063,6 +1125,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    const setThreadGroup = useOrchestrationCommand(threadEnvironment.setGroup, {
      reportFailure: false,
    });
@@ -15977,7 +16110,22 @@ index 51e109708f..010b6e0618 100644
    const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
      onError: (error) => {
        toastManager.add(
-@@ -1637,6 +1701,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1254,6 +1319,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+     routeThreadRef === null
+       ? null
+       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
++  const routeIsSideChat =
++    routeThreadRef !== null && readThreadShell(routeThreadRef)?.lineage.sideChat === true;
++  // A side chat on the main route shows under its parent, so the open row is never hidden. Only a
++  // new route expands it; collapsing it by hand sticks.
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the sidebar's persisted expanded list, which lives outside React
++  useEffect(() => {
++    if (routeIsSideChat && routeRowThreadKey !== null) expandSidebarSideChats(routeRowThreadKey);
++  }, [routeIsSideChat, routeRowThreadKey]);
+   // The open draft's first send names its thread in place; a finalized draft reached by
+   // navigation resolves through its redirect instead, and still reveals.
+   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
+@@ -1637,6 +1710,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
        titleLimit: 50,
      },
    );
@@ -15993,7 +16141,7 @@ index 51e109708f..010b6e0618 100644
    // Only rows listed for their messages show one, and open find on it.
    const threadSearchMatchByKey = new Map(
      threadContentResults.flatMap((thread) => {
-@@ -1650,9 +1723,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1650,9 +1732,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
    );
    const searchResultKeys = showRecentSearches
      ? recentSearches
@@ -16004,13 +16152,17 @@ index 51e109708f..010b6e0618 100644
  
    // Reads the highlight without following it, so a move does not render the sidebar.
    const missingSearchHighlightKey = useStore(searchHighlight, ({ key }) =>
-@@ -1778,6 +1849,69 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1778,6 +1858,73 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
      changeThreadSearch("");
    };
 +  const openSidebarSideChat = useStableCallback(
-+    (parentRef: ScopedThreadRef, sideChatId: ThreadId) => {
++    (parentRef: ScopedThreadRef, sideChatId: ThreadId, intent: SideChatOpenIntent = "primary") => {
 +      const sideChatRef = scopeThreadRef(parentRef.environmentId, sideChatId);
++      if (intent === "primary") {
++        void navigateToThread(sideChatRef);
++        return;
++      }
 +      const shell = readThreadShell(sideChatRef) ?? {
 +        lineage: {
 +          sideChat: true as const,
@@ -16074,7 +16226,7 @@ index 51e109708f..010b6e0618 100644
    const selectThreadSearchResult = useStableCallback((thread: EnvironmentThreadShell) => {
      useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
      const ref = scopeThreadRef(thread.environmentId, thread.id);
-@@ -1789,6 +1923,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1789,6 +1936,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      navigateToThread(ref);
      if (match) openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, query));
    });
@@ -16090,7 +16242,7 @@ index 51e109708f..010b6e0618 100644
    const handleThreadSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
      if (event.nativeEvent.isComposing || event.keyCode === 229) return;
      if (event.key === "Escape" && !showThreadList) {
-@@ -1818,8 +1961,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1818,8 +1974,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          changeThreadSearch(recentSearches[activeIndex]!);
          return;
        }
@@ -16103,7 +16255,7 @@ index 51e109708f..010b6e0618 100644
      }
    };
  
-@@ -1830,6 +1975,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -1830,6 +1988,32 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
      setRenamingTitle(title);
      renamingOriginalTitleRef.current = title;
    });
@@ -16136,7 +16288,7 @@ index 51e109708f..010b6e0618 100644
    const cancelThreadRename = () => setRenamingThreadRef(null);
    const commitThreadRename = (threadRef: ScopedThreadRef, title: string) => {
      const originalTitle = renamingOriginalTitleRef.current;
-@@ -3424,6 +3595,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3424,6 +3608,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          );
          // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
          const wasPoppedOut = isThreadPoppedOut(threadRef);
@@ -16155,7 +16307,7 @@ index 51e109708f..010b6e0618 100644
          const clicked = await settlePromise(() =>
            api.contextMenu.show(
              buildSidebarThreadMenuItems(
-@@ -3453,6 +3636,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3453,6 +3649,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                    readCanMoveThreads(threadRef.environmentId),
                  canTurnIntoProject: canTurnThreadIntoProject(threadRef),
                  canRename: !fromSearch,
@@ -16163,7 +16315,7 @@ index 51e109708f..010b6e0618 100644
                  // With Labs off, an open window still offers its way back.
                  canPopout: threadPopoutsSupported && (threadPopoutWindowsEnabled || wasPoppedOut),
                  isPoppedOut: wasPoppedOut,
-@@ -3502,6 +3686,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3502,6 +3699,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
            case "ungroup":
              void setThreadGroups(ungrouped([thread]));
              return;
@@ -16173,7 +16325,7 @@ index 51e109708f..010b6e0618 100644
            case "popout":
              if (wasPoppedOut) closeThreadPopout(threadRef);
              else popOutThread(threadRef, messages);
-@@ -3912,7 +4099,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3912,7 +4112,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
              </>
            ) : null}
            {isSearchingThreads ? (
@@ -16182,7 +16334,7 @@ index 51e109708f..010b6e0618 100644
                <DndContext
                  sensors={dndSensors}
                  autoScroll={false}
-@@ -3923,6 +4110,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3923,6 +4123,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                  <SidebarThreadSearchResults
                    listRef={searchResultsListRef}
                    results={threadSearchResults}
@@ -16190,7 +16342,7 @@ index 51e109708f..010b6e0618 100644
                    resultKeys={searchResultKeys}
                    highlight={searchHighlight}
                    lostHighlightKey={lostSearchHighlightKey}
-@@ -3939,6 +4127,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -3939,6 +4140,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                    searchMatchQuery={threadSearch.query}
                    onHighlight={highlightHoveredSearchResult}
                    onSelect={selectThreadSearchResult}
@@ -16198,7 +16350,7 @@ index 51e109708f..010b6e0618 100644
                    onContextMenu={handleSearchResultContextMenu}
                    onFileDropThreads={handleFileDrop}
                  />
-@@ -4079,6 +4268,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4079,6 +4281,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            : isCard
                              ? "card"
                              : "slim";
@@ -16211,7 +16363,7 @@ index 51e109708f..010b6e0618 100644
                        return (
                          <MemoSortableThreadRow
                            key={threadKey}
-@@ -4173,8 +4368,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4173,8 +4381,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            onCommitRename={commitThreadRename}
                            onCancelRename={cancelThreadRename}
                            isRenaming={renamingThreadKey === threadKey}
@@ -16227,7 +16379,7 @@ index 51e109708f..010b6e0618 100644
                            onSettle={attemptSettleStable}
                            onActionSweepStart={startActionSweep}
                            onUnsettle={attemptUnsettle}
-@@ -4183,6 +4384,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+@@ -4183,6 +4397,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                            onUnpin={attemptUnpin}
                            onAcknowledgeWoke={acknowledgeWoke}
                            onFileDropThreads={handleFileDrop}
@@ -32032,10 +32184,10 @@ index f5f7e42d48..c46c230599 100644
      </ul>
 diff --git a/apps/web/src/components/sidebar/SidebarSideChats.browser.test.tsx b/apps/web/src/components/sidebar/SidebarSideChats.browser.test.tsx
 new file mode 100644
-index 0000000000..1674ffc10b
+index 0000000000..2091518834
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarSideChats.browser.test.tsx
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,332 @@
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import type { ContextMenuSource } from "@t3tools/contracts/ipc";
@@ -32217,7 +32369,11 @@ index 0000000000..1674ffc10b
 +    expect(items[1]?.getAttribute("aria-current")).toBe("true");
 +
 +    await screen.getByRole("button", { name: /Side chat 3/ }).click();
-+    expect(onOpenSideChat).toHaveBeenCalledExactlyOnceWith(PARENT_REF, entries[2]!.threadId);
++    expect(onOpenSideChat).toHaveBeenCalledExactlyOnceWith(
++      PARENT_REF,
++      entries[2]!.threadId,
++      "primary",
++    );
 +
 +    // Keyboard tree navigation from parent thread down into nested side chat and Enter to open.
 +    const parentRow = screen.container.querySelector<HTMLElement>(
@@ -32225,7 +32381,7 @@ index 0000000000..1674ffc10b
 +    )!;
 +    parentRow.focus();
 +    await userEvent.keyboard("{ArrowDown}{Enter}");
-+    expect(onOpenSideChat).toHaveBeenLastCalledWith(PARENT_REF, entries[0]!.threadId);
++    expect(onOpenSideChat).toHaveBeenLastCalledWith(PARENT_REF, entries[0]!.threadId, "primary");
 +  });
 +
 +  it("renames a side chat inline from its context menu and supports Escape cancel", async () => {
@@ -32338,15 +32494,38 @@ index 0000000000..1674ffc10b
 +    await userEvent.keyboard("{ArrowDown}{Enter}");
 +    expect(onNewSideChat).toHaveBeenCalledTimes(2);
 +    await userEvent.keyboard("{ArrowDown}{Enter}");
-+    expect(onOpenSideChat).toHaveBeenCalledExactlyOnceWith(PARENT_REF, entries[0]!.threadId);
++    expect(onOpenSideChat).toHaveBeenCalledExactlyOnceWith(
++      PARENT_REF,
++      entries[0]!.threadId,
++      "primary",
++    );
++  });
++
++  it("opens beside the parent on a Ctrl-click or a middle click", async () => {
++    using _cleanup = cleanupSideChatTestState();
++    const entries = makeEntries(2);
++    const onOpenSideChat = vi.fn();
++    toggleSidebarSideChatExpanded(PARENT_KEY);
++
++    await using screen = await render(
++      <Harness entries={entries} onOpenSideChat={onOpenSideChat} />,
++    );
++    const item = screen.getByRole("button", { name: /Side chat 2/ });
++
++    await item.click({ modifiers: ["Control"] });
++    expect(onOpenSideChat).toHaveBeenLastCalledWith(PARENT_REF, entries[1]!.threadId, "alternate");
++
++    await item.click({ button: "middle" });
++    expect(onOpenSideChat).toHaveBeenLastCalledWith(PARENT_REF, entries[1]!.threadId, "alternate");
++    expect(onOpenSideChat).toHaveBeenCalledTimes(2);
 +  });
 +});
 diff --git a/apps/web/src/components/sidebar/SidebarSideChats.tsx b/apps/web/src/components/sidebar/SidebarSideChats.tsx
 new file mode 100644
-index 0000000000..1bd97c545d
+index 0000000000..debdafbe99
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/SidebarSideChats.tsx
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,511 @@
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 +import type { ContextMenuSource } from "@t3tools/contracts/ipc";
@@ -32367,10 +32546,15 @@ index 0000000000..1bd97c545d
 +import { getLocalStorageItem, setLocalStorageItem } from "../../hooks/useLocalStorage";
 +import { useNowMinute } from "../../hooks/useNowMinute";
 +import { cn } from "~/lib/utils";
++import { isMacPlatform } from "../../lib/utils";
 +import { useRightPanelStore } from "../../rightPanelStore";
 +import { readEnvironmentScope } from "../../state/session";
 +import { textDirection } from "~/textDirection";
 +import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
++import {
++  type SideThreadOpenIntent,
++  sideThreadOpenIntentOf,
++} from "@t3tools/client-runtime/side-thread";
 +import type { SideChatListEntry } from "../chat/sideChatList.logic";
 +import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 +import {
@@ -32379,6 +32563,9 @@ index 0000000000..1bd97c545d
 +  sliceVisibleSideChats,
 +  toggleExpandedSideChatKey,
 +} from "./sidebarSideChats.logic";
++
++/** A plain click or Enter opens a side chat on the main screen; the modifier or a middle click, beside its parent. */
++export type SideChatOpenIntent = Extract<SideThreadOpenIntent, "primary" | "alternate">;
 +
 +const ExpandedKeysSchema = Schema.Array(Schema.String);
 +const EMPTY_KEYS: ReadonlyArray<string> = [];
@@ -32426,6 +32613,11 @@ index 0000000000..1bd97c545d
 +  for (const listener of expandedListeners) listener();
 +}
 +
++/** Shows a thread's saved side chats, leaving them as they are when already shown. */
++export function expandSidebarSideChats(threadKey: string): void {
++  if (!readExpandedKeys().includes(threadKey)) toggleSidebarSideChatExpanded(threadKey);
++}
++
 +export function resetSidebarSideChatExpandedCache(): void {
 +  cachedExpandedKeys = null;
 +}
@@ -32448,9 +32640,7 @@ index 0000000000..1bd97c545d
 +    Date.parse(`${nowMinute}:00.000Z`),
 +  );
 +  if (label === null) return null;
-+  return (
-+    <span className="shrink-0 text-2xs text-secondary-label tabular-nums">{label}</span>
-+  );
++  return <span className="shrink-0 text-2xs text-secondary-label tabular-nums">{label}</span>;
 +}
 +
 +/** Compact pill showing how many saved side chats a thread has, toggling the nested list. */
@@ -32560,7 +32750,11 @@ index 0000000000..1bd97c545d
 +  readonly openSideChatRouteId: ThreadId | null;
 +  readonly sideChats: ReadonlyArray<SideChatListEntry>;
 +  readonly indent?: "default" | "folder" | "outline";
-+  readonly onOpenSideChat: (parentRef: ScopedThreadRef, sideChatId: ThreadId) => void;
++  readonly onOpenSideChat: (
++    parentRef: ScopedThreadRef,
++    sideChatId: ThreadId,
++    intent: SideChatOpenIntent,
++  ) => void;
 +  readonly onNewSideChat?: ((parentRef: ScopedThreadRef) => void) | undefined;
 +  readonly renamingSideChatId?: ThreadId | null | undefined;
 +  readonly renamingTitle?: string | undefined;
@@ -32673,7 +32867,22 @@ index 0000000000..1bd97c545d
 +            data-testid="sidebar-side-chat-item"
 +            data-open={isOpen ? "true" : undefined}
 +            aria-current={isOpen ? "true" : undefined}
-+            onClick={() => props.onOpenSideChat(parentRef, sideChat.threadId)}
++            onClick={(event) =>
++              props.onOpenSideChat(
++                parentRef,
++                sideChat.threadId,
++                sideThreadOpenIntentOf(event, isMacPlatform(navigator.platform)),
++              )
++            }
++            // Middle button: keeps the browser's autoscroll from starting under the click.
++            onMouseDown={(event) => {
++              if (event.button === 1) event.preventDefault();
++            }}
++            onAuxClick={(event) => {
++              if (event.button !== 1) return;
++              event.preventDefault();
++              props.onOpenSideChat(parentRef, sideChat.threadId, "alternate");
++            }}
 +            onDoubleClick={(event) => {
 +              if (
 +                !props.onStartRename ||
@@ -32785,7 +32994,11 @@ index 0000000000..1bd97c545d
 +        return (
 +          <button
 +            key={sideChat.threadId}
-+            ref={isHighlighted && props.scrollActiveResult ? scrollHighlightedOptionIntoView : undefined}
++            ref={
++              isHighlighted && props.scrollActiveResult
++                ? scrollHighlightedOptionIntoView
++                : undefined
++            }
 +            id={props.resultIdFor(entryIndex)}
 +            type="button"
 +            role="option"
@@ -32825,7 +33038,7 @@ index 0000000000..1bd97c545d
 +  );
 +}
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index b7ea208d2b..c66e102cb1 100644
+index b7ea208d2b..ab7cf0b01e 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 @@ -33,7 +33,7 @@ import {
@@ -32837,12 +33050,13 @@ index b7ea208d2b..c66e102cb1 100644
  import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
  import type { ContextMenuSource } from "@t3tools/contracts/ipc";
  import type { ProjectIconColor } from "@t3tools/contracts/project";
-@@ -171,6 +171,17 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+@@ -171,6 +171,18 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
  import { useOwnerWindow } from "~/lib/ownerWindow";
  import { visibleClock } from "~/lib/visibleClock";
  import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 +import { NO_SIDE_CHATS, sideChatListAtom } from "../chat/sideChatList";
 +import {
++  type SideChatOpenIntent,
 +  SidebarSideChatList,
 +  SidebarSideChatPill,
 +  toggleSidebarSideChatExpanded,
@@ -32855,7 +33069,7 @@ index b7ea208d2b..c66e102cb1 100644
  import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
  
  // The fields thread rows show. Provider status pushes refresh `checkedAt`,
-@@ -303,15 +314,14 @@ export function SidebarProviderStack(props: {
+@@ -303,15 +315,14 @@ export function SidebarProviderStack(props: {
          return (
            <ProviderInstanceIcon
              key={instanceId}
@@ -32874,11 +33088,13 @@ index b7ea208d2b..c66e102cb1 100644
            />
          );
        })}
-@@ -952,6 +962,18 @@ type SidebarThreadRowProps = {
+@@ -952,6 +963,20 @@ type SidebarThreadRowProps = {
    onUnpin: (threadRef: ScopedThreadRef) => void;
    onAcknowledgeWoke: (threadRef: ScopedThreadRef, visitedAt: string) => void;
    onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
-+  onOpenSideChat?: ((parentRef: ScopedThreadRef, sideChatId: ThreadId) => void) | undefined;
++  onOpenSideChat?:
++    | ((parentRef: ScopedThreadRef, sideChatId: ThreadId, intent: SideChatOpenIntent) => void)
++    | undefined;
 +  onNewSideChat?: ((parentRef: ScopedThreadRef) => void) | undefined;
 +  openSideChatRouteId?: ThreadId | null | undefined;
 +  renamingSideChatId?: ThreadId | null | undefined;
@@ -32893,7 +33109,7 @@ index b7ea208d2b..c66e102cb1 100644
    /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
    preview?: boolean | undefined;
  };
-@@ -1084,6 +1106,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1084,6 +1109,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
    const terminalProcessCount = runningTerminalIds.length;
    const hasUnsentDraft = useThreadHasUnsentDraft(props.isRouteThread ? null : threadRef);
@@ -32912,7 +33128,7 @@ index b7ea208d2b..c66e102cb1 100644
    const handleDiscardDraftClick = (event: ReactMouseEvent) => {
      event.preventDefault();
      event.stopPropagation();
-@@ -1183,7 +1217,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1183,7 +1220,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    // A preview's sample thread does not exist on the server, so hovering it fetches nothing.
    const intentPrefetch = props.preview ? NO_INTENT_PREFETCH : threadPrefetch;
    const handleClick = (event: ReactMouseEvent) => {
@@ -32932,19 +33148,18 @@ index b7ea208d2b..c66e102cb1 100644
    };
    const wokeAt = isWoke ? props.wokeAt : null;
    const handleDismissWoke = wokeAt === null ? null : () => onAcknowledgeWoke(threadRef, wokeAt);
-@@ -1844,7 +1890,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1844,7 +1893,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          },
    );
    const middleFolds = resolvedLines.middle === null;
 -  const bottomFolds = resolvedLines.bottom === null;
 +  const pillOnBottomLine =
-+    hasSideChats &&
-+    (variant === "card" || variant === "folder-multiline" || variant === "outline");
++    hasSideChats && (variant === "card" || variant === "folder-multiline" || variant === "outline");
 +  const bottomFolds = resolvedLines.bottom === null && !pillOnBottomLine;
    const tokensFor = (line: "top" | "middle" | "bottom") => resolvedLines[line] ?? [];
    // A time that ends the top line sits in the status slot, where hover swaps it for row controls.
    // Read from the layout: agents folded in from another line join after it.
-@@ -1855,6 +1904,39 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1855,6 +1906,39 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    const topTokens = tokensFor("top").filter((token) => token !== slotTime);
    // The pin sits after a leading project icon, where it sat before the line could be arranged.
    const leadingTopTokens = topTokens[0]?.id === "projectIcon" ? 1 : 0;
@@ -32984,7 +33199,7 @@ index b7ea208d2b..c66e102cb1 100644
    const metaLine = bottomFolds ? null : (
      <div
        className={cn(
-@@ -1867,7 +1949,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1867,7 +1951,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            (titleWraps ? (titleGrows ? "min-h-5 items-start" : "h-10 items-start") : "h-5"),
        )}
      >
@@ -32993,7 +33208,7 @@ index b7ea208d2b..c66e102cb1 100644
      </div>
    );
    const titleLineItems = renderLine("middle", tokensFor("middle"));
-@@ -1875,12 +1957,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -1875,12 +1959,29 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
    // A growing title is hinted at one line: a card that has not painted yet can be one line short.
    // Summed in px at the 16px default, then set in rem so the card grows with the interface font
    // size like its contents do.
@@ -33025,7 +33240,7 @@ index b7ea208d2b..c66e102cb1 100644
    const shows = (id: SidebarRowItemId) => !props.layout.hidden.some((token) => token.id === id);
  
    if (variant !== "card") {
-@@ -2021,6 +2120,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2021,6 +2122,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
              {hostPressureIcon}
              {multiline || !shows("terminals") ? null : terminalStatusIcon}
              {multiline || !shows("issues") ? null : issueBadge}
@@ -33033,7 +33248,7 @@ index b7ea208d2b..c66e102cb1 100644
              {isRegeneratingTitle ? (
                <span role="status" className="sr-only">
                  <T>Regenerating title</T>
-@@ -2170,6 +2270,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2170,6 +2272,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            </div>
            {multiline ? metaLine : null}
          </ThreadHoverCardTrigger>
@@ -33061,7 +33276,7 @@ index b7ea208d2b..c66e102cb1 100644
        </li>
      );
    }
-@@ -2187,7 +2308,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2187,7 +2310,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
          sortable?.isDragging && "relative z-20",
          props.dragInGroup && "ps-5",
        )}
@@ -33070,7 +33285,7 @@ index b7ea208d2b..c66e102cb1 100644
      >
        <ThreadHoverCardTrigger
          card={detailsTooltip}
-@@ -2360,6 +2481,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
+@@ -2360,6 +2483,27 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
            {metaLine}
          </div>
        </ThreadHoverCardTrigger>
@@ -33396,10 +33611,10 @@ index e34f0942a2..4febfc3a64 100644
                    <span className="pointer-events-none relative grid size-8 shrink-0 place-items-center pb-0.75 text-brew">
 diff --git a/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts b/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts
 new file mode 100644
-index 0000000000..6ff1b056d3
+index 0000000000..b616e2f58c
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/sidebarSideChats.logic.test.ts
-@@ -0,0 +1,369 @@
+@@ -0,0 +1,380 @@
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 +import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 +import { describe, expect, it } from "vite-plus/test";
@@ -33527,6 +33742,17 @@ index 0000000000..6ff1b056d3
 +        sideChatId,
 +      }),
 +    ).toBe(true);
++
++    // A side chat on the route is the only open one; the panel's tab for a sibling does not count.
++    expect(
++      isSideChatOpenInSidebar({
++        parentActive: true,
++        openSideChatRouteId: sideChatId,
++        panelIsOpen: true,
++        panelActiveSurfaceId: "thread:sc-2",
++        sideChatId: "sc-2" as ThreadId,
++      }),
++    ).toBe(false);
 +  });
 +
 +  it("nests matching side chats under their parent even when the parent title does not match", () => {
@@ -33771,10 +33997,10 @@ index 0000000000..6ff1b056d3
 +});
 diff --git a/apps/web/src/components/sidebar/sidebarSideChats.logic.ts b/apps/web/src/components/sidebar/sidebarSideChats.logic.ts
 new file mode 100644
-index 0000000000..bf949f6c0b
+index 0000000000..dd37a22be3
 --- /dev/null
 +++ b/apps/web/src/components/sidebar/sidebarSideChats.logic.ts
-@@ -0,0 +1,272 @@
+@@ -0,0 +1,274 @@
 +import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 +import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 +import { threadTitleMatchesQuery } from "@t3tools/client-runtime/state/thread-search";
@@ -33823,7 +34049,8 @@ index 0000000000..bf949f6c0b
 +
 +/**
 + * Whether `sideChatId` is the side chat currently open for its parent thread, either directly on
-+ * the route or as the active tab in the parent's open right panel.
++ * the route or, when no side chat is on the route, as the active tab in the parent's open right
++ * panel.
 + */
 +export function isSideChatOpenInSidebar(input: {
 +  readonly parentActive: boolean;
@@ -33832,7 +34059,8 @@ index 0000000000..bf949f6c0b
 +  readonly panelActiveSurfaceId: string | null;
 +  readonly sideChatId: ThreadId;
 +}): boolean {
-+  if (input.openSideChatRouteId === input.sideChatId) return true;
++  // A side chat on the main route is the one open; a panel tab of its parent does not also count.
++  if (input.openSideChatRouteId !== null) return input.openSideChatRouteId === input.sideChatId;
 +  if (!input.parentActive || !input.panelIsOpen) return false;
 +  return input.panelActiveSurfaceId === `thread:${input.sideChatId}`;
 +}
