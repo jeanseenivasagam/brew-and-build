@@ -4,6 +4,17 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.23.3 (2026-12-31)
+
+### Improved
+- **Text Polish moves into the right-click menu.** Select text in the composer (or press `Ctrl+A`), right-click it and choose **Polish**, which sits above **Cut**. The floating Polish button no longer appears on selection in the desktop app. The menu item shows only when **Enable Text Polish** is on and some text is selected, and **Cut**, **Copy**, **Paste** and **Select All** work as before.
+- **A clear progress bar.** After you choose **Polish**, the bar above the composer shows **Polishing...** with a **Cancel** button, then the result with **Replace**. `Enter` replaces, `Esc` cancels and `Ctrl+Z` undoes, as before.
+- **Nothing starts until you open the menu.** The quick-start of the model program now happens when the right-click menu opens, not when you select text, so selecting text to copy it no longer starts a background program.
+- **Settings text updated.** **Enable Text Polish** now tells you to right-click selected text, and searching Settings for "right-click" or "context menu" finds it.
+
+### Notes
+- In a web browser there is no native menu, so the Polish button still appears beside the selection there.
+
 ## 1.23.2 (2026-12-31)
 
 ### Improved

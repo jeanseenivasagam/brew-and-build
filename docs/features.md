@@ -97,13 +97,14 @@ A thread can look busy while no turn is running, for example while it waits on b
 Text Polish fixes the spelling, grammar and wording of a message before you send it. It is off by default; turn on **Settings → Threads → Enable Text Polish**.
 
 1. Select some text in the composer, or press `Ctrl+A` for all of it.
-2. Click the wand button beside the selection.
+2. Right-click the selected text and choose **Polish**, above **Cut**. In a web browser there is no native menu, so a **Polish** button appears beside the selection instead.
 3. Read the polished text in the bar above the composer. In longer texts the changed words are marked. Press `Enter` to replace, or `Esc` to cancel. After replacing, `Ctrl+Z` brings your own words back.
 
 <img src="images/text-polish.png" alt="Polished text in a slim bar floating above the composer with Cancel and Replace buttons, and the original text selected" width="640">
 
-- **Your text is sent only when you click the button.** Each click makes one model call with only the selected text, up to 20,000 characters. The rest of your draft and the thread stay out of it. When the wand appears, the app starts the model program in the background so the click is faster. That step sends no text and uses no tokens, and the program closes after 45 seconds without a click.
+- **Your text is sent only when you choose Polish.** Each time makes one model call with only the selected text, up to 20,000 characters. The rest of your draft and the thread stay out of it. When you open the right-click menu on a selection, the app starts the model program in the background so the click is faster. That step sends no text and uses no tokens, and the program closes after 45 seconds without a click. Selecting text alone starts nothing.
 - **Code stays exactly as you wrote it.** Code blocks, inline code, web links, Windows paths, and file, skill and secret chips are not sent to the model. They are put back unchanged in the result.
+- **While it works,** the bar above the composer shows **Polishing...** with a **Cancel** button.
 - **To close it,** press `Esc`, keep typing or clear the selection. That also cancels a request that is still running.
 - **The model is Automatic** until you choose one: Claude Sonnet at a low thinking level when Claude is signed in, or else the lightest model of another provider you use. To override it, choose a model and thinking level under **Text Polish model**, just below the switch.
 - **It asks the model to keep** your meaning, language and tone. It is still a model, so read the result before you replace.

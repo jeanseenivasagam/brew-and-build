@@ -4278,11 +4278,22 @@ index 9552fae096..de94e14f28 100644
        });
      }
 diff --git a/apps/desktop/src/window/DesktopWindow.test.ts b/apps/desktop/src/window/DesktopWindow.test.ts
-index c0dec8a904..22add7ce8c 100644
+index c0dec8a904..d1012267d7 100644
 --- a/apps/desktop/src/window/DesktopWindow.test.ts
 +++ b/apps/desktop/src/window/DesktopWindow.test.ts
-@@ -93,7 +93,7 @@ function makeFakeBrowserWindow() {
+@@ -1,6 +1,7 @@
+ import * as NodeServices from "@effect/platform-node/NodeServices";
+ import { assert, describe, it } from "@effect/vitest";
+ import { DesktopSnapShotId } from "@t3tools/contracts/ipc";
++import * as Deferred from "effect/Deferred";
+ import * as Effect from "effect/Effect";
+ import * as Exit from "effect/Exit";
+ import * as Layer from "effect/Layer";
+@@ -91,9 +92,10 @@ function makeFakeBrowserWindow() {
+       },
+     },
      copyImageAt: vi.fn(),
++    executeJavaScript: vi.fn<(code: string) => Promise<unknown>>(async () => false),
      focus: vi.fn(),
      isDestroyed: vi.fn(() => false),
 -    getURL: vi.fn(() => "t3code-dev://app/"),
@@ -4290,7 +4301,15 @@ index c0dec8a904..22add7ce8c 100644
      getZoomLevel: vi.fn(() => zoomLevel),
      getZoomFactor: vi.fn(() => 1.2 ** zoomLevel),
      setZoomLevel: vi.fn((level: number) => {
-@@ -399,6 +399,7 @@ function layerTest(input: {
+@@ -180,6 +182,7 @@ function makeFakeBrowserWindow() {
+     navigationHistory: webContents.navigationHistory,
+     setIgnoreMenuShortcuts: webContents.setIgnoreMenuShortcuts,
+     send: webContents.send,
++    executeJavaScript: webContents.executeJavaScript,
+     setZoomLevel: webContents.setZoomLevel,
+     setWindowButtonPosition: window.setWindowButtonPosition,
+     setBackgroundThrottling: webContents.setBackgroundThrottling,
+@@ -399,6 +402,7 @@ function layerTest(input: {
            getBrowserSession: () => Effect.succeed({} as Electron.Session),
            setMainWindow: input.setPreviewMainWindow ?? (() => Effect.void),
            prepareWebview: () => Effect.void,
@@ -4298,7 +4317,7 @@ index c0dec8a904..22add7ce8c 100644
            isBrowserPartition: (partition) => partition.startsWith("persist:t3code-preview-"),
            getBrowserPartition: () => Effect.succeed("persist:t3code-preview-test"),
            reapplyZoom: () =>
-@@ -434,7 +435,7 @@ describe("DesktopWindow", () => {
+@@ -434,7 +438,7 @@ describe("DesktopWindow", () => {
    });
  
    it("rejects renderer navigations whose origin only serializes as null", () => {
@@ -4307,7 +4326,7 @@ index c0dec8a904..22add7ce8c 100644
        assert.isTrue(
          DesktopWindow.isSameOriginRendererNavigation({
            applicationUrl,
-@@ -444,21 +445,21 @@ describe("DesktopWindow", () => {
+@@ -444,21 +448,21 @@ describe("DesktopWindow", () => {
        );
      }
      for (const navigationUrl of [
@@ -4336,7 +4355,7 @@ index c0dec8a904..22add7ce8c 100644
            navigationUrl,
          }),
          navigationUrl,
-@@ -679,11 +680,11 @@ describe("DesktopWindow", () => {
+@@ -679,15 +683,65 @@ describe("DesktopWindow", () => {
          // A reload keeps its page and gets the message; a new window opens at Settings.
          yield* openSettingsWhileLoading;
          assert.equal(fakeWindow.send.mock.calls.length, 2);
@@ -4350,7 +4369,61 @@ index c0dec8a904..22add7ce8c 100644
        }).pipe(Effect.provide(layer));
      }),
    );
-@@ -962,6 +963,44 @@ describe("DesktopWindow", () => {
+ 
++  it.effect.each([{ offered: true }, { offered: false }] as const)(
++    "puts Polish above Cut in the editor's right-click menu only when the page offers it ($offered)",
++    ({ offered }) =>
++      Effect.gen(function* () {
++        const fakeWindow = makeFakeBrowserWindow();
++        fakeWindow.executeJavaScript.mockResolvedValue(offered);
++        const createCount = yield* Ref.make(0);
++        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
++        const popped = yield* Deferred.make<ElectronMenu.ElectronMenuTemplateInput>();
++        const layer = layerTest({
++          window: fakeWindow.window,
++          createCount,
++          mainWindow,
++          onPopupTemplate: (input) => Deferred.succeed(popped, input).pipe(Effect.asVoid),
++        });
++
++        yield* Effect.gen(function* () {
++          const desktopWindow = yield* DesktopWindow.DesktopWindow;
++          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
++          const contextMenu = fakeWindow.webContentsListeners.get("context-menu");
++          if (!contextMenu) return yield* Effect.die("context-menu listener was not registered");
++          contextMenu(
++            { preventDefault: () => undefined },
++            {
++              isEditable: true,
++              selectionText: "teh bug",
++              misspelledWord: "",
++              dictionarySuggestions: [],
++              linkURL: "",
++              mediaType: "none",
++              menuSourceType: "mouse",
++              editFlags: { canCut: true, canCopy: true, canPaste: true, canSelectAll: true },
++            },
++          );
++          const { template } = yield* Deferred.await(popped);
++          assert.deepEqual(
++            template.map((item) => item.label ?? item.type),
++            [...(offered ? ["Polish", "separator"] : []), "Cut", "Copy", "Paste", "Select All"],
++          );
++          assert.include(fakeWindow.executeJavaScript.mock.calls[0]?.[0], "__brewTextPolishMenu");
++          if (offered) {
++            const polish = template[0];
++            assert.isDefined(polish);
++            (polish!.click as () => void)();
++            assert.deepEqual(fakeWindow.send.mock.calls, [["desktop:menu-action", "text-polish"]]);
++          }
++        }).pipe(Effect.provide(layer));
++      }),
++  );
++
+   it.effect("does not open main or splash windows once quitting has started", () =>
+     Effect.gen(function* () {
+       const fake = makeFakeBrowserWindow();
+@@ -962,6 +1016,44 @@ describe("DesktopWindow", () => {
        }),
    );
  
@@ -4395,7 +4468,7 @@ index c0dec8a904..22add7ce8c 100644
    it.effect("opens safe off-origin renderer navigations in the system browser", () =>
      Effect.gen(function* () {
        const fakeWindow = makeFakeBrowserWindow();
-@@ -984,9 +1023,9 @@ describe("DesktopWindow", () => {
+@@ -984,9 +1076,9 @@ describe("DesktopWindow", () => {
            return yield* Effect.die("will-navigate listener was not registered");
          }
          for (const [url, expectedPrevented] of [
@@ -4409,10 +4482,18 @@ index c0dec8a904..22add7ce8c 100644
            const preventDefault = vi.fn();
            willNavigate({ preventDefault }, url);
 diff --git a/apps/desktop/src/window/DesktopWindow.ts b/apps/desktop/src/window/DesktopWindow.ts
-index 73c870e327..798193ca5e 100644
+index 73c870e327..495010b051 100644
 --- a/apps/desktop/src/window/DesktopWindow.ts
 +++ b/apps/desktop/src/window/DesktopWindow.ts
-@@ -24,7 +24,6 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
+@@ -1,6 +1,7 @@
+ import * as HostProcess from "@t3tools/shared/HostProcess";
+ import * as Clock from "effect/Clock";
+ import * as Context from "effect/Context";
++import * as Duration from "effect/Duration";
+ import * as Effect from "effect/Effect";
+ import * as Fiber from "effect/Fiber";
+ import * as Layer from "effect/Layer";
+@@ -24,7 +25,6 @@ import * as DesktopPrimaryPaste from "../app/DesktopPrimaryPaste.ts";
  import { makeComponentLogger } from "../app/DesktopObservability.ts";
  import * as DesktopState from "../app/DesktopState.ts";
  import { writeClipboardPng } from "../electron/ElectronClipboard.ts";
@@ -4420,7 +4501,7 @@ index 73c870e327..798193ca5e 100644
  import * as ElectronMenu from "../electron/ElectronMenu.ts";
  import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
  import { getDesktopOrigin, getDesktopUrl } from "../electron/ElectronProtocol.ts";
-@@ -45,6 +44,7 @@ import {
+@@ -45,6 +45,7 @@ import {
    PASSKEY_BRIDGE_ARGUMENT,
    PRIMARY_PASTE_DISABLED_ARGUMENT,
  } from "../preview/GuestProtocol.ts";
@@ -4428,7 +4509,22 @@ index 73c870e327..798193ca5e 100644
  import { trackHostComposition } from "../preview/GuestInput.ts";
  import * as PreviewManager from "../preview/Manager.ts";
  import * as PreviewPasskeys from "../preview/Passkeys.ts";
-@@ -730,6 +730,8 @@ export const make = Effect.gen(function* () {
+@@ -75,6 +76,14 @@ class ContextMenuImageCopyError extends Schema.TaggedError<ContextMenuImageCopyE
+     return "Could not copy the context-menu image.";
+   }
+ }
++class TextPolishMenuProbeError extends Schema.TaggedError<TextPolishMenuProbeError>()(
++  "TextPolishMenuProbeError",
++  { cause: Schema.Defect() },
++) {
++  override get message(): string {
++    return "Could not ask the page whether Text Polish is offered.";
++  }
++}
+ // Match --workspace-topbar-height in apps/web/src/index.css; native macOS buttons stay 14 points at any zoom.
+ const WORKSPACE_TOPBAR_HEIGHT = 52;
+ const MACOS_WINDOW_BUTTON_RADIUS = 7;
+@@ -730,6 +739,8 @@ export const make = Effect.gen(function* () {
      window.webContents.on("dom-ready", () => {
        void trackHostComposition(window.webContents).catch(() => {});
      });
@@ -4437,7 +4533,7 @@ index 73c870e327..798193ca5e 100644
      window.webContents.on("will-attach-webview", (event, webPreferences, params) => {
        if (
          typeof params.partition !== "string" ||
-@@ -748,6 +750,8 @@ export const make = Effect.gen(function* () {
+@@ -748,6 +759,8 @@ export const make = Effect.gen(function* () {
        // Default mode keys zoom by host across the partition and resets it to app zoom on every
        // cross-document commit; isolated keeps each tab's zoom on its own frame across navigations.
        webPreferences.zoomMode = "isolated";
@@ -4446,7 +4542,62 @@ index 73c870e327..798193ca5e 100644
        if (previewPasskeys.bridgeEnabled) {
          webPreferences.additionalArguments = [
            ...(webPreferences.additionalArguments ?? []),
-@@ -887,6 +891,14 @@ export const make = Effect.gen(function* () {
+@@ -871,14 +884,46 @@ export const make = Effect.gen(function* () {
+           },
+         );
+ 
+-        void runPromise(
+-          electronMenu.popupTemplate({
+-            window: ownerWindow,
+-            template: menuTemplate,
+-            ...(params.frame ? { frame: params.frame } : {}),
+-            source: Option.some(params.menuSourceType),
+-          }),
+-        );
++        // The composer says whether the selection can be polished, and keeps it for the click.
++        const polishOffered =
++          !isBrowserContents && params.isEditable && params.selectionText.trim() !== ""
++            ? runPromise(
++                Effect.tryPromise({
++                  try: () => contents.executeJavaScript("window.__brewTextPolishMenu?.() === true"),
++                  catch: (cause) => new TextPolishMenuProbeError({ cause }),
++                }).pipe(
++                  Effect.map((offered) => offered === true),
++                  Effect.timeoutOption(Duration.millis(300)),
++                  Effect.map(Option.getOrElse(() => false)),
++                  Effect.orElseSucceed(() => false),
++                ),
++              )
++            : Promise.resolve(false);
++        void polishOffered.then((offered) => {
++          if (contents.isDestroyed() || ownerWindow.isDestroyed()) return;
++          const cutIndex = menuTemplate.findIndex((item) => item.role === "cut");
++          if (offered && cutIndex >= 0) {
++            menuTemplate.splice(
++              cutIndex,
++              0,
++              {
++                label: m(msg({ context: "Edit menu item" })`Polish`),
++                click: () => {
++                  if (!contents.isDestroyed()) contents.send(MENU_ACTION_CHANNEL, "text-polish");
++                },
++              },
++              { type: "separator" },
++            );
++          }
++          void runPromise(
++            electronMenu.popupTemplate({
++              window: ownerWindow,
++              template: menuTemplate,
++              ...(params.frame ? { frame: params.frame } : {}),
++              source: Option.some(params.menuSourceType),
++            }),
++          );
++        });
+       });
+       contents.on("did-create-window", (popup) => {
+         installContextMenu(popup, popup.webContents, isBrowserContents);
+@@ -887,6 +932,14 @@ export const make = Effect.gen(function* () {
      installContextMenu(window, window.webContents);
      window.webContents.on("did-attach-webview", (_event, contents) => {
        installContextMenu(window, contents, true);
@@ -4461,7 +4612,7 @@ index 73c870e327..798193ca5e 100644
        void runPromise(previewManager.prepareWebview(contents));
      });
  
-@@ -1328,7 +1340,6 @@ export const make = Effect.gen(function* () {
+@@ -1328,7 +1381,6 @@ export const make = Effect.gen(function* () {
        )
          return;
        firstRevealComplete = true;
@@ -17280,10 +17431,10 @@ index 0000000000..c69f3aab1a
 +}
 diff --git a/apps/web/src/components/brew/TextPolish.browser.test.tsx b/apps/web/src/components/brew/TextPolish.browser.test.tsx
 new file mode 100644
-index 0000000000..57c80c703f
+index 0000000000..1e85d9b2dc
 --- /dev/null
 +++ b/apps/web/src/components/brew/TextPolish.browser.test.tsx
-@@ -0,0 +1,300 @@
+@@ -0,0 +1,381 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -17306,6 +17457,10 @@ index 0000000000..57c80c703f
 +  type FakeDriver,
 +} from "../../../test/fakeEnvironment";
 +import { openApp } from "../../../test/openApp";
++import { desktopMenuActions } from "./textPolishMenu";
++
++// Only the desktop app's menu channel is stubbed, to stand in for the app around the page.
++vi.mock("./textPolishMenu", { spy: true });
 +
 +// The socket is the only fake layer of the app.
 +vi.mock(
@@ -17487,6 +17642,83 @@ index 0000000000..57c80c703f
 +  expect(dispatchedCommands().filter(({ type }) => type.includes("interrupt"))).toEqual([]);
 +});
 +
++/** The desktop app's side of the right-click menu: it asks the page, then sends the pick back. */
++function desktopMenu() {
++  const listeners = new Set<(action: string) => void>();
++  vi.mocked(desktopMenuActions).mockImplementation(() => (listener) => {
++    listeners.add(listener);
++    return () => void listeners.delete(listener);
++  });
++  return {
++    [Symbol.dispose]: () => void vi.mocked(desktopMenuActions).mockReset(),
++    offered: () =>
++      (window as unknown as { __brewTextPolishMenu?: () => boolean }).__brewTextPolishMenu?.() ===
++      true,
++    pick: () => listeners.forEach((listener) => listener("text-polish")),
++  };
++}
++
++it("offers Polish in the right-click menu instead of a button, and shows its progress in the bar", async () => {
++  using menu = desktopMenu();
++  await using composer = await openComposer("polish-native");
++  await userEvent.keyboard("plz fix teh bug");
++  expect(menu.offered()).toBe(false);
++  await userEvent.keyboard("{Control>}a{/Control}");
++  expect(menu.offered()).toBe(true);
++  await expect.poll(composer.warmed).toBe(1);
++  expect(composer.requests).toEqual([]);
++
++  // The click on the menu item arrives after the menu has taken focus from the editor.
++  composer.state.reply = () => Effect.never;
++  menu.pick();
++  await expect.element(card().getByText("Polishing...")).toBeVisible();
++  expect(composer.requests).toEqual([{ text: "plz fix teh bug", partial: false }]);
++  await expect.element(button()).not.toBeInTheDocument();
++  const frame = () =>
++    document.querySelector('[data-chat-composer-main-surface="true"]')!.getBoundingClientRect();
++  await expect
++    .poll(() => Math.round(frame().top - card().element().getBoundingClientRect().bottom))
++    .toBe(8);
++  await userEvent.click(card().getByRole("button", { name: "Cancel" }));
++  await expect.element(card()).not.toBeInTheDocument();
++  await expect.poll(composer.interrupted).toBe(1);
++  expect(composer.draft()).toBe("plz fix teh bug");
++
++  composer.state.reply = () => Effect.succeed({ text: "Please fix the bug." });
++  await userEvent.keyboard("{Control>}a{/Control}");
++  expect(menu.offered()).toBe(true);
++  menu.pick();
++  await expect.element(card().getByText("Please fix the bug.")).toBeVisible();
++  await expect.element(card().getByRole("button", { name: "Replace" })).toHaveFocus();
++  await userEvent.keyboard("{Enter}");
++  await expect.poll(composer.draft).toBe("Please fix the bug.");
++  await userEvent.keyboard("{Control>}z{/Control}");
++  await expect.poll(composer.draft).toBe("plz fix teh bug");
++  expect(composer.warmed()).toBe(2);
++});
++
++it("offers no Polish for a caret, and polishes only part of the draft", async () => {
++  using menu = desktopMenu();
++  await using composer = await openComposer("polish-native-part");
++  composer.state.reply = () => Effect.succeed({ text: "the" });
++  await userEvent.keyboard("fix teh");
++  expect(menu.offered()).toBe(false);
++  await userEvent.keyboard("{Shift>}{ArrowLeft>3/}{/Shift}");
++  expect(menu.offered()).toBe(true);
++  menu.pick();
++  await userEvent.click(card().getByRole("button", { name: "Replace" }));
++  await expect.poll(composer.draft).toBe("fix the");
++  expect(composer.requests).toEqual([{ text: "teh", partial: true }]);
++});
++
++it("offers no Polish while the setting is off", async () => {
++  using menu = desktopMenu();
++  await using _composer = await openComposer("polish-native-off", { textPolishEnabled: false });
++  await userEvent.keyboard("plz fix teh bug");
++  await userEvent.keyboard("{Control>}a{/Control}");
++  expect(menu.offered()).toBe(false);
++});
++
 +it("yields to the slash menu", async () => {
 +  await using _composer = await openComposer("polish-menu");
 +  await userEvent.keyboard("/");
@@ -17586,10 +17818,10 @@ index 0000000000..57c80c703f
 +});
 diff --git a/apps/web/src/components/brew/TextPolish.tsx b/apps/web/src/components/brew/TextPolish.tsx
 new file mode 100644
-index 0000000000..31807c5367
+index 0000000000..b005be3ab1
 --- /dev/null
 +++ b/apps/web/src/components/brew/TextPolish.tsx
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,467 @@
 +import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import { TEXT_POLISH_MAX_CHARS } from "@t3tools/contracts/textPolish";
@@ -17609,6 +17841,13 @@ index 0000000000..31807c5367
 +import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 +import { Spinner } from "../ui/spinner";
 +import { type PolishPart, polishParts, preparePolish, restorePolish } from "./textPolish.logic";
++import {
++  claimMenu,
++  desktopMenuActions,
++  POLISH_MENU_ACTION,
++  registerMenuHandler,
++  takeMenu,
++} from "./textPolishMenu";
 +
 +const PILL_WIDTH = 64;
 +const PILL_HEIGHT = 24;
@@ -17628,7 +17867,8 @@ index 0000000000..31807c5367
 +}
 +
 +type Phase =
-+  | { readonly kind: "idle" | "loading" }
++  | { readonly kind: "idle" }
++  | { readonly kind: "loading" }
 +  | {
 +      readonly kind: "preview";
 +      readonly text: string;
@@ -17653,8 +17893,9 @@ index 0000000000..31807c5367
 +}
 +
 +/**
-+ * The opt-in Polish button on selected composer text. Render it beside the editor, inside the same
-+ * positioned box, keyed by draft. Selecting text sends nothing; only a click on the button does.
++ * The opt-in Polish action for selected composer text. Render it beside the editor, inside the same
++ * positioned box, keyed by draft. In the desktop app it is an item in the right-click menu; elsewhere
++ * a button beside the selection. Selecting text sends nothing; only choosing Polish does.
 + */
 +export function TextPolish(props: TextPolishProps) {
 +  // Older servers decode the missing setting as false, so true also proves the method exists.
@@ -17688,6 +17929,12 @@ index 0000000000..31807c5367
 +  const [target, setTarget] = useState<Target | null>(null);
 +  const [phase, setPhase] = useState<Phase>(IDLE);
 +  const request = useRef<AbortController | null>(null);
++  // The selection the right-click menu offered Polish for, kept while focus is in the menu.
++  const menuTarget = useRef<Target | null>(null);
++  const menuId = useRef({});
++  const view = box?.ownerDocument.defaultView ?? null;
++  // Where the desktop app has the menu, it offers Polish there and no button shows.
++  const nativeMenu = desktopMenuActions(view) !== undefined;
 +  // Escape hides the button for this selection only.
 +  const dismissed = useRef<Target | null>(null);
 +
@@ -17730,6 +17977,11 @@ index 0000000000..31807c5367
 +    }
 +    if (same(dismissed.current)) return;
 +    dismissed.current = null;
++    if (nativeMenu) {
++      // Selecting shows nothing here; a card for another selection goes away.
++      if (target && !same(target)) close();
++      return;
++    }
 +    if (!same(target)) {
 +      cancelRequest();
 +      setPhase(IDLE);
@@ -17798,8 +18050,8 @@ index 0000000000..31807c5367
 +  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the request on unmount
 +  useEffect(() => () => request.current?.abort(), []);
 +
-+  const polish = async () => {
-+    const prepared = target && preparePolish(target.text);
++  const polish = async (picked = target) => {
++    const prepared = picked && preparePolish(picked.text);
 +    if (!prepared) return;
 +    if (prepared.text.length > TEXT_POLISH_MAX_CHARS) {
 +      setPhase({
@@ -17813,7 +18065,7 @@ index 0000000000..31807c5367
 +    request.current = controller;
 +    setPhase({ kind: "loading" });
 +    const result = await polishText(
-+      { environmentId, input: { text: prepared.text, partial: target.partial } },
++      { environmentId, input: { text: prepared.text, partial: picked.partial } },
 +      { signal: controller.signal },
 +    );
 +    if (request.current !== controller) return;
@@ -17843,14 +18095,56 @@ index 0000000000..31807c5367
 +    setPhase({ kind: "error", message: gt`Your message changed, so nothing was replaced.` });
 +  };
 +
++  const offerPolishInMenu = useEffectEvent(() => {
++    const editor = editorRef.current;
++    if (!box || !editor) return false;
++    const selection = box.ownerDocument.getSelection();
++    if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return false;
++    if (!box.contains(selection.anchorNode)) return false;
++    const { start, end } = editor.readSelectionRange();
++    const draft = editor.readSnapshot().value;
++    const text = draft.slice(start, end);
++    if (preparePolish(text) === null) return false;
++    const partial = (draft.slice(0, start) + draft.slice(end)).trim() !== "";
++    menuTarget.current = { start, end, text, partial, left: 0, top: 0 };
++    claimMenu(menuId.current);
++    // Only starts the model program on the server; the text leaves when Polish is chosen.
++    void warmTextPolish({ environmentId, input: {} });
++    return true;
++  });
++  const polishFromMenu = useEffectEvent(() => {
++    const picked = menuTarget.current;
++    if (!takeMenu(menuId.current) || !picked) return;
++    menuTarget.current = null;
++    cancelRequest();
++    setTarget(picked);
++    void polish(picked);
++  });
++  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- answers the desktop app's right-click menu, which has no React event
++  useEffect(() => {
++    if (!view || !nativeMenu) return;
++    const unregister = registerMenuHandler(view, () => offerPolishInMenu());
++    const unsubscribe = desktopMenuActions(view)?.((action) => {
++      if (action === POLISH_MENU_ACTION) polishFromMenu();
++    });
++    return () => {
++      unregister();
++      unsubscribe?.();
++    };
++  }, [view, nativeMenu]);
++
 +  const loading = phase.kind === "loading";
++  const barPhase =
++    phase.kind === "preview" || phase.kind === "error" || (nativeMenu && phase.kind === "loading")
++      ? phase
++      : null;
 +  // The whole form, so the card clears what is docked above the composer, such as the to-dos.
 +  const surface = box?.closest('[data-chat-composer-form="true"]') ?? box;
 +  const label = loading ? gt`Cancel polishing` : gt`Polish text`;
 +  return (
 +    <>
 +      <span ref={(node) => setBox(node?.parentElement ?? null)} data-text-polish="true" hidden />
-+      {target && (phase.kind === "idle" || loading) ? (
++      {target && !nativeMenu && (phase.kind === "idle" || loading) ? (
 +        <span className="absolute z-10 inline-flex" style={{ left: target.left, top: target.top }}>
 +          <SharedTooltipTrigger
 +            render={
@@ -17878,9 +18172,10 @@ index 0000000000..31807c5367
 +          />
 +        </span>
 +      ) : null}
-+      {target && (phase.kind === "preview" || phase.kind === "error") ? (
-+        // Its own handlers close it: a press elsewhere must not throw away an answer.
-+        <Popover open>
++      {target && barPhase ? (
++        // Its own handlers close it: a press elsewhere must not throw away an answer. A new key
++        // for each step gives the step's button the focus.
++        <Popover key={phase.kind} open>
 +          <PopoverPopup
 +            aria-label={gt`Text Polish`}
 +            data-text-polish-card="true"
@@ -17895,7 +18190,7 @@ index 0000000000..31807c5367
 +            finalFocus={false}
 +          >
 +            <PolishBar
-+              phase={phase}
++              phase={barPhase}
 +              actionRef={actionRef}
 +              onCancel={dismiss}
 +              onReplace={replace}
@@ -17910,13 +18205,35 @@ index 0000000000..31807c5367
 +
 +/** One slim line for a short answer; longer ones wrap, with the changed words marked. */
 +function PolishBar(props: {
-+  readonly phase: Extract<Phase, { kind: "preview" | "error" }>;
++  readonly phase: Extract<Phase, { kind: "preview" | "error" | "loading" }>;
 +  readonly actionRef: RefObject<HTMLButtonElement | null>;
 +  readonly onCancel: () => void;
 +  readonly onReplace: () => void;
 +  readonly onRetry: () => void;
 +}) {
 +  const { phase } = props;
++  if (phase.kind === "loading") {
++    return (
++      <div className="flex items-center gap-3 py-1 ps-3 pe-1 text-sm">
++        <span role="status" className="flex items-center gap-2 text-foreground">
++          <Spinner />
++          <T>Polishing...</T>
++        </span>
++        <Button
++          ref={props.actionRef}
++          type="button"
++          size="xs"
++          variant="ghost"
++          onClick={props.onCancel}
++        >
++          <T>Cancel</T>
++          <span aria-hidden="true" className="text-3xs opacity-70">
++            Esc
++          </span>
++        </Button>
++      </div>
++    );
++  }
 +  const text =
 +    phase.kind === "preview" ? phase.parts.map((part) => part.text).join("") : phase.message;
 +  const short = text.length <= SHORT_CHARS && !text.includes("\n");
@@ -17974,7 +18291,7 @@ index 0000000000..31807c5367
 +}
 diff --git a/apps/web/src/components/brew/TextPolishSettings.tsx b/apps/web/src/components/brew/TextPolishSettings.tsx
 new file mode 100644
-index 0000000000..19af4e5bc8
+index 0000000000..03ca7b5cd6
 --- /dev/null
 +++ b/apps/web/src/components/brew/TextPolishSettings.tsx
 @@ -0,0 +1,183 @@
@@ -18028,7 +18345,7 @@ index 0000000000..19af4e5bc8
 +      serverScoped
 +      {...setting("text-polish")}
 +      settingKeys={["textPolishEnabled"]}
-+      description={gt`Show a Polish button when you select text in the composer. Your text is sent only when you click it. Each click makes one small model call with only the selected text.`}
++      description={gt`Right-click selected text in the composer and choose Polish. In a browser, a Polish button appears beside the selection instead. Your text is sent only when you choose it. Each time makes one small model call with only the selected text.`}
 +      resetAction={
 +        mixed || settings.textPolishEnabled ? (
 +          <SettingResetButton
@@ -20205,6 +20522,54 @@ index 0000000000..3ea606ee72
 +  return diffWordsWithSpace(readable(prepared.text), readable(polished))
 +    .filter((part) => !part.removed)
 +    .map((part) => ({ text: part.value, changed: part.added && part.value.trim() !== "" }));
++}
+diff --git a/apps/web/src/components/brew/textPolishMenu.ts b/apps/web/src/components/brew/textPolishMenu.ts
+new file mode 100644
+index 0000000000..a42522472a
+--- /dev/null
++++ b/apps/web/src/components/brew/textPolishMenu.ts
+@@ -0,0 +1,42 @@
++/** What the desktop app sends when Polish is picked in the editor's right-click menu. */
++export const POLISH_MENU_ACTION = "text-polish";
++
++type MenuWindow = Window & { __brewTextPolishMenu?: () => boolean };
++const menuHandlers = new WeakMap<Window, Set<() => boolean>>();
++/** The composer whose selection the last right-click menu offered Polish for. */
++let menuOwner: object | null = null;
++
++/**
++ * The desktop app asks the page, as a right-click menu opens, whether Polish is offered for the
++ * selection. Each composer answers only for a selection inside itself; the first yes wins.
++ */
++export function registerMenuHandler(view: Window, handler: () => boolean): () => void {
++  let handlers = menuHandlers.get(view);
++  if (!handlers) {
++    const created = new Set<() => boolean>();
++    handlers = created;
++    menuHandlers.set(view, created);
++    (view as MenuWindow).__brewTextPolishMenu = () => [...created].some((run) => run());
++  }
++  handlers.add(handler);
++  return () => void handlers.delete(handler);
++}
++
++export function claimMenu(owner: object): void {
++  menuOwner = owner;
++}
++
++/** True once, for the composer the last menu was offered in. */
++export function takeMenu(owner: object): boolean {
++  if (menuOwner !== owner) return false;
++  menuOwner = null;
++  return true;
++}
++
++/** The desktop app's menu-action channel for `view`; absent in a browser. */
++export function desktopMenuActions(
++  view: Window | null,
++): ((listener: (action: string) => void) => () => void) | undefined {
++  const bridge = view?.desktopBridge;
++  return typeof bridge?.onMenuAction === "function" ? bridge.onMenuAction.bind(bridge) : undefined;
 +}
 diff --git a/apps/web/src/components/brew/todoStrip.logic.test.ts b/apps/web/src/components/brew/todoStrip.logic.test.ts
 new file mode 100644
@@ -31379,7 +31744,7 @@ index bd0ef4474d..b3d994060f 100644
      const ids = (query: string) => searchSettings(query).map((item) => item.id);
      expect(ids("creation")).toEqual(
 diff --git a/apps/web/src/components/settings/settingsSearch.ts b/apps/web/src/components/settings/settingsSearch.ts
-index c9534fc93c..8caba9e6dc 100644
+index c9534fc93c..5de7ecea65 100644
 --- a/apps/web/src/components/settings/settingsSearch.ts
 +++ b/apps/web/src/components/settings/settingsSearch.ts
 @@ -67,6 +67,7 @@ export interface SettingsSearchItem {
@@ -31461,7 +31826,7 @@ index c9534fc93c..8caba9e6dc 100644
    {
      id: "language",
      title: msg("Language"),
-@@ -1208,6 +1218,33 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1208,6 +1218,35 @@ const SETTINGS_SEARCH_ITEMS = [
        ),
      ],
    },
@@ -31482,7 +31847,9 @@ index c9534fc93c..8caba9e6dc 100644
 +    to: "/settings/threads",
 +    scope: "environment-defaults",
 +    searchTerms: [
-+      msg("help me write rewrite improve grammar spelling fix selected text selection composer"),
++      msg(
++        "help me write rewrite improve grammar spelling fix selected text selection composer right-click context menu",
++      ),
 +    ],
 +  },
 +  {
@@ -31495,7 +31862,7 @@ index c9534fc93c..8caba9e6dc 100644
    {
      id: "thread-title-instructions",
      title: msg("Thread title instructions"),
-@@ -1217,9 +1254,9 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1217,9 +1256,9 @@ const SETTINGS_SEARCH_ITEMS = [
    },
    {
      id: "app-version",
@@ -31507,7 +31874,7 @@ index c9534fc93c..8caba9e6dc 100644
    },
    {
      id: "update-track",
-@@ -1359,6 +1396,16 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1359,6 +1398,16 @@ const SETTINGS_SEARCH_ITEMS = [
        ),
      ],
    },
@@ -31524,7 +31891,7 @@ index c9534fc93c..8caba9e6dc 100644
    {
      id: "usage-providers",
      title: msg("Usage sources"),
-@@ -1407,6 +1454,7 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1407,6 +1456,7 @@ const SETTINGS_SEARCH_ITEMS = [
      title: msg("MCP servers"),
      to: "/settings/tools",
      scope: "environment",
@@ -31532,7 +31899,7 @@ index c9534fc93c..8caba9e6dc 100644
      // One entry: Found in your agents is hidden from connections that can't add servers.
      searchTerms: [
        msg("Found in your agents"),
-@@ -1414,6 +1462,16 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1414,6 +1464,16 @@ const SETTINGS_SEARCH_ITEMS = [
        msg("import mcp servers claude codex grok cursor kiro antigravity config"),
      ],
    },
@@ -31549,7 +31916,7 @@ index c9534fc93c..8caba9e6dc 100644
    {
      id: "agent-browser-access",
      title: msg("Agent browser access"),
-@@ -1424,6 +1482,24 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1424,6 +1484,24 @@ const SETTINGS_SEARCH_ITEMS = [
        msg("allow disable enable open drive preview tools sessions project override"),
      ],
    },
@@ -31574,7 +31941,7 @@ index c9534fc93c..8caba9e6dc 100644
    {
      id: "device-sources",
      title: msg("Device sources"),
-@@ -1533,6 +1609,27 @@ const SETTINGS_SEARCH_ITEMS = [
+@@ -1533,6 +1611,27 @@ const SETTINGS_SEARCH_ITEMS = [
      to: "/settings/browser",
      searchTerms: [msg("agent opens browser device simulator pop into view hide")],
    },
@@ -31602,7 +31969,7 @@ index c9534fc93c..8caba9e6dc 100644
    {
      id: "automatic-pull",
      title: msg("Automatically pull"),
-@@ -2018,7 +2115,8 @@ export function filterAvailableSettingsSearchItems(
+@@ -2018,7 +2117,8 @@ export function filterAvailableSettingsSearchItems(
        (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
        (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
        (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
@@ -31612,7 +31979,7 @@ index c9534fc93c..8caba9e6dc 100644
    );
  }
  
-@@ -2030,7 +2128,8 @@ export function settingsForThisPlatform(
+@@ -2030,7 +2130,8 @@ export function settingsForThisPlatform(
    return items.filter(
      (item) =>
        (isElectron || item.desktopOnly !== true) &&
