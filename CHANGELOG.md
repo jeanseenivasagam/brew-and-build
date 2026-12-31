@@ -4,6 +4,12 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.23.1 (2026-12-31)
+
+### Improved
+- **The Polish button is easier to see.** It is now a small amber pill with a wand and the word **Polish**, beside your selected text, in both the light and dark themes. It keeps its size while it works.
+- **Text Polish also fixes clearly unclear wording.** Besides spelling, grammar and punctuation, it now rewords a phrase that is clearly contradictory or unclear, as little as possible. You still see every change in the preview card, and nothing is replaced until you click **Replace**.
+
 ## 1.23.0 (2026-12-31)
 
 ### Removed
