@@ -4,6 +4,12 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.23.5 (2027-01-01)
+
+### Improved
+- **Running to-dos stand out.** In the To-dos strip above the composer and in the Tasks list in Thread details, each running step now has a tinted row, a bar on the left and bold text. Steps stay in the order your agent created them.
+- **Text Polish in Usage.** A new **Text Polish** card under the totals shows how many polishes you ran (with any failures), the median and slowest time, and the model used. Tokens and cost say **Not reported** unless your provider reports them, and a very small cost reads **Under $0.01**. These calls stay out of thread and project totals. The app keeps the newest 500 calls in a small local log with no prompt text.
+
 ## 1.23.4 (2027-01-01)
 
 ### Fixed

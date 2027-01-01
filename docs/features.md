@@ -108,6 +108,7 @@ Text Polish fixes the spelling, grammar and wording of a message before you send
 - **To close it,** press `Esc`, keep typing or clear the selection. That also cancels a request that is still running.
 - **The model is Automatic** until you choose one: Claude Sonnet at a low thinking level when Claude is signed in, or else the lightest model of another provider you use. To override it, choose a model and thinking level under **Text Polish model**, just below the switch.
 - **It asks the model to keep** your meaning, language and tone. It is still a model, so read the result before you replace.
+- **Your polish calls are in Usage.** A separate **Text Polish** card under the totals shows how many polishes you ran, the median and slowest time, the model, and tokens and cost when your provider reports them (otherwise **Not reported**). It stays apart from thread and project totals, and the local log keeps the newest 500 calls with no text.
 
 ### To-dos strip
 
@@ -115,6 +116,7 @@ When an agent keeps a to-do list, a line above the composer shows how many steps
 
 - **It goes away by itself** when the list is done and the turn ends. An unfinished list stays through your next message, so the agent can pick it up again.
 - **It uses no extra tokens.** It shows the list the agent already reports.
+- **Running steps stand out.** In the strip and in the Tasks list in Thread details, each running step has a tinted row, a left bar and bold text. Steps stay in the order the agent created them.
 - **Not every agent reports one.** Claude decides per job: in our tests Opus 5.6 kept a list and Sonnet 5.5 did not. Antigravity does too. DeepSeek does not yet, so you will not see the strip there.
 
 ### Quote a Thought

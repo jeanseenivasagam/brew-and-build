@@ -4689,13 +4689,14 @@ index b5e4ce7589..82c2711d6f 100644
        hosted.searchParams.delete("environment");
        expect(hosted.searchParams.toString()).toBe(onTunnel.query);
 diff --git a/apps/server/src/auth/RpcAuthorization.ts b/apps/server/src/auth/RpcAuthorization.ts
-index 69fb584298..4ec4e86e4d 100644
+index 69fb584298..4687208b20 100644
 --- a/apps/server/src/auth/RpcAuthorization.ts
 +++ b/apps/server/src/auth/RpcAuthorization.ts
-@@ -145,6 +145,10 @@ export const RPC_REQUIRED_SCOPES = {
+@@ -145,6 +145,11 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.serverRetryResourceTelemetry]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverGetUsageSummary]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverGetWorkUsage]: AuthDiagnosticsReadScope,
++  [WS_METHODS.serverGetTextPolishStats]: AuthDiagnosticsReadScope,
 +  // A skill tells every agent here what to do, as settings do.
 +  [WS_METHODS.serverLocateSkill]: AuthSettingsWriteScope,
 +  [WS_METHODS.serverReadSkill]: AuthSettingsWriteScope,
@@ -4703,7 +4704,7 @@ index 69fb584298..4ec4e86e4d 100644
    [WS_METHODS.serverRefreshUsageRates]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverGetWrappedHistory]: AuthDiagnosticsReadScope,
    [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
-@@ -262,6 +266,9 @@ export const RPC_REQUIRED_SCOPES = {
+@@ -262,6 +267,9 @@ export const RPC_REQUIRED_SCOPES = {
    [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
    [WS_METHODS.subscribePreviewEvents]: AuthOrchestrationReadScope,
    [WS_METHODS.subscribeHtmlPreviewTheme]: AuthOrchestrationReadScope,
@@ -5975,15 +5976,16 @@ index 0000000000..b6ac5bf2a9
 +  GeminiReadTool,
 +);
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
-index bacff96f27..92d4e0e2a1 100644
+index bacff96f27..04cc53bbca 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
 +++ b/apps/server/src/observability/RpcInstrumentation.ts
-@@ -116,10 +116,15 @@ const RPC_AGGREGATES = {
+@@ -116,10 +116,16 @@ const RPC_AGGREGATES = {
    [WS_METHODS.serverSetTelemetryTier]: "server",
    [WS_METHODS.serverReportClientError]: "server",
    [WS_METHODS.serverListTextGeneratorModels]: "server",
 +  [WS_METHODS.serverPolishText]: "server",
 +  [WS_METHODS.serverWarmTextPolish]: "server",
++  [WS_METHODS.serverGetTextPolishStats]: "server",
    [WS_METHODS.serverPrepareTriage]: "server",
    [WS_METHODS.serverGetUsageSummary]: "server",
    [WS_METHODS.serverGetWrappedHistory]: "server",
@@ -5994,7 +5996,7 @@ index bacff96f27..92d4e0e2a1 100644
    [WS_METHODS.serverRefreshUsageRates]: "server",
    [WS_METHODS.serverSignalProcess]: "server",
    [WS_METHODS.serverReportClientActivity]: "server",
-@@ -129,7 +134,6 @@ const RPC_AGGREGATES = {
+@@ -129,7 +135,6 @@ const RPC_AGGREGATES = {
    [WS_METHODS.workflowsAbout]: "workflows",
    [WS_METHODS.workflowsAnswer]: "workflows",
    [WS_METHODS.workflowsResume]: "workflows",
@@ -6002,7 +6004,7 @@ index bacff96f27..92d4e0e2a1 100644
    [WS_METHODS.workflowsCancel]: "workflows",
    [WS_METHODS.workflowsGetDefinition]: "workflows",
    [WS_METHODS.workflowsSaveDefinition]: "workflows",
-@@ -284,6 +288,8 @@ const RPC_AGGREGATES = {
+@@ -284,6 +289,8 @@ const RPC_AGGREGATES = {
    [WS_METHODS.previewReportStatus]: "preview",
    [WS_METHODS.subscribePreviewEvents]: "preview",
    [WS_METHODS.subscribeHtmlPreviewTheme]: "preview",
@@ -11169,10 +11171,10 @@ index 9aee5bb3f1..176c9417c5 100644
          "generateThreadTitle",
 diff --git a/apps/server/src/textGeneration/TextPolish.test.ts b/apps/server/src/textGeneration/TextPolish.test.ts
 new file mode 100644
-index 0000000000..454eced7dc
+index 0000000000..a3388821c9
 --- /dev/null
 +++ b/apps/server/src/textGeneration/TextPolish.test.ts
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,239 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The settings and files are real; only the model call and the provider list are given.
 +import * as NodeServices from "@effect/platform-node/NodeServices";
 +import { assert, describe, it } from "@effect/vitest";
@@ -11189,6 +11191,7 @@ index 0000000000..454eced7dc
 +import * as Layer from "effect/Layer";
 +import * as TestClock from "effect/testing/TestClock";
 +
++import * as ServerConfig from "../config.ts";
 +import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 +import * as ServerSettings from "../serverSettings.ts";
 +import * as TextGeneration from "./TextGeneration.ts";
@@ -11208,15 +11211,19 @@ index 0000000000..454eced7dc
 +  generate: (
 +    input: TranscriptionPostProcessingInput,
 +  ) => Effect.Effect<{ transcription: string }, TextGenerationError, never>,
-+  use: (polish: Effect.Success<typeof TextPolish.make>["polish"]) => Effect.Effect<A, E>,
++  use: (
++    polish: Effect.Success<typeof TextPolish.make>["polish"],
++    stats: Effect.Success<typeof TextPolish.make>["stats"],
++  ) => Effect.Effect<A, E>,
 +) =>
 +  Effect.gen(function* () {
-+    const { polish } = yield* TextPolish.make;
-+    return yield* use(polish);
++    const { polish, stats } = yield* TextPolish.make;
++    return yield* use(polish, stats);
 +  }).pipe(
 +    Effect.provide(
 +      Layer.mergeAll(
 +        ServerSettings.layerTest(settings),
++        ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-text-polish-test-" }),
 +        Layer.mock(TextGeneration.TextGeneration)({
 +          polishText: (input) =>
 +            polishTextWith({ generateTranscriptionPostProcessing: generate }, input),
@@ -11246,6 +11253,28 @@ index 0000000000..454eced7dc
 +      }),
 +    );
 +  });
++
++  it.effect("logs each call without its text, and counts failures apart", () =>
++    run(
++      { textPolishEnabled: true, textPolishModelSelection: polishModel },
++      (input) =>
++        input.prompt.includes("fail")
++          ? Effect.fail(new TextGenerationError({ operation: "x", detail: "No." }))
++          : Effect.succeed({ transcription: "The fix." }),
++      (polish, stats) =>
++        Effect.gen(function* () {
++          yield* polish({ text: "teh secret fix" });
++          yield* Effect.flip(polish({ text: "fail secret" }));
++          const result = yield* stats({});
++          assert.equal(result.count, 1);
++          assert.equal(result.failed, 1);
++          assert.deepEqual(result.models, [{ provider: "codex", model: "polish-model", count: 1 }]);
++          assert.isNull(result.tokens);
++          assert.isNull(result.costUsd);
++          assert.deepEqual((yield* stats({ sinceTime: "2999-01-01T00:00:00Z" })).count, 0);
++        }),
++    ),
++  );
 +
 +  it("asks to keep the edges only for a piece of a longer draft", () => {
 +    const rule = "piece cut from a longer message";
@@ -11317,6 +11346,7 @@ index 0000000000..454eced7dc
 +      );
 +    const layer = Layer.mergeAll(
 +      ServerSettings.layerTest(settings),
++      ServerConfig.ServerConfig.layerTest(process.cwd(), { prefix: "t3-text-polish-test-" }),
 +      Layer.mock(TextGeneration.TextGeneration)({ polishText }),
 +      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([provider]) }),
 +    ).pipe(Layer.provideMerge(NodeServices.layer));
@@ -11386,10 +11416,10 @@ index 0000000000..454eced7dc
 +});
 diff --git a/apps/server/src/textGeneration/TextPolish.ts b/apps/server/src/textGeneration/TextPolish.ts
 new file mode 100644
-index 0000000000..a2d2bc22fc
+index 0000000000..d067ac792e
 --- /dev/null
 +++ b/apps/server/src/textGeneration/TextPolish.ts
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,185 @@
 +import type { TextGenerationError } from "@t3tools/contracts/git";
 +import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 +import {
@@ -11399,15 +11429,20 @@ index 0000000000..a2d2bc22fc
 +} from "@t3tools/contracts/textPolish";
 +import { resolveTextPolishModelSelection } from "@t3tools/shared/serverSettings";
 +import { polishTextWith } from "@t3tools/provider-core/server/textGenerationOperations";
++import * as Clock from "effect/Clock";
++import * as DateTime from "effect/DateTime";
 +import * as Deferred from "effect/Deferred";
 +import * as Effect from "effect/Effect";
 +import * as Fiber from "effect/Fiber";
 +import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
 +import * as Semaphore from "effect/Semaphore";
 +
++import * as ServerConfig from "../config.ts";
 +import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 +import * as ServerSettings from "../serverSettings.ts";
 +import * as TextGeneration from "./TextGeneration.ts";
++import { makeTextPolishLog } from "./TextPolishLog.ts";
 +
 +const POLISH_TIMEOUT = "90 seconds";
 +/** How long a program started ahead waits for a click; it also holds back a provider update. */
@@ -11450,6 +11485,9 @@ index 0000000000..a2d2bc22fc
 +  const fileSystem = yield* FileSystem.FileSystem;
 +  const textGeneration = yield* TextGeneration.TextGeneration;
 +  const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
++  const config = yield* ServerConfig.ServerConfig;
++  const path = yield* Path.Path;
++  const log = yield* makeTextPolishLog(path.join(config.stateDir, "text-polish-log.jsonl"));
 +  const scope = yield* Effect.scope;
 +  const warming = yield* Semaphore.make(1);
 +  let waiting: Run | undefined;
@@ -11522,32 +11560,276 @@ index 0000000000..a2d2bc22fc
 +  const polish = Effect.fn("TextPolish.polish")(
 +    function* (input: TextPolishInput) {
 +      const selection = yield* readSelection;
-+      const generated = yield* Effect.acquireUseRelease(
-+        Effect.suspend(() => {
-+          const run = claim(selection);
-+          return run ? Effect.succeed(run) : start(selection);
++      const started = yield* Clock.currentTimeMillis;
++      // A cancelled call is not logged; a failed or timed out one is.
++      const note = Effect.fn("TextPolish.note")(function* (ok: boolean) {
++        yield* log.record({
++          at: DateTime.formatIso(DateTime.makeUnsafe(started)),
++          ms: (yield* Clock.currentTimeMillis) - started,
++          ok,
++          provider: selection.instanceId,
++          model: selection.model,
++          tokens: null,
++          costUsd: null,
++        });
++      });
++      return yield* Effect.gen(function* () {
++        const generated = yield* Effect.acquireUseRelease(
++          Effect.suspend(() => {
++            const run = claim(selection);
++            return run ? Effect.succeed(run) : start(selection);
++          }),
++          (run) =>
++            Deferred.succeed(run.text, buildTextPolishMessage(input)).pipe(
++              Effect.andThen(Fiber.join(run.fiber)),
++            ),
++          (run) => Fiber.interrupt(run.fiber),
++        );
++        const text = generated.text.trim();
++        if (text.length === 0) {
++          return yield* new TextPolishError({ detail: "The model returned no text." });
++        }
++        return { text } satisfies TextPolishResult;
++      }).pipe(
++        Effect.timeoutOrElse({
++          duration: POLISH_TIMEOUT,
++          orElse: () => Effect.fail(new TextPolishError({ detail: "The model took too long." })),
 +        }),
-+        (run) =>
-+          Deferred.succeed(run.text, buildTextPolishMessage(input)).pipe(
-+            Effect.andThen(Fiber.join(run.fiber)),
-+          ),
-+        (run) => Fiber.interrupt(run.fiber),
++        Effect.tap(() => note(true)),
++        Effect.tapError(() => note(false)),
 +      );
-+      const text = generated.text.trim();
-+      if (text.length === 0) {
-+        return yield* new TextPolishError({ detail: "The model returned no text." });
-+      }
-+      return { text } satisfies TextPolishResult;
 +    },
-+    Effect.timeoutOrElse({
-+      duration: POLISH_TIMEOUT,
-+      orElse: () => Effect.fail(new TextPolishError({ detail: "The model took too long." })),
-+    }),
 +    Effect.mapError((cause) =>
 +      cause._tag === "TextPolishError" ? cause : new TextPolishError({ detail: cause.detail }),
 +    ),
 +  );
-+  return { polish, warm };
++  return { polish, warm, stats: log.stats };
++});
+diff --git a/apps/server/src/textGeneration/TextPolishLog.test.ts b/apps/server/src/textGeneration/TextPolishLog.test.ts
+new file mode 100644
+index 0000000000..9d64dc8910
+--- /dev/null
++++ b/apps/server/src/textGeneration/TextPolishLog.test.ts
+@@ -0,0 +1,94 @@
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, describe, it } from "@effect/vitest";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++
++import {
++  TEXT_POLISH_LOG_MAX_ENTRIES,
++  makeTextPolishLog,
++  parseTextPolishLog,
++  summarizeTextPolishLog,
++} from "./TextPolishLog.ts";
++
++const entry = (at: string, ms: number, ok = true) => ({
++  at,
++  ms,
++  ok,
++  provider: "deepseek",
++  model: "flash",
++  tokens: null,
++  costUsd: null,
++});
++
++describe("TextPolishLog", () => {
++  it("skips torn lines and keeps tokens and cost null unless reported", () => {
++    const entries = parseTextPolishLog(
++      [
++        JSON.stringify(entry("2027-01-01T10:00:00Z", 1000)),
++        '{"at":"2027-01-01T10:',
++        JSON.stringify({ ...entry("2027-01-01T11:00:00Z", 3000), tokens: 40, costUsd: 0.002 }),
++      ].join("\n"),
++    );
++    assert.equal(entries.length, 2);
++    const all = summarizeTextPolishLog(entries, {});
++    assert.equal(all.tokens, 40);
++    assert.equal(all.costUsd, 0.002);
++    assert.equal(summarizeTextPolishLog(entries.slice(0, 1), {}).tokens, null);
++  });
++
++  it("counts only finished calls in the window and sorts their times", () => {
++    const stats = summarizeTextPolishLog(
++      [
++        entry("2027-01-01T10:00:00Z", 5000),
++        entry("2027-01-01T11:00:00Z", 1000),
++        entry("2027-01-01T12:00:00Z", 9000, false),
++        entry("2026-12-01T12:00:00Z", 2000),
++      ],
++      { sinceTime: "2027-01-01T00:00:00Z", untilTime: "2027-01-02T00:00:00Z" },
++    );
++    assert.deepEqual(stats.durationsMs, [1000, 5000]);
++    assert.equal(stats.count, 2);
++    assert.equal(stats.failed, 1);
++    assert.deepEqual(stats.models, [{ provider: "deepseek", model: "flash", count: 2 }]);
++  });
++
++  it.effect("reads clean empty stats when the file is missing or only holds torn lines", () =>
++    Effect.gen(function* () {
++      const fileSystem = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-polish-log-" });
++      const filePath = path.join(directory, "missing", "log.jsonl");
++      const empty = {
++        count: 0,
++        failed: 0,
++        durationsMs: [],
++        models: [],
++        tokens: null,
++        costUsd: null,
++      };
++      const missing = yield* makeTextPolishLog(filePath);
++      assert.deepEqual(yield* missing.stats({}), empty);
++      yield* fileSystem.makeDirectory(path.dirname(filePath), { recursive: true });
++      yield* fileSystem.writeFileString(filePath, '{"at":"2027-01-01T10:\nnot json\n');
++      const torn = yield* makeTextPolishLog(filePath);
++      assert.deepEqual(yield* torn.stats({}), empty);
++    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++  );
++
++  it.effect("keeps only the newest calls", () =>
++    Effect.gen(function* () {
++      const fileSystem = yield* FileSystem.FileSystem;
++      const path = yield* Path.Path;
++      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-polish-log-" });
++      const filePath = path.join(directory, "log.jsonl");
++      const log = yield* makeTextPolishLog(filePath);
++      for (let index = 0; index < TEXT_POLISH_LOG_MAX_ENTRIES + 3; index += 1) {
++        yield* log.record(entry("2027-01-01T10:00:00Z", index));
++      }
++      const lines = (yield* fileSystem.readFileString(filePath)).trim().split("\n");
++      assert.equal(lines.length, TEXT_POLISH_LOG_MAX_ENTRIES);
++      assert.equal(JSON.parse(lines[0]!).ms, 3);
++    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++  );
++});
+diff --git a/apps/server/src/textGeneration/TextPolishLog.ts b/apps/server/src/textGeneration/TextPolishLog.ts
+new file mode 100644
+index 0000000000..6c16e599ae
+--- /dev/null
++++ b/apps/server/src/textGeneration/TextPolishLog.ts
+@@ -0,0 +1,120 @@
++import type { TextPolishStats, TextPolishStatsInput } from "@t3tools/contracts/textPolish";
++import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
++import * as Effect from "effect/Effect";
++import * as FileSystem from "effect/FileSystem";
++import * as Path from "effect/Path";
++import * as Semaphore from "effect/Semaphore";
++
++/** The oldest calls are dropped past this, so the file stays near 60 KB. */
++export const TEXT_POLISH_LOG_MAX_ENTRIES = 500;
++
++/** One call. It holds no text: not the draft, not the answer. */
++export interface TextPolishLogEntry {
++  readonly at: string;
++  readonly ms: number;
++  readonly ok: boolean;
++  readonly provider: string;
++  readonly model: string;
++  /** Null when the provider did not report it. */
++  readonly tokens: number | null;
++  readonly costUsd: number | null;
++}
++
++const isEntry = (value: unknown): value is TextPolishLogEntry => {
++  if (typeof value !== "object" || value === null) return false;
++  const entry = value as Record<string, unknown>;
++  return (
++    typeof entry.at === "string" &&
++    typeof entry.ms === "number" &&
++    typeof entry.ok === "boolean" &&
++    typeof entry.provider === "string" &&
++    typeof entry.model === "string"
++  );
++};
++
++export function parseTextPolishLog(contents: string): ReadonlyArray<TextPolishLogEntry> {
++  const entries: TextPolishLogEntry[] = [];
++  for (const line of contents.split("\n")) {
++    if (line.trim().length === 0) continue;
++    try {
++      const value: unknown = JSON.parse(line);
++      if (!isEntry(value)) continue;
++      const { tokens, costUsd } = value as Partial<TextPolishLogEntry>;
++      entries.push({
++        at: value.at,
++        ms: value.ms,
++        ok: value.ok,
++        provider: value.provider,
++        model: value.model,
++        tokens: typeof tokens === "number" ? tokens : null,
++        costUsd: typeof costUsd === "number" ? costUsd : null,
++      });
++    } catch {
++      // A torn line is skipped; the rest still counts.
++    }
++  }
++  return entries;
++}
++
++export function summarizeTextPolishLog(
++  entries: ReadonlyArray<TextPolishLogEntry>,
++  window: TextPolishStatsInput,
++): TextPolishStats {
++  const since = window.sinceTime === undefined ? -Infinity : Date.parse(window.sinceTime);
++  const until = window.untilTime === undefined ? Infinity : Date.parse(window.untilTime);
++  const inWindow = entries.filter((entry) => {
++    const at = Date.parse(entry.at);
++    return at >= since && at < until;
++  });
++  const finished = inWindow.filter((entry) => entry.ok);
++  const models = new Map<string, { provider: string; model: string; count: number }>();
++  for (const entry of finished) {
++    const key = `${entry.provider}\u0000${entry.model}`;
++    const seen = models.get(key);
++    if (seen) seen.count += 1;
++    else models.set(key, { provider: entry.provider, model: entry.model, count: 1 });
++  }
++  const sum = (pick: (entry: TextPolishLogEntry) => number | null) => {
++    const reported = finished.map(pick).filter((value) => value !== null);
++    return reported.length === 0 ? null : reported.reduce((total, value) => total + value, 0);
++  };
++  return {
++    count: finished.length,
++    failed: inWindow.length - finished.length,
++    durationsMs: finished.map((entry) => entry.ms).toSorted((a, b) => a - b),
++    models: [...models.values()].toSorted((a, b) => b.count - a.count),
++    tokens: sum((entry) => entry.tokens),
++    costUsd: sum((entry) => entry.costUsd),
++  };
++}
++
++/** A small JSON-lines file of polish calls, written so a failure never reaches the polish itself. */
++export const makeTextPolishLog = Effect.fn("TextPolishLog.make")(function* (filePath: string) {
++  const fileSystem = yield* FileSystem.FileSystem;
++  const writeContext = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
++  const writing = yield* Semaphore.make(1);
++
++  const readAll = fileSystem.readFileString(filePath).pipe(
++    Effect.map(parseTextPolishLog),
++    Effect.orElseSucceed((): ReadonlyArray<TextPolishLogEntry> => []),
++  );
++
++  const record = Effect.fn("TextPolishLog.record")(
++    function* (entry: TextPolishLogEntry) {
++      const kept = [...(yield* readAll), entry].slice(-TEXT_POLISH_LOG_MAX_ENTRIES);
++      yield* writeFileStringAtomically({
++        filePath,
++        contents: kept.map((item) => `${JSON.stringify(item)}\n`),
++      });
++    },
++    Semaphore.withPermits(writing, 1),
++    Effect.provide(writeContext),
++    Effect.ignore({ log: true }),
++  );
++
++  const stats = Effect.fn("TextPolishLog.stats")(function* (window: TextPolishStatsInput) {
++    return summarizeTextPolishLog(yield* readAll, window);
++  });
++
++  return { record, stats };
 +});
 diff --git a/apps/server/src/usage/WorkUsage.test.ts b/apps/server/src/usage/WorkUsage.test.ts
 index 0fce98254b..90b692408f 100644
@@ -14200,7 +14482,7 @@ index 05000039ff..2e6a9d05e2 100644
        };
      }
 diff --git a/apps/server/src/ws.ts b/apps/server/src/ws.ts
-index 42e9375f0c..3fadba21a9 100644
+index 42e9375f0c..9a3eece3b6 100644
 --- a/apps/server/src/ws.ts
 +++ b/apps/server/src/ws.ts
 @@ -15,6 +15,7 @@ import {
@@ -14280,7 +14562,7 @@ index 42e9375f0c..3fadba21a9 100644
            [WS_METHODS.workflowsCancel]: (input) =>
              workflows
                .cancel(input.runId, input.reason)
-@@ -4462,11 +4462,17 @@ const layerWsRpc = (
+@@ -4462,11 +4462,18 @@ const layerWsRpc = (
            [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
              processResourceMonitor.readHistory(input),
            [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
@@ -14296,10 +14578,11 @@ index 42e9375f0c..3fadba21a9 100644
            [WS_METHODS.serverListTextGeneratorModels]: (input) => textGenerators.listModels(input),
 +          [WS_METHODS.serverPolishText]: (input) => textPolish.polish(input),
 +          [WS_METHODS.serverWarmTextPolish]: () => textPolish.warm,
++          [WS_METHODS.serverGetTextPolishStats]: (input) => textPolish.stats(input),
            [WS_METHODS.serverPrepareTriage]: (input) => triage.prepare(input),
            [WS_METHODS.serverSignalProcess]: (input) => processDiagnostics.signal(input),
            [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
-@@ -5075,6 +5081,8 @@ const layerWsRpc = (
+@@ -5075,6 +5082,8 @@ const layerWsRpc = (
            [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
            [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
              threadViewers.watchPreviewTheme(threadId, theme),
@@ -18534,10 +18817,10 @@ index 0000000000..03ca7b5cd6
 +}
 diff --git a/apps/web/src/components/brew/TodoStrip.browser.test.tsx b/apps/web/src/components/brew/TodoStrip.browser.test.tsx
 new file mode 100644
-index 0000000000..1533d39cbd
+index 0000000000..51a926020b
 --- /dev/null
 +++ b/apps/web/src/components/brew/TodoStrip.browser.test.tsx
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,170 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
 +import { NodeId, PlanId, RunId } from "@t3tools/contracts/baseSchemas";
 +import type { OrchestrationV2PlanStep } from "@t3tools/contracts/orchestrationV2";
@@ -18545,6 +18828,7 @@ index 0000000000..1533d39cbd
 +import * as Effect from "effect/Effect";
 +import { expect, it, vi } from "vite-plus/test";
 +import { page, userEvent } from "vite-plus/test/browser";
++import { setAppearanceMode, setTheme } from "../../hooks/useTheme";
 +
 +// The route loads ChatView lazily; importing it here keeps its first transform out of the timeout.
 +import "~/components/ChatView";
@@ -18639,6 +18923,33 @@ index 0000000000..1533d39cbd
 +  await expect.element(list().getByText(/Step number 5/)).toBeVisible();
 +  await expect.poll(() => localStorage.getItem(TODO_STRIP_EXPANDED_KEY)).toBe("true");
 +});
++
++it.each(["dark", "light"] as const)(
++  "keeps the agent's order and marks only running steps (%s)",
++  async (mode) => {
++    setTheme("draft-malt");
++    setAppearanceMode(mode);
++    // The agent left step 1 running, finished 2 and 3, and started 4.
++    const statuses = ["running", "completed", "completed", "running", "pending"] as const;
++    await using _app = await openThread(`todo-order-${mode}`, statuses, { expanded: true });
++    await expect.element(list()).toBeVisible();
++    const items = () => [...list().element().querySelectorAll("li")];
++    await expect
++      .poll(() => items().map((item) => item.textContent?.match(/Step number \d/)?.[0]))
++      .toEqual([
++        "Step number 1",
++        "Step number 2",
++        "Step number 3",
++        "Step number 4",
++        "Step number 5",
++      ]);
++    expect(items().map((item) => item.dataset.taskStatus)).toEqual(statuses);
++    const marked = (item: HTMLElement) =>
++      getComputedStyle(item).backgroundColor !== "rgba(0, 0, 0, 0)";
++    expect(items().map((item) => marked(item))).toEqual([true, false, false, true, false]);
++    await page.elementLocator(document.querySelector("[data-brew-todo-strip]")!);
++  },
++);
 +
 +it("opens as it was left, and closes from the keyboard", async () => {
 +  await using _app = await openThread("todo-left-open", OPEN, { expanded: true });
@@ -22227,7 +22538,7 @@ index 0000000000..7124616ef3
 +    .toHaveLength(2);
 +});
 diff --git a/apps/web/src/components/chat/ThreadDetailsTasks.tsx b/apps/web/src/components/chat/ThreadDetailsTasks.tsx
-index 3997c67322..e064d4ac4e 100644
+index 3997c67322..664b2bf117 100644
 --- a/apps/web/src/components/chat/ThreadDetailsTasks.tsx
 +++ b/apps/web/src/components/chat/ThreadDetailsTasks.tsx
 @@ -25,7 +25,6 @@ export function ThreadDetailsTasks({
@@ -22238,7 +22549,7 @@ index 3997c67322..e064d4ac4e 100644
    const [expanded, setExpanded] = useState(false);
    const done = plan.steps.filter((step) => step.status === "completed").length;
    const current =
-@@ -97,47 +96,55 @@ export function ThreadDetailsTasks({
+@@ -97,47 +96,61 @@ export function ThreadDetailsTasks({
            <li className="px-2.5 py-1 text-muted-foreground/60">{gt`All done`}</li>
          ) : null}
          {(expanded ? plan.steps : current ? [current] : []).map((step) => (
@@ -22292,7 +22603,13 @@ index 3997c67322..e064d4ac4e 100644
 +export function TaskStepItem({ step }: { readonly step: OrchestrationV2PlanStep }) {
 +  const m = useMessages();
 +  return (
-+    <li className="flex min-w-0 items-start gap-2 px-2.5 py-1">
++    <li
++      data-task-status={step.status}
++      className={cn(
++        "flex min-w-0 items-start gap-2 border-l-2 border-transparent py-1 pr-2.5 pl-2",
++        step.status === "running" && "border-primary bg-primary/10",
++      )}
++    >
 +      <span
 +        aria-hidden
 +        className={cn(
@@ -22318,7 +22635,7 @@ index 3997c67322..e064d4ac4e 100644
 +          step.status === "completed"
 +            ? "text-muted-foreground/60"
 +            : step.status === "running"
-+              ? "text-foreground/90"
++              ? "font-medium text-foreground"
 +              : "text-muted-foreground",
 +        )}
 +      >
@@ -35184,20 +35501,21 @@ index 0000000000..e7ee4c2cb1
 +  ) : null;
 +}
 diff --git a/apps/web/src/components/usage/UsagePage.tsx b/apps/web/src/components/usage/UsagePage.tsx
-index a369c8a39d..c665026804 100644
+index a369c8a39d..10cb76ce4b 100644
 --- a/apps/web/src/components/usage/UsagePage.tsx
 +++ b/apps/web/src/components/usage/UsagePage.tsx
-@@ -48,7 +48,9 @@ import { isModelPickerOpen } from "../../modelPickerVisibility";
+@@ -48,7 +48,10 @@ import { isModelPickerOpen } from "../../modelPickerVisibility";
  import { shortcutLabelForCommand } from "../../keybindings";
  import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
  import { useUsage } from "../../state/usage";
 +import type { UsageExportChoice } from "./UsageExportMenu";
  import { UsageProjectBreakdown, UsageWorkTimeMetrics } from "./UsageProjectBreakdown";
++import { UsageTextPolish } from "./UsageTextPolish";
 +import { UsageTrends } from "./UsageTrends";
  import { useAtomCommand } from "../../state/use-atom-command";
  import {
    enumerateDays,
-@@ -123,13 +125,17 @@ import {
+@@ -123,13 +126,17 @@ import {
    type UsagePagePreferences,
  } from "./usagePagePreferences";
  import { useUsageViewRequest } from "../brew/brewRequests";
@@ -35216,7 +35534,7 @@ index a369c8a39d..c665026804 100644
  }
  
  const providerLabel = (provider: UsageProviderKind) => PROVIDER_PRESENTATION[provider].label;
-@@ -194,6 +200,11 @@ function UsageModelDialogHost({
+@@ -194,6 +201,11 @@ function UsageModelDialogHost({
  export function UsagePage() {
    const [preferences, setPreferences] = useState(readUsagePagePreferences);
    const [breakdown, setBreakdown] = useState<"model" | "time" | "project">("model");
@@ -35228,7 +35546,7 @@ index a369c8a39d..c665026804 100644
    useUsageViewRequest((view) => {
      setPreferences(readUsagePagePreferences());
      if (view === "project-costs") setBreakdown("project");
-@@ -204,8 +215,9 @@ export function UsagePage() {
+@@ -204,8 +216,9 @@ export function UsagePage() {
    const locale = useLocale();
    const m = useMessages();
    const shortcutTitle = (
@@ -35239,7 +35557,7 @@ index a369c8a39d..c665026804 100644
      const shortcut = shortcutLabelForCommand(keybindings, option.command, {
        context: { usagePageOpen: true },
      });
-@@ -384,7 +396,10 @@ export function UsagePage() {
+@@ -384,7 +397,10 @@ export function UsagePage() {
      if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
    }, [showingLimits, connectedLimitsEnvironments]);
  
@@ -35251,7 +35569,7 @@ index a369c8a39d..c665026804 100644
    const hours =
      shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
        ? []
-@@ -401,7 +416,7 @@ export function UsagePage() {
+@@ -401,7 +417,7 @@ export function UsagePage() {
      shownHourly && shownWindow.sinceTime !== undefined && shownWindow.untilTime !== undefined
        ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
        : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
@@ -35260,7 +35578,7 @@ index a369c8a39d..c665026804 100644
    const metricOptionLabel = METRIC_OPTIONS.find((option) => option.value === metric)?.label;
    const topbarContent = (
      <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 py-2 @4xl/usage-header:flex">
-@@ -434,7 +449,8 @@ export function UsagePage() {
+@@ -434,7 +450,8 @@ export function UsagePage() {
            />
          </WorkspaceBreadcrumbItem>
        </WorkspaceBreadcrumb>
@@ -35270,7 +35588,7 @@ index a369c8a39d..c665026804 100644
          <span className="hidden min-w-0 truncate text-xs text-muted-foreground @7xl/usage-header:block">
            {windowLabel}
          </span>
-@@ -452,7 +468,7 @@ export function UsagePage() {
+@@ -452,7 +469,7 @@ export function UsagePage() {
                if (value) selectWindow(Number(value));
              }}
            >
@@ -35279,7 +35597,7 @@ index a369c8a39d..c665026804 100644
                <Toggle key={option.days} value={String(option.days)} title={shortcutTitle(option)}>
                  {m(option.label)}
                </Toggle>
-@@ -497,7 +513,7 @@ export function UsagePage() {
+@@ -497,7 +514,7 @@ export function UsagePage() {
                <SelectValue>{windowOptionLabel && m(windowOptionLabel)}</SelectValue>
              </SelectTrigger>
              <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -35288,7 +35606,7 @@ index a369c8a39d..c665026804 100644
                  <SelectItem
                    key={option.days}
                    value={String(option.days)}
-@@ -596,6 +612,8 @@ export function UsagePage() {
+@@ -596,6 +613,8 @@ export function UsagePage() {
                  metric={metric === "tokens" ? "tokens" : "cost"}
                  breakdown={breakdown}
                  onBreakdownChange={setBreakdown}
@@ -35297,7 +35615,7 @@ index a369c8a39d..c665026804 100644
                  selectedEnvironments={selectedEnvironments}
                  hiddenProviders={hiddenProviders}
                  refreshingUsage={refreshingUsage}
-@@ -646,6 +664,8 @@ function UsageOverview({
+@@ -646,6 +665,8 @@ function UsageOverview({
    metric,
    breakdown,
    onBreakdownChange: setBreakdown,
@@ -35306,7 +35624,7 @@ index a369c8a39d..c665026804 100644
    selectedEnvironments,
    hiddenProviders,
    refreshingUsage,
-@@ -661,6 +681,8 @@ function UsageOverview({
+@@ -661,6 +682,8 @@ function UsageOverview({
    readonly metric: "tokens" | "cost";
    readonly breakdown: "model" | "time" | "project";
    readonly onBreakdownChange: (breakdown: "model" | "time" | "project") => void;
@@ -35315,7 +35633,7 @@ index a369c8a39d..c665026804 100644
    readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
    readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
    readonly refreshingUsage: boolean;
-@@ -701,6 +723,7 @@ function UsageOverview({
+@@ -701,6 +724,7 @@ function UsageOverview({
      environments: selectedEnvironments.filter((environment) => environment.canReadDiagnostics),
      sinceTime: shownWindow.sinceTime ?? new Date(`${shownWindow.sinceDay}T00:00:00`).toISOString(),
      untilTime: shownWindow.untilTime,
@@ -35323,7 +35641,7 @@ index a369c8a39d..c665026804 100644
      drivers:
        hiddenProviders.size === 0
          ? undefined
-@@ -876,6 +899,11 @@ function UsageOverview({
+@@ -876,6 +900,11 @@ function UsageOverview({
              timeZone={shownWindow.timeZone}
              hour12={hour12}
            />
@@ -35335,7 +35653,20 @@ index a369c8a39d..c665026804 100644
          </div>
        </section>
  
-@@ -948,6 +976,12 @@ function UsageOverview({
+@@ -918,6 +947,12 @@ function UsageOverview({
+         </dl>
+       </section>
+ 
++      <UsageTextPolish
++        environments={workWindow.environments}
++        sinceTime={workWindow.sinceTime}
++        untilTime={workWindow.untilTime}
++      />
++
+       {merged.totalTokens > 0 ? (
+         <section
+           className={cn("grid gap-x-12 gap-y-8 lg:grid-cols-2", figureClass(loadingPartial))}
+@@ -948,6 +983,12 @@ function UsageOverview({
          </section>
        ) : null}
  
@@ -35348,7 +35679,7 @@ index a369c8a39d..c665026804 100644
        <section className="flex flex-col gap-3">
          <div className="flex items-center justify-between gap-3">
            <h2 className="text-sm font-medium text-foreground">
-@@ -977,7 +1011,13 @@ function UsageOverview({
+@@ -977,7 +1018,13 @@ function UsageOverview({
          </div>
  
          {breakdown === "project" ? (
@@ -36432,6 +36763,344 @@ index 3f57c22877..e429fb7470 100644
    peak: number,
    count: number,
    minStep: number,
+diff --git a/apps/web/src/components/usage/UsageTextPolish.browser.test.tsx b/apps/web/src/components/usage/UsageTextPolish.browser.test.tsx
+new file mode 100644
+index 0000000000..a5de4e5bc1
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageTextPolish.browser.test.tsx
+@@ -0,0 +1,134 @@
++// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
++import { createMemoryHistory } from "@tanstack/react-router";
++import { WS_METHODS } from "@t3tools/contracts/rpc";
++import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
++import type { TextPolishStats } from "@t3tools/contracts/textPolish";
++import {
++  USAGE_CONTRACT_VERSION,
++  type UsageSummary,
++  type UsageSummaryInput,
++  type WorkUsageReport,
++} from "@t3tools/contracts/usage";
++import type * as Context from "effect/Context";
++import * as Effect from "effect/Effect";
++import { expect, it, vi } from "vite-plus/test";
++import { page } from "vite-plus/test/browser";
++
++import "~/index.css";
++import { AppRoot } from "~/AppRoot";
++import "~/components/usage/UsagePage";
++import { __setClientSettingsForTests } from "~/hooks/useSettings";
++import { getRouter } from "~/router";
++import { setAppearanceMode, setTheme } from "../../hooks/useTheme";
++import { answerRpc, installFakeEnvironment, type FakeDriver } from "../../../test/fakeEnvironment";
++import { render } from "../../../test/render";
++
++// The socket is the only fake layer.
++vi.mock(
++  "../../../../../packages/client-runtime/src/connection/driver.ts",
++  async (importOriginal) => {
++    const [actual, { fakeDriver }, Layer] = await Promise.all([
++      importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
++      import("../../../test/fakeEnvironment"),
++      import("effect/Layer"),
++    ]);
++    return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
++  },
++);
++
++const pricing = { status: "fresh", source: "test", fetchedAt: null, knownModels: 1 } as const;
++const readAt = "2026-03-17T19:12:28.000Z";
++
++// Each case reads a different window, so a cached answer from another case is never reused.
++async function openUsage(stats: TextPolishStats, windowDays = 30) {
++  await using cleanup = new AsyncDisposableStack();
++  await page.viewport(1300, 1500);
++  localStorage.setItem(
++    "t3code:usage-page-preferences:v1",
++    JSON.stringify({ metric: "cost", windowDays }),
++  );
++  cleanup.use(installFakeEnvironment([]));
++  cleanup.use(
++    answerRpc(WS_METHODS.serverGetUsageSummary, (input: UsageSummaryInput) =>
++      Effect.succeed({
++        contractVersion: USAGE_CONTRACT_VERSION,
++        readAt,
++        timeZone: input.timeZone,
++        sinceDay: input.sinceDay,
++        untilDay: input.untilDay,
++        buckets: [],
++        sources: [],
++        pricing,
++        scanDurationMs: 0,
++      } satisfies UsageSummary),
++    ),
++  );
++  cleanup.use(
++    answerRpc(WS_METHODS.serverGetWorkUsage, () =>
++      Effect.succeed({ readAt, groups: [], pricing } satisfies WorkUsageReport),
++    ),
++  );
++  cleanup.use(answerRpc(WS_METHODS.serverGetTextPolishStats, () => Effect.succeed(stats)));
++  __setClientSettingsForTests({
++    ...DEFAULT_CLIENT_SETTINGS,
++    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
++  });
++  const router = getRouter(createMemoryHistory({ initialEntries: ["/usage"] }));
++  await router.load();
++  cleanup.use(await render(<AppRoot router={router} />, { router: false }));
++  return cleanup.move();
++}
++
++const card = () => page.getByRole("region", { name: "Text Polish" });
++
++it.each(["dark", "light"] as const)(
++  "shows Text Polish apart from totals, with Not reported when nothing is reported (%s)",
++  async (mode) => {
++    setTheme("draft-malt");
++    setAppearanceMode(mode);
++    await using _app = await openUsage({
++      count: 5,
++      failed: 1,
++      durationsMs: [1100, 1400, 2200, 4100, 41000],
++      models: [
++        { provider: "deepseek", model: "deepseek-flash", count: 4 },
++        { provider: "claudeAgent", model: "claude-haiku", count: 1 },
++      ],
++      tokens: null,
++      costUsd: null,
++    });
++    await expect.element(card()).toBeVisible();
++    await expect.element(card()).toMatchTextContent(/Polishes\s*5 \(1 failed\)/);
++    await expect.element(card()).toMatchTextContent(/Median time\s*2\.2 s/);
++    await expect.element(card()).toMatchTextContent(/Slowest\s*41 s/);
++    await expect.element(card()).toMatchTextContent(/deepseek · deepseek-flash and 1 more/);
++    await expect.element(card()).toMatchTextContent(/Tokens\s*Not reported/);
++    await expect.element(card()).toMatchTextContent(/Cost\s*Not reported/);
++    await expect.element(card()).not.toMatchTextContent("$0");
++  },
++);
++
++it("shows a reported cost, and hides the card when nothing was polished", async () => {
++  {
++    await using _app = await openUsage(
++      {
++        count: 2,
++        failed: 0,
++        durationsMs: [900, 1300],
++        models: [{ provider: "antigravity", model: "gemini-helium", count: 2 }],
++        tokens: 1200,
++        costUsd: 0.004,
++      },
++      7,
++    );
++    await expect.element(card()).toMatchTextContent(/Median time\s*1\.1 s/);
++    await expect.element(card()).toMatchTextContent(/Cost\s*Under \$0\.01/);
++    await expect.element(card()).not.toMatchTextContent("Not reported");
++  }
++  await using _empty = await openUsage(
++    { count: 0, failed: 0, durationsMs: [], models: [], tokens: null, costUsd: null },
++    90,
++  );
++  await expect.element(page.getByText("Totals", { exact: true })).toBeVisible();
++  await expect.element(card()).not.toBeInTheDocument();
++});
+diff --git a/apps/web/src/components/usage/UsageTextPolish.tsx b/apps/web/src/components/usage/UsageTextPolish.tsx
+new file mode 100644
+index 0000000000..bcdf47b75b
+--- /dev/null
++++ b/apps/web/src/components/usage/UsageTextPolish.tsx
+@@ -0,0 +1,192 @@
++import { useAtomValue } from "@effect/atom-react";
++import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
++import type { TextPolishStats, TextPolishStatsInput } from "@t3tools/contracts/textPolish";
++import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
++import * as Atom from "effect/reactivity/Atom";
++import * as AsyncResult from "effect/reactivity/AsyncResult";
++import { T, useGT, useLocale } from "gt-react";
++import type { ReactNode } from "react";
++
++import { serverEnvironment } from "../../state/server";
++import { Skeleton } from "../ui/skeleton";
++
++interface TextPolishSummary {
++  readonly pending: boolean;
++  readonly read: boolean;
++  readonly count: number;
++  readonly failed: number;
++  readonly medianMs: number;
++  readonly slowestMs: number;
++  readonly models: ReadonlyArray<{ readonly label: string; readonly count: number }>;
++  readonly tokens: number | null;
++  readonly costUsd: number | null;
++}
++
++const sumReported = (current: number | null, next: number | null) =>
++  next === null ? current : (current ?? 0) + next;
++
++/** Merges the environments' logs; a median cannot be merged, so it comes from the joined times. */
++export function mergeTextPolishStats(
++  reports: ReadonlyArray<TextPolishStats>,
++  pending: boolean,
++): TextPolishSummary {
++  const durations = reports.flatMap((report) => report.durationsMs).toSorted((a, b) => a - b);
++  const models = new Map<string, number>();
++  let tokens: number | null = null;
++  let costUsd: number | null = null;
++  for (const report of reports) {
++    for (const { provider, model, count } of report.models) {
++      const label = `${provider} · ${model}`;
++      models.set(label, (models.get(label) ?? 0) + count);
++    }
++    tokens = sumReported(tokens, report.tokens);
++    costUsd = sumReported(costUsd, report.costUsd);
++  }
++  const middle = Math.floor(durations.length / 2);
++  return {
++    pending,
++    read: reports.length > 0,
++    count: reports.reduce((total, report) => total + report.count, 0),
++    failed: reports.reduce((total, report) => total + report.failed, 0),
++    medianMs:
++      durations.length === 0
++        ? 0
++        : durations.length % 2 === 1
++          ? durations[middle]!
++          : (durations[middle - 1]! + durations[middle]!) / 2,
++    slowestMs: durations.at(-1) ?? 0,
++    models: [...models.entries()]
++      .map(([label, count]) => ({ label, count }))
++      .toSorted((a, b) => b.count - a.count),
++    tokens,
++    costUsd,
++  };
++}
++
++const textPolishStatsAtom = Atom.family((key: string) =>
++  Atom.make((get) => {
++    const { environmentIds, input } = JSON.parse(key) as {
++      readonly environmentIds: readonly EnvironmentId[];
++      readonly input: TextPolishStatsInput;
++    };
++    let pending = false;
++    const reports: TextPolishStats[] = [];
++    for (const environmentId of environmentIds) {
++      const result = get(serverEnvironment.textPolishStats({ environmentId, input }));
++      const report = AsyncResult.getOrElse(result, () => null);
++      if (report === null) {
++        if (result._tag !== "Failure") pending = true;
++        continue;
++      }
++      reports.push(report);
++    }
++    return mergeTextPolishStats(reports, pending);
++  }),
++);
++
++function formatPolishTime(ms: number, locale: string) {
++  const seconds = ms / 1000;
++  return `${new Intl.NumberFormat(locale, {
++    maximumFractionDigits: seconds < 10 ? 1 : 0,
++    minimumFractionDigits: seconds < 10 ? 1 : 0,
++  }).format(seconds)} s`;
++}
++
++function Metric(props: {
++  readonly label: ReactNode;
++  readonly value: ReactNode;
++  readonly muted?: boolean;
++}) {
++  return (
++    <div className="flex min-w-0 flex-col gap-0.5">
++      <dt className="text-xs text-muted-foreground">{props.label}</dt>
++      <dd
++        className={
++          props.muted
++            ? "truncate text-base font-medium tabular-nums text-muted-foreground"
++            : "truncate text-base font-medium tabular-nums text-foreground"
++        }
++      >
++        {props.value}
++      </dd>
++    </div>
++  );
++}
++
++/**
++ * Text Polish calls from the local polish log. They are not threads, so they never reach the
++ * thread and project totals above; a provider that reports no tokens or cost reads "Not reported".
++ */
++export function UsageTextPolish(props: {
++  readonly environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>;
++  readonly sinceTime: string;
++  readonly untilTime?: string | undefined;
++}) {
++  const gt = useGT();
++  const locale = useLocale();
++  const summary = useAtomValue(
++    textPolishStatsAtom(
++      JSON.stringify({
++        environmentIds: props.environments.map((environment) => environment.environmentId),
++        input: {
++          sinceTime: props.sinceTime,
++          ...(props.untilTime === undefined ? {} : { untilTime: props.untilTime }),
++        } satisfies TextPolishStatsInput,
++      }),
++    ),
++  );
++  if (!summary.read) {
++    return summary.pending ? <Skeleton className="h-16 w-full" /> : null;
++  }
++  if (summary.count === 0 && summary.failed === 0) return null;
++  const notReported = gt`Not reported`;
++  // A real but tiny cost must not read as $0.00.
++  const floor = formatUsd(0.01, locale);
++  const costLabel =
++    summary.costUsd !== null && summary.costUsd > 0 && summary.costUsd < 0.01
++      ? gt`Under ${{ floor }}`
++      : summary.costUsd === null
++        ? notReported
++        : formatUsd(summary.costUsd, locale);
++  const [top] = summary.models;
++  const more = summary.models.length - 1;
++  const modelLabel =
++    top === undefined ? notReported : more > 0 ? gt`${top.label} and ${{ more }} more` : top.label;
++  return (
++    <section aria-label={gt`Text Polish`} className="flex flex-col gap-2">
++      <div className="flex flex-col gap-0.5">
++        <h2 className="text-sm font-medium text-foreground">
++          <T>Text Polish</T>
++        </h2>
++        <p className="text-xs text-muted-foreground">
++          <T>Kept apart from thread and project totals. No text is stored.</T>
++        </p>
++      </div>
++      <dl className="grid grid-cols-2 gap-x-6 gap-y-4 py-1 md:grid-cols-3">
++        <Metric
++          label={gt`Polishes`}
++          value={
++            summary.failed > 0
++              ? gt`${{ count: summary.count }} (${{ failed: summary.failed }} failed)`
++              : summary.count
++          }
++        />
++        <Metric
++          label={gt`Median time`}
++          value={summary.count === 0 ? "-" : formatPolishTime(summary.medianMs, locale)}
++        />
++        <Metric
++          label={gt`Slowest`}
++          value={summary.count === 0 ? "-" : formatPolishTime(summary.slowestMs, locale)}
++        />
++        <Metric label={gt`Model`} value={modelLabel} muted={top === undefined} />
++        <Metric
++          label={gt`Tokens`}
++          value={summary.tokens === null ? notReported : formatTokens(summary.tokens, locale)}
++          muted={summary.tokens === null}
++        />
++        <Metric label={gt`Cost`} value={costLabel} muted={summary.costUsd === null} />
++      </dl>
++    </section>
++  );
++}
 diff --git a/apps/web/src/components/usage/UsageThreadQuestions.tsx b/apps/web/src/components/usage/UsageThreadQuestions.tsx
 new file mode 100644
 index 0000000000..cccd088bfd
@@ -40077,7 +40746,7 @@ index 231977a5b7..01112f78f7 100644
        label: "environment-data:preview:discovered-servers",
        tag: WS_METHODS.subscribeDiscoveredLocalServers,
 diff --git a/packages/client-runtime/src/state/server.ts b/packages/client-runtime/src/state/server.ts
-index b573a29d8a..e0394267a1 100644
+index b573a29d8a..dfac3e7814 100644
 --- a/packages/client-runtime/src/state/server.ts
 +++ b/packages/client-runtime/src/state/server.ts
 @@ -1900,6 +1900,20 @@ export function createServerEnvironmentAtoms<R, E>(
@@ -40101,7 +40770,21 @@ index b573a29d8a..e0394267a1 100644
      // Totals for one thread or project from T3's own turn records. They change only when a
      // turn ends, so a slow refresh keeps an open thread current without rescanning often.
      workUsage: createEnvironmentRpcQueryAtomFamily(runtime, {
-@@ -2238,10 +2252,6 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -1908,6 +1922,13 @@ export function createServerEnvironmentAtoms<R, E>(
+       staleTimeMs: 30_000,
+       refreshIntervalMs: 60_000,
+     }),
++    // Text Polish calls from the local log, kept apart from thread and project totals.
++    textPolishStats: createEnvironmentRpcQueryAtomFamily(runtime, {
++      label: "environment-data:server:text-polish-stats",
++      tag: WS_METHODS.serverGetTextPolishStats,
++      staleTimeMs: 30_000,
++      refreshIntervalMs: 60_000,
++    }),
+     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+       label: "environment-data:server:resource-telemetry",
+       tag: WS_METHODS.subscribeResourceTelemetry,
+@@ -2238,10 +2259,6 @@ export function createServerEnvironmentAtoms<R, E>(
        tag: WS_METHODS.workflowsResume,
        concurrency: workflowRunConcurrency,
      }),
@@ -40112,7 +40795,7 @@ index b573a29d8a..e0394267a1 100644
      cancelWorkflowRun: createEnvironmentRpcCommand(runtime, {
        label: "environment-data:server:workflows:cancel",
        tag: WS_METHODS.workflowsCancel,
-@@ -2351,6 +2361,14 @@ export function createServerEnvironmentAtoms<R, E>(
+@@ -2351,6 +2368,14 @@ export function createServerEnvironmentAtoms<R, E>(
        label: "environment-data:server:list-text-generator-models",
        tag: WS_METHODS.serverListTextGeneratorModels,
      }),
@@ -40555,18 +41238,24 @@ index 0000000000..df828cf0cf
 +});
 +export type PanelAutomationResponse = typeof PanelAutomationResponse.Type;
 diff --git a/packages/contracts/src/rpc.ts b/packages/contracts/src/rpc.ts
-index 36646d1dd3..042328556e 100644
+index 36646d1dd3..10e3550c60 100644
 --- a/packages/contracts/src/rpc.ts
 +++ b/packages/contracts/src/rpc.ts
-@@ -62,6 +62,7 @@ import {
+@@ -62,6 +62,13 @@ import {
    TurnItemId,
  } from "./baseSchemas.ts";
  import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
-+import { TextPolishError, TextPolishInput, TextPolishResult } from "./textPolish.ts";
++import {
++  TextPolishError,
++  TextPolishInput,
++  TextPolishResult,
++  TextPolishStats,
++  TextPolishStatsInput,
++} from "./textPolish.ts";
  import { SecretReference } from "./secretReference.ts";
  import {
    ProviderAuthCancelInput,
-@@ -358,6 +359,7 @@ import {
+@@ -358,6 +365,7 @@ import {
    TerminalSessionSnapshot,
    TerminalWriteInput,
  } from "./terminal.ts";
@@ -40574,7 +41263,7 @@ index 36646d1dd3..042328556e 100644
  import {
    DiscoveredLocalServerList,
    ConfiguredLocalServerUrls,
-@@ -457,6 +459,14 @@ import {
+@@ -457,6 +465,14 @@ import {
    WorkUsageReport,
  } from "./usage.ts";
  import { WrappedHistory, WrappedReadError } from "./wrapped.ts";
@@ -40589,7 +41278,7 @@ index 36646d1dd3..042328556e 100644
  import {
    StorageCleanupReport,
    DatabaseReclaimError,
-@@ -487,7 +497,6 @@ import {
+@@ -487,7 +503,6 @@ import {
    WorkflowRunsUpdate,
    WorkflowRunsSubscribeInput,
  } from "./workflow.ts";
@@ -40597,7 +41286,7 @@ index 36646d1dd3..042328556e 100644
  import {
    ScheduledTaskDeleteInput,
    ScheduledTaskDeleteResult,
-@@ -644,6 +653,7 @@ export const WS_METHODS = {
+@@ -644,6 +659,7 @@ export const WS_METHODS = {
    previewReportProfiles: "preview.reportProfiles",
    previewReportStatus: "preview.reportStatus",
    previewStopLocalServer: "preview.stopLocalServer",
@@ -40605,16 +41294,17 @@ index 36646d1dd3..042328556e 100644
  
    deviceConfigure: "device.configure",
    deviceList: "device.list",
-@@ -712,6 +722,8 @@ export const WS_METHODS = {
+@@ -712,6 +728,9 @@ export const WS_METHODS = {
    serverSetTelemetryTier: "server.setTelemetryTier",
    serverReportClientError: "server.reportClientError",
    serverListTextGeneratorModels: "server.listTextGeneratorModels",
 +  serverPolishText: "server.polishText",
 +  serverWarmTextPolish: "server.warmTextPolish",
++  serverGetTextPolishStats: "server.getTextPolishStats",
    serverPrepareTriage: "server.prepareTriage",
    serverSignalProcess: "server.signalProcess",
    serverReportClientActivity: "server.reportClientActivity",
-@@ -719,6 +731,9 @@ export const WS_METHODS = {
+@@ -719,6 +738,9 @@ export const WS_METHODS = {
    serverRefreshUsageRates: "server.refreshUsageRates",
    serverGetWrappedHistory: "server.getWrappedHistory",
    serverGetWorkUsage: "server.getWorkUsage",
@@ -40624,7 +41314,7 @@ index 36646d1dd3..042328556e 100644
  
    workflowsSubscribe: "workflows.subscribe",
    workflowsCounts: "workflows.counts",
-@@ -726,7 +741,6 @@ export const WS_METHODS = {
+@@ -726,7 +748,6 @@ export const WS_METHODS = {
    workflowsAbout: "workflows.about",
    workflowsAnswer: "workflows.answer",
    workflowsResume: "workflows.resume",
@@ -40632,7 +41322,7 @@ index 36646d1dd3..042328556e 100644
    workflowsCancel: "workflows.cancel",
    workflowsGetDefinition: "workflows.getDefinition",
    workflowsSaveDefinition: "workflows.saveDefinition",
-@@ -828,6 +842,7 @@ export const WS_METHODS = {
+@@ -828,6 +849,7 @@ export const WS_METHODS = {
    subscribeTerminalMetadata: "subscribeTerminalMetadata",
    subscribePreviewEvents: "subscribePreviewEvents",
    subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
@@ -40640,7 +41330,7 @@ index 36646d1dd3..042328556e 100644
    subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
    subscribeDeviceState: "subscribeDeviceState",
    subscribeServerConfig: "subscribeServerConfig",
-@@ -1368,6 +1383,18 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
+@@ -1368,12 +1390,30 @@ const WsServerListTextGeneratorModelsRpc = Rpc.make(WS_METHODS.serverListTextGen
    error: Schema.Union([TextGeneratorError, EnvironmentAuthorizationError]),
  });
  
@@ -40659,7 +41349,19 @@ index 36646d1dd3..042328556e 100644
  const WsServerPrepareTriageRpc = Rpc.make(WS_METHODS.serverPrepareTriage, {
    payload: ServerPrepareTriageInput,
    success: ServerPrepareTriageResult,
-@@ -1386,6 +1413,26 @@ const WsServerGetWorkUsageRpc = Rpc.make(WS_METHODS.serverGetWorkUsage, {
+   error: Schema.Union([ServerPrepareTriageError, EnvironmentAuthorizationError]),
+ });
+ 
++const WsServerGetTextPolishStatsRpc = Rpc.make(WS_METHODS.serverGetTextPolishStats, {
++  payload: TextPolishStatsInput,
++  success: TextPolishStats,
++  error: EnvironmentAuthorizationError,
++});
++
+ const WsServerGetUsageSummaryRpc = Rpc.make(WS_METHODS.serverGetUsageSummary, {
+   payload: UsageSummaryInput,
+   success: UsageSummary,
+@@ -1386,6 +1426,26 @@ const WsServerGetWorkUsageRpc = Rpc.make(WS_METHODS.serverGetWorkUsage, {
    error: Schema.Union([EnvironmentAuthorizationError, UsageReadError]),
  });
  
@@ -40686,7 +41388,7 @@ index 36646d1dd3..042328556e 100644
  const WsServerRefreshUsageRatesRpc = Rpc.make(WS_METHODS.serverRefreshUsageRates, {
    payload: Schema.Struct({}),
    success: UsagePricing,
-@@ -2320,6 +2367,18 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
+@@ -2320,6 +2380,18 @@ const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewT
    stream: true,
  });
  
@@ -40705,7 +41407,7 @@ index 36646d1dd3..042328556e 100644
  const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, {
    payload: PreviewStopLocalServerInput,
    error: Schema.Union([PreviewStopLocalServerError, EnvironmentAuthorizationError]),
-@@ -2673,12 +2732,6 @@ const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
+@@ -2673,12 +2745,6 @@ const WsWorkflowsAnswerRpc = Rpc.make(WS_METHODS.workflowsAnswer, {
    error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
  });
  
@@ -40718,12 +41420,13 @@ index 36646d1dd3..042328556e 100644
  const WsWorkflowsResumeRpc = Rpc.make(WS_METHODS.workflowsResume, {
    payload: WorkflowRunResumeInput,
    error: Schema.Union([WorkflowRequestError, EnvironmentAuthorizationError]),
-@@ -2913,9 +2966,14 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2913,9 +2979,15 @@ export const WsRpcGroup = RpcGroup.make(
    WsServerSetTelemetryTierRpc,
    WsServerReportClientErrorRpc,
    WsServerListTextGeneratorModelsRpc,
 +  WsServerPolishTextRpc,
 +  WsServerWarmTextPolishRpc,
++  WsServerGetTextPolishStatsRpc,
    WsServerPrepareTriageRpc,
    WsServerGetUsageSummaryRpc,
    WsServerGetWorkUsageRpc,
@@ -40733,7 +41436,7 @@ index 36646d1dd3..042328556e 100644
    WsServerRefreshUsageRatesRpc,
    WsServerGetWrappedHistoryRpc,
    WsServerSignalProcessRpc,
-@@ -2925,7 +2983,6 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -2925,7 +2997,6 @@ export const WsRpcGroup = RpcGroup.make(
    WsWorkflowsAboutRpc,
    WsWorkflowsAnswerRpc,
    WsWorkflowsResumeRpc,
@@ -40741,7 +41444,7 @@ index 36646d1dd3..042328556e 100644
    WsWorkflowsCancelRpc,
    WsWorkflowsGetDefinitionRpc,
    WsWorkflowsSaveDefinitionRpc,
-@@ -3072,6 +3129,8 @@ export const WsRpcGroup = RpcGroup.make(
+@@ -3072,6 +3143,8 @@ export const WsRpcGroup = RpcGroup.make(
    WsPreviewReportStatusRpc,
    WsSubscribePreviewEventsRpc,
    WsSubscribeHtmlPreviewThemeRpc,
@@ -40884,10 +41587,10 @@ index 0000000000..f5ac2b5543
 +export type RecycleSkillResult = typeof RecycleSkillResult.Type;
 diff --git a/packages/contracts/src/textPolish.ts b/packages/contracts/src/textPolish.ts
 new file mode 100644
-index 0000000000..6feab467b1
+index 0000000000..4089d642fd
 --- /dev/null
 +++ b/packages/contracts/src/textPolish.ts
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,46 @@
 +import * as Schema from "effect/Schema";
 +
 +/** Longest selection one polish request accepts, in characters. */
@@ -40903,6 +41606,28 @@ index 0000000000..6feab467b1
 +
 +export const TextPolishResult = Schema.Struct({ text: Schema.String });
 +export type TextPolishResult = typeof TextPolishResult.Type;
++
++/** A window of the local polish log; both times are ISO, and the end is exclusive. */
++export const TextPolishStatsInput = Schema.Struct({
++  sinceTime: Schema.optionalKey(Schema.String),
++  untilTime: Schema.optionalKey(Schema.String),
++});
++export type TextPolishStatsInput = typeof TextPolishStatsInput.Type;
++
++/** What the polish log holds for a window. No polished text is ever stored. */
++export const TextPolishStats = Schema.Struct({
++  count: Schema.Number,
++  failed: Schema.Number,
++  /** Finished calls only, sorted, so clients can merge environments and take a median. */
++  durationsMs: Schema.Array(Schema.Number),
++  models: Schema.Array(
++    Schema.Struct({ provider: Schema.String, model: Schema.String, count: Schema.Number }),
++  ),
++  /** Null when no call in the window reported them; never zero by default. */
++  tokens: Schema.NullOr(Schema.Number),
++  costUsd: Schema.NullOr(Schema.Number),
++});
++export type TextPolishStats = typeof TextPolishStats.Type;
 +
 +export class TextPolishError extends Schema.TaggedError<TextPolishError>()("TextPolishError", {
 +  detail: Schema.String,
