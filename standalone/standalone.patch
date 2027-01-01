@@ -16544,6 +16544,48 @@ index 51e109708f..e786a58a5f 100644
                          />
                        );
                      };
+diff --git a/apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts b/apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
+index 6e7a630fda..b9f22c9c5f 100644
+--- a/apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
++++ b/apps/web/src/components/ThreadNotificationCoordinator.badge.browser.test.ts
+@@ -635,9 +635,10 @@ it("notifies when a side chat finishes", async () => {
+   expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+   expect(TestNotification.sent[0]?.options.body).toBe("Side question");
+   TestNotification.sent[0]!.dispatchEvent(new Event("click"));
++  // The side chat opens on its own page, not inside its parent.
+   expect(state.navigate).toHaveBeenCalledWith({
+     to: "/$environmentId/$threadId",
+-    params: { environmentId: EnvironmentId.make("one"), threadId: "parent" },
++    params: { environmentId: EnvironmentId.make("one"), threadId: "side-chat" },
+   });
+ });
+ 
+diff --git a/apps/web/src/components/ThreadNotificationCoordinator.tsx b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+index a2e1005dc3..71863cbec0 100644
+--- a/apps/web/src/components/ThreadNotificationCoordinator.tsx
++++ b/apps/web/src/components/ThreadNotificationCoordinator.tsx
+@@ -23,7 +23,6 @@ import {
+ } from "lucide-react";
+ 
+ import { getClientSettings, subscribeClientSettings } from "../hooks/useSettings";
+-import { resolveThreadOpenRoute } from "../lib/sideChatPane";
+ import { isWindowsPlatform } from "../lib/utils";
+ import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
+ import { environmentSummaries } from "../state/presentation";
+@@ -297,11 +296,9 @@ export function startThreadNotifications(
+     const threadRef = { environmentId, threadId: thread.id };
+     // A thread watched in its own focused window needs no toast or OS notification.
+     if (isThreadPopoutFocused(threadRef)) return;
++    // A side chat has its own page, so its notification opens it there, not its parent.
+     const openThread = () =>
+-      void router.navigate({
+-        to: "/$environmentId/$threadId",
+-        params: resolveThreadOpenRoute(threadRef, thread, false),
+-      });
++      void router.navigate({ to: "/$environmentId/$threadId", params: threadRef });
+     if (
+       inAppNotificationsEnabled &&
+       document.visibilityState === "visible" &&
 diff --git a/apps/web/src/components/UpdatingOverlay.browser.test.tsx b/apps/web/src/components/UpdatingOverlay.browser.test.tsx
 new file mode 100644
 index 0000000000..d4e1bc3319
@@ -17431,10 +17473,10 @@ index 0000000000..c69f3aab1a
 +}
 diff --git a/apps/web/src/components/brew/TextPolish.browser.test.tsx b/apps/web/src/components/brew/TextPolish.browser.test.tsx
 new file mode 100644
-index 0000000000..1e85d9b2dc
+index 0000000000..39d354e9de
 --- /dev/null
 +++ b/apps/web/src/components/brew/TextPolish.browser.test.tsx
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,386 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The app runs whole; only its server connection is replaced.
 +import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 +import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -17664,8 +17706,11 @@ index 0000000000..1e85d9b2dc
 +  await userEvent.keyboard("plz fix teh bug");
 +  expect(menu.offered()).toBe(false);
 +  await userEvent.keyboard("{Control>}a{/Control}");
-+  expect(menu.offered()).toBe(true);
++  // Selecting starts the model program without showing anything; nothing is sent.
 +  await expect.poll(composer.warmed).toBe(1);
++  await expect.element(button()).not.toBeInTheDocument();
++  expect(menu.offered()).toBe(true);
++  await expect.poll(composer.warmed).toBe(2);
 +  expect(composer.requests).toEqual([]);
 +
 +  // The click on the menu item arrives after the menu has taken focus from the editor.
@@ -17674,6 +17719,8 @@ index 0000000000..1e85d9b2dc
 +  await expect.element(card().getByText("Polishing...")).toBeVisible();
 +  expect(composer.requests).toEqual([{ text: "plz fix teh bug", partial: false }]);
 +  await expect.element(button()).not.toBeInTheDocument();
++  // A spinner without a size renders at 24 px and its turning corners make the bar scroll.
++  expect(card().element().querySelector("svg")?.getBoundingClientRect().width).toBe(16);
 +  const frame = () =>
 +    document.querySelector('[data-chat-composer-main-surface="true"]')!.getBoundingClientRect();
 +  await expect
@@ -17694,7 +17741,7 @@ index 0000000000..1e85d9b2dc
 +  await expect.poll(composer.draft).toBe("Please fix the bug.");
 +  await userEvent.keyboard("{Control>}z{/Control}");
 +  await expect.poll(composer.draft).toBe("plz fix teh bug");
-+  expect(composer.warmed()).toBe(2);
++  expect(composer.warmed()).toBeGreaterThanOrEqual(3);
 +});
 +
 +it("offers no Polish for a caret, and polishes only part of the draft", async () => {
@@ -17818,10 +17865,10 @@ index 0000000000..1e85d9b2dc
 +});
 diff --git a/apps/web/src/components/brew/TextPolish.tsx b/apps/web/src/components/brew/TextPolish.tsx
 new file mode 100644
-index 0000000000..b005be3ab1
+index 0000000000..6c997c4e90
 --- /dev/null
 +++ b/apps/web/src/components/brew/TextPolish.tsx
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,474 @@
 +import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import { TEXT_POLISH_MAX_CHARS } from "@t3tools/contracts/textPolish";
@@ -17937,6 +17984,7 @@ index 0000000000..b005be3ab1
 +  const nativeMenu = desktopMenuActions(view) !== undefined;
 +  // Escape hides the button for this selection only.
 +  const dismissed = useRef<Target | null>(null);
++  const warmed = useRef<Pick<Target, "start" | "end" | "text"> | null>(null);
 +
 +  const cancelRequest = () => {
 +    request.current?.abort();
@@ -17968,10 +18016,11 @@ index 0000000000..b005be3ab1
 +    const draft = editor.readSnapshot().value;
 +    const text = draft.slice(start, end);
 +    const partial = (draft.slice(0, start) + draft.slice(end)).trim() !== "";
-+    const same = (other: Target | null) =>
++    const same = (other: Pick<Target, "start" | "end" | "text"> | null) =>
 +      other !== null && other.start === start && other.end === end && other.text === text;
 +    if (!inEditor || selection.isCollapsed || preparePolish(text) === null) {
 +      dismissed.current = null;
++      warmed.current = null;
 +      if (target) close();
 +      return;
 +    }
@@ -17980,6 +18029,11 @@ index 0000000000..b005be3ab1
 +    if (nativeMenu) {
 +      // Selecting shows nothing here; a card for another selection goes away.
 +      if (target && !same(target)) close();
++      if (!same(warmed.current)) {
++        warmed.current = { start, end, text };
++        // Only starts the model program on the server, so the right-click and Polish that may follow are quick.
++        void warmTextPolish({ environmentId, input: {} });
++      }
 +      return;
 +    }
 +    if (!same(target)) {
@@ -18216,7 +18270,7 @@ index 0000000000..b005be3ab1
 +    return (
 +      <div className="flex items-center gap-3 py-1 ps-3 pe-1 text-sm">
 +        <span role="status" className="flex items-center gap-2 text-foreground">
-+          <Spinner />
++          <Spinner size="md" />
 +          <T>Polishing...</T>
 +        </span>
 +        <Button
@@ -23903,10 +23957,10 @@ index 0000000000..d0061cb9ae
 +}
 diff --git a/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
 new file mode 100644
-index 0000000000..5c870cc747
+index 0000000000..7fe59a6148
 --- /dev/null
 +++ b/apps/web/src/components/gemini/GeminiSurface.browser.test.tsx
-@@ -0,0 +1,1229 @@
+@@ -0,0 +1,1269 @@
 +// oxlint-disable t3code/no-mock-soup-in-tests -- The panel, store and page host are real; only the desktop app's bridge is replaced.
 +import "~/index.css";
 +
@@ -23932,6 +23986,7 @@ index 0000000000..5c870cc747
 +import { setGeminiSetting } from "./geminiSettings";
 +import { resetGeminiThreadFollow } from "./geminiThreadFollow";
 +import { GEMINI_HOME, type GeminiWebviewElement } from "./geminiWebview";
++import { readGeminiReply } from "./geminiReplyReader";
 +import { GeminiWebviewHost } from "./GeminiWebviewHost";
 +import { SendToGeminiButton } from "./SendToGeminiButton";
 +
@@ -24538,6 +24593,45 @@ index 0000000000..5c870cc747
 +  expect(getGeminiThreadLink("env-1:files-t")?.canonicalKey).toBe("chat:fileschat01");
 +});
 +
++it("offers Link chat in the toolbar until the open chat is linked, and Link Notebook for a Notebook", async () => {
++  using _state = resetGeminiState();
++  await using _screen = await render(<App threadId="toolbar-t" messageText="Hi" />);
++  const { emitNav } = await openGemini({ url: "https://gemini.google.com/app/toolbarchat01" });
++
++  const link = page.getByRole("button", { name: "Link chat" });
++  await expect.element(link).toBeVisible();
++  expect(getGeminiThreadLink("env-1:toolbar-t")).toBeNull();
++  await link.click();
++  expect(getGeminiThreadLink("env-1:toolbar-t")?.canonicalKey).toBe("chat:toolbarchat01");
++  await expect.element(link).not.toBeInTheDocument();
++  await expect.element(page.getByText("Linked", { exact: true })).toBeInTheDocument();
++
++  // Another chat is open while the thread keeps its link: the button offers to move it.
++  emitNav("https://gemini.google.com/app/toolbarchat02", true);
++  await expect.element(page.getByRole("button", { name: "Link chat" })).toBeVisible();
++
++  emitNav("https://gemini.google.com/notebook/11111111-2222-4333-8444-555555555555", true);
++  await expect.element(page.getByRole("button", { name: "Link Notebook" })).toBeVisible();
++  await expect.element(page.getByRole("button", { name: "Link chat" })).not.toBeInTheDocument();
++});
++
++it("tells an agent where to link when its thread has no chat, or only a Notebook", async () => {
++  using _state = resetGeminiState();
++  const ref = thread("refuse-t");
++  await expect(readGeminiReply(ref, 0)).resolves.toMatchObject({
++    refused: expect.stringContaining("click Link chat in the Gemini toolbar"),
++  });
++  useGeminiLinksStore.getState().linkThread("env-1:refuse-t", {
++    kind: "notebook",
++    id: "11111111-2222-4333-8444-555555555555",
++    canonicalKey: "notebook:11111111-2222-4333-8444-555555555555",
++    url: "https://gemini.google.com/notebook/11111111-2222-4333-8444-555555555555",
++  });
++  await expect(readGeminiReply(ref, 0)).resolves.toMatchObject({
++    refused: expect.stringContaining("cannot read Notebooks"),
++  });
++});
++
 +it("pastes image attachments and cancels auto-send even on Shift+Click", async () => {
 +  using _state = resetGeminiState();
 +  // Tiny valid 1x1 PNG data URL.
@@ -25138,15 +25232,15 @@ index 0000000000..5c870cc747
 +});
 diff --git a/apps/web/src/components/gemini/GeminiSurface.tsx b/apps/web/src/components/gemini/GeminiSurface.tsx
 new file mode 100644
-index 0000000000..a08b77d6e0
+index 0000000000..1603a20a5a
 --- /dev/null
 +++ b/apps/web/src/components/gemini/GeminiSurface.tsx
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,395 @@
 +import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 +import { DEFAULT_BROWSER_PROFILE_ID } from "@t3tools/contracts/browserProfile";
 +import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 +import { mSource, msg, T, useGT, useMessages } from "gt-react";
-+import { ExternalLink, Link2, MoreVertical, SquarePen } from "lucide-react";
++import { ExternalLink, HistoryIcon, Link2, MoreVertical, SquarePen } from "lucide-react";
 +import { type ReactNode, useEffect } from "react";
 +
 +import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
@@ -25412,7 +25506,7 @@ index 0000000000..a08b77d6e0
 +
 +  return (
 +    <div
-+      className="flex h-9 shrink-0 items-center gap-0.5 border-b border-border/60 px-2"
++      className="@container flex h-9 shrink-0 items-center gap-0.5 border-b border-border/60 px-2"
 +      role="group"
 +      aria-label={gt`Gemini App`}
 +    >
@@ -25439,13 +25533,16 @@ index 0000000000..a08b77d6e0
 +              <Button
 +                size="xs"
 +                variant="ghost-muted"
++                aria-label={gt`Linked chat`}
 +                onClick={() => openGeminiForThread(threadKey, threadLink.url)}
 +              />
 +            }
 +            label={gt`Open this thread's linked Gemini chat`}
 +          >
 +            <Link2 className="size-3" />
-+            <T>Linked chat</T>
++            <span className="hidden @md:inline">
++              <T>Linked chat</T>
++            </span>
 +          </SharedTooltipTrigger>
 +        )
 +      ) : openedChat && openedChat.canonicalKey !== currentBound?.canonicalKey ? (
@@ -25454,12 +25551,31 @@ index 0000000000..a08b77d6e0
 +            <Button
 +              size="xs"
 +              variant="ghost-muted"
++              aria-label={gt`Last chat`}
 +              onClick={() => openGeminiForThread(threadKey, openedChat.url)}
 +            />
 +          }
 +          label={gt`Open the Gemini chat this thread last used`}
 +        >
-+          <T>Last chat</T>
++          <span className="@md:hidden">
++            <HistoryIcon className="size-3" />
++          </span>
++          <span className="hidden @md:inline">
++            <T>Last chat</T>
++          </span>
++        </SharedTooltipTrigger>
++      ) : null}
++      {threadKey !== null && currentBound !== null && !isViewingLinked ? (
++        <SharedTooltipTrigger
++          render={<Button size="xs" variant="outline" onClick={() => void linkCurrentChat()} />}
++          label={
++            currentBound.kind === "notebook"
++              ? gt`Link this Notebook to this thread`
++              : gt`Link this chat to this thread`
++          }
++        >
++          <Link2 className="size-3" />
++          {currentBound.kind === "notebook" ? <T>Link Notebook</T> : <T>Link chat</T>}
 +        </SharedTooltipTrigger>
 +      ) : null}
 +      <span className="flex-1" />
@@ -27146,10 +27262,10 @@ index 0000000000..8a643ba056
 +});
 diff --git a/apps/web/src/components/gemini/geminiReplyReader.ts b/apps/web/src/components/gemini/geminiReplyReader.ts
 new file mode 100644
-index 0000000000..40d8b1e8b5
+index 0000000000..f599014780
 --- /dev/null
 +++ b/apps/web/src/components/gemini/geminiReplyReader.ts
-@@ -0,0 +1,249 @@
+@@ -0,0 +1,254 @@
 +/* oxlint-disable t3code/no-untranslated-copy -- These sentences answer an agent, not the user. */
 +import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 +import { GEMINI_READ_MAX_CHARS, type GeminiReplyReading } from "@t3tools/contracts/panelAutomation";
@@ -27382,10 +27498,15 @@ index 0000000000..40d8b1e8b5
 +    return { refused: "Gemini App is turned off on this computer." };
 +  const threadKey = geminiLinkThreadKey(ref);
 +  const link = getGeminiThreadLink(threadKey);
++  if (link?.kind === "notebook")
++    return {
++      refused:
++        "The Gemini item linked to this thread is a Notebook, and agents cannot read Notebooks. Ask the user to open a Gemini chat in the Gemini App tab and click Link chat in the Gemini toolbar.",
++    };
 +  if (link?.kind !== "chat")
 +    return {
 +      refused:
-+        "No Gemini chat is linked to this thread. The user can link one from the Gemini App tab.",
++        "No Gemini chat is linked to this thread. Ask the user to open the chat in the Gemini App tab and click Link chat in the Gemini toolbar, or open the more options menu there and choose Link this chat. The Browser tab is read by other tools.",
 +    };
 +  const page = findChatPage(link.canonicalKey);
 +  const webview = page && getGeminiElement(page.id);

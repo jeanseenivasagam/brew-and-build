@@ -4,6 +4,17 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.23.4 (2027-01-01)
+
+### Fixed
+- **The Polish progress bar no longer shows a scrollbar.** While it worked, its spinner was drawn too large and its turning corners made a thin scrollbar flicker beside **Cancel**. The spinner is now the right size.
+- **Polish is quick again after a right-click.** Selecting text in the composer starts the model program in the background, as before 1.23.3, so **Polish** in the right-click menu does not wait for it to start. Nothing is shown or sent when you select.
+- **A finished side chat's notification opens the side chat.** Clicking a "Thread completed" notification, or **Open thread** on its in-app popup, now takes you to the side chat itself, not to its main thread.
+
+### Improved
+- **Linking a Gemini chat is easier to find.** The bar above Gemini App now has a **Link chat** button (**Link Notebook** for a Notebook) whenever the open chat is not linked to the thread. Agents can read only a chat you have linked, so this is the step that lets Claude read it. On a narrow panel the **Linked chat** and **Last chat** buttons show only their icons so nothing is cut off.
+- **Clearer message for the agent.** If no chat is linked, or only a Notebook is, the agent is now told exactly where to click instead of a general refusal.
+
 ## 1.23.3 (2026-12-31)
 
 ### Improved
