@@ -4,6 +4,11 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.23.6 (2027-01-01)
+
+### Fixed
+- **Ultracode stays in the thread where you turn it on.** Starting a new thread, side chat, fork, delegated task (`delegate_task`), launched thread (`t3_thread_launch`), scheduled task (`schedule_task`) or remote delegation no longer carries Ultracode over unless it is part of your saved default model or requested in that task. Your chosen effort level is kept, and an old Ultracode effort level maps to Extra High with Ultracode on. Mobile-only draft, new-chat and side-chat paths are unchanged for now. (Upstream `pingdotgg/t3code#42447`, PR `#63879`.)
+
 ## 1.23.5 (2027-01-01)
 
 ### Improved

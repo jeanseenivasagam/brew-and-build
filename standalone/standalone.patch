@@ -4882,10 +4882,46 @@ index e04b0b02f3..26cfe71926 100644
  
  /**
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.test.ts b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-index ab7b78308c..1feade9ab4 100644
+index ab7b78308c..22dfbf6120 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.test.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-@@ -4268,6 +4268,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+@@ -4159,7 +4159,35 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+           ],
+         } as const;
+         const override = [{ id: "reasoningEffort", value: "max" }] as const;
++        const effort = { id: "effort", value: "high" } as const;
++        const ultracodeOn = {
++          instanceId: codexInstanceId,
++          model: "ultracode-model",
++          options: [effort, { id: "ultracode", value: true }],
++        } as const;
+         const cases = [
++          {
++            name: "Ultracode stays with the thread that turned it on",
++            parent: ultracodeOn,
++            target: {},
++            expected: { ...ultracodeOn, options: [effort] },
++            inheritedOptions: [effort],
++          },
++          {
++            name: "Ultracode in the saved default reaches the child",
++            parent: ultracodeOn,
++            settings: { defaultModelSelection: ultracodeOn },
++            target: {},
++            expected: ultracodeOn,
++            inheritedOptions: ultracodeOn.options,
++          },
++          {
++            name: "explicit Ultracode request reaches the child",
++            parent: ultracodeOn,
++            target: { options: ultracodeOn.options },
++            expected: ultracodeOn,
++            inheritedOptions: [effort],
++          },
+           {
+             name: "partial override",
+             target: { options: override },
+@@ -4268,6 +4296,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                options: [{ id: "thought_level", value: "medium" }],
              },
            },
@@ -4905,7 +4941,7 @@ index ab7b78308c..1feade9ab4 100644
            {
              name: "clear Antigravity suffix options",
              target: { providerInstanceId: antigravityId, model: "gemini-4-neon-high", options: {} },
-@@ -4399,6 +4412,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+@@ -4399,6 +4440,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                    ],
                  },
                },
@@ -4918,7 +4954,129 @@ index ab7b78308c..1feade9ab4 100644
              ],
            },
          ];
-@@ -5519,4 +5538,160 @@ describe("OrchestratorMcpService thread stop", () => {
+@@ -4415,7 +4462,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+           yield* Effect.gen(function* () {
+             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+             const capabilities = yield* service.capabilities(scope);
+-            assert.deepEqual(capabilities.inheritedOptions, inherited.options);
++            assert.deepEqual(
++              capabilities.inheritedOptions,
++              "inheritedOptions" in testCase
++                ? testCase.inheritedOptions
++                : (inherited.options ?? []),
++            );
+             yield* service.delegateTask(scope, {
+               task: "Review the change.",
+               target: yield* decodeTarget(testCase.target),
+@@ -4463,6 +4515,107 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+       }),
+   );
+ 
++  it.effect("a scheduled task keeps Ultracode only when the saved default has it", () =>
++    Effect.gen(function* () {
++      const effort = { id: "effort", value: "high" } as const;
++      const ultracodeSelection = {
++        instanceId: codexInstanceId,
++        model: "gpt-5.4",
++        options: [effort, { id: "ultracode", value: true }],
++      } as const;
++      const savedTask: ScheduledTask = {
++        id: ScheduledTaskId.make("scheduled-task:ultracode"),
++        title: "Check the build",
++        prompt: "Check the build",
++        enabled: true,
++        schedule: { type: "interval", everyMs: 3_600_000 },
++        projectId,
++        threadId: null,
++        sendMode: "queue",
++        workspaceStrategy: { type: "root" },
++        modelSelection: ultracodeSelection,
++        runtimeMode: "approval-required",
++        interactionMode: "default",
++        createdBy: "agent",
++        creationSource: "mcp",
++        createdAt: "2026-01-01T00:00:00.000Z",
++        updatedAt: "2026-01-01T00:00:00.000Z",
++        nextRunAt: null,
++        lastRunAt: null,
++        lastRunStatus: "never",
++        lastRunError: null,
++        runCount: 0,
++      };
++      const cases = [
++        {
++          name: "drops inherited Ultracode",
++          settings: {},
++          expected: { ...ultracodeSelection, options: [effort] },
++        },
++        {
++          name: "keeps Ultracode from the saved default",
++          settings: { defaultModelSelection: ultracodeSelection },
++          expected: ultracodeSelection,
++        },
++      ] as const;
++      for (const testCase of cases) {
++        const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
++        yield* Effect.gen(function* () {
++          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
++          yield* service.scheduleTask(scope, {
++            projectId,
++            prompt: "Check the build",
++            schedule: { type: "interval", everyMs: 3_600_000 },
++          });
++          const stored = yield* Ref.get(inputs);
++          assert.deepEqual(stored[0]?.modelSelection, testCase.expected, testCase.name);
++        }).pipe(
++          Effect.provide(
++            layerOrchestratorMcp({
++              settings: testCase.settings,
++              providers: [
++                providerSnapshot({
++                  instanceId: codexInstanceId,
++                  driver: ProviderDriverKind.make("codex"),
++                  model: "gpt-5.4",
++                }),
++              ],
++              adapterInstanceIds: [codexInstanceId],
++              wrapThreads: (real) =>
++                ThreadManagementService.ThreadManagementService.of({
++                  ...real,
++                  getThreadRecords: (threadId) =>
++                    Effect.succeed(
++                      threadId === parentThreadId
++                        ? parentProjection([], ultracodeSelection)
++                        : childProjection,
++                    ),
++                  dispatch: () => Effect.die("unexpected dispatch"),
++                }),
++              wrapProjects: (real) =>
++                ProjectService.ProjectService.of({
++                  ...real,
++                  getById: (id) =>
++                    Effect.succeedSome(
++                      makeProject({ id, workspaceRoot: "/repo/scheduled-ultracode" }),
++                    ),
++                }),
++              wrapScheduledTasks: (real) =>
++                ScheduledTaskService.ScheduledTaskService.of({
++                  ...real,
++                  list: () => Effect.succeed({ tasks: [] }),
++                  upsert: (input) =>
++                    Ref.update(inputs, (all) => [...all, input]).pipe(
++                      Effect.as({ task: savedTask }),
++                    ),
++                }),
++            }),
++          ),
++        );
++      }
++    }),
++  );
++
+   it.effect("a task may pick the agent's own mode only from a full-access parent", () =>
+     Effect.gen(function* () {
+       const agentId = ProviderInstanceId.make("acp-agent");
+@@ -5519,4 +5672,160 @@ describe("OrchestratorMcpService thread stop", () => {
          }).pipe(Effect.provide(layerTest));
        }),
    );
@@ -5080,7 +5238,7 @@ index ab7b78308c..1feade9ab4 100644
 +  );
  });
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 98d084b23d..d3f7469838 100644
+index 98d084b23d..7213fdb493 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
 @@ -479,6 +479,12 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
@@ -5144,6 +5302,42 @@ index 98d084b23d..d3f7469838 100644
    const normalized = withLegacyUltracodeEffort(descriptors, options);
    if (normalized === undefined) return Effect.undefined;
    const invalid = invalidOptionSelections(normalized, descriptors);
+@@ -2261,7 +2306,10 @@ const make = Effect.gen(function* () {
+       );
+     }
+ 
+-    const inheritedSelection = input.parent.thread.modelSelection;
++    const inheritedSelection = yield* ServerSettings.selectionToInherit(
++      serverSettings,
++      input.parent.thread,
++    );
+     const requestedModel = input.target?.model;
+     const antigravityTarget =
+       requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
+@@ -2988,7 +3036,12 @@ const make = Effect.gen(function* () {
+         );
+       }
+       const modelSelection =
+-        parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
++        (parent &&
++          (yield* ServerSettings.selectionToInherit(serverSettings, {
++            ...parent.thread,
++            projectId,
++          }))) ??
++        (yield* projectDefaultModelSelection(project));
+       const derivedTitle = promptTitle(input.prompt);
+       const title =
+         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
+@@ -3460,7 +3513,8 @@ const make = Effect.gen(function* () {
+         toScan.length > 0 ? yield* loadProviders : machineProviders,
+         cwd,
+       );
+-      const inherited = parent?.thread.modelSelection;
++      const inherited =
++        parent && (yield* ServerSettings.selectionToInherit(serverSettings, parent.thread));
+       const searchTerms = foldSearchText(input.search ?? "")
+         .split(/\s+/)
+         .filter(Boolean);
 diff --git a/apps/server/src/mcp/PanelAutomationBroker.test.ts b/apps/server/src/mcp/PanelAutomationBroker.test.ts
 new file mode 100644
 index 0000000000..46758dae9c
@@ -5975,6 +6169,82 @@ index 0000000000..b6ac5bf2a9
 +  TerminalReadTool,
 +  GeminiReadTool,
 +);
+diff --git a/apps/server/src/mcp/toolkits/project/handlers.test.ts b/apps/server/src/mcp/toolkits/project/handlers.test.ts
+index 5750a9d0d8..923ac45375 100644
+--- a/apps/server/src/mcp/toolkits/project/handlers.test.ts
++++ b/apps/server/src/mcp/toolkits/project/handlers.test.ts
+@@ -510,6 +510,49 @@ it.effect("launches a review only with PR access and a recognized URL", () =>
+   ),
+ );
+ 
++it.effect("a launch by a thread drops inherited Ultracode unless the launch asks for it", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
++      const callerModelSelection = {
++        instanceId: ProviderInstanceId.make("claudeAgent"),
++        model: "claude-opus",
++        options: [
++          { id: "effort", value: "high" as const },
++          { id: "ultracode", value: true as const },
++        ],
++      };
++      const { projectId, call } = yield* clientLaunchHarness({
++        runtimeModeCeiling: "full-access",
++        launched,
++        callerThread: {
++          ...liveThreadShell(ThreadId.make("thread:ultracode-bot"), {
++            runtimeMode: "full-access",
++            interactionMode: "default",
++            activeRunId: RunId.make("run:ultracode-bot"),
++          }),
++          projectId: ProjectId.make("project:client-target"),
++          providerInstanceId: callerModelSelection.instanceId,
++          modelSelection: callerModelSelection,
++        },
++      });
++
++      yield* call("t3_thread_launch", { projectId, title: "Worker" });
++      expect(launched[0]?.modelSelection).toEqual({
++        ...callerModelSelection,
++        options: [callerModelSelection.options[0]],
++      });
++
++      yield* call("t3_thread_launch", {
++        projectId,
++        title: "Worker with Ultracode",
++        modelSelection: callerModelSelection,
++      });
++      expect(launched[1]?.modelSelection).toEqual(callerModelSelection);
++    }),
++  ),
++);
++
+ it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
+   Effect.scoped(
+     Effect.gen(function* () {
+diff --git a/apps/server/src/mcp/toolkits/project/handlers.ts b/apps/server/src/mcp/toolkits/project/handlers.ts
+index f8fb13aa1c..869eb4497a 100644
+--- a/apps/server/src/mcp/toolkits/project/handlers.ts
++++ b/apps/server/src/mcp/toolkits/project/handlers.ts
+@@ -41,6 +41,7 @@ import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+ import * as ServerSettings from "../../../serverSettings.ts";
+ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+ import * as DateTime from "effect/DateTime";
++import { inheritedModelSelection } from "@t3tools/shared/model";
+ import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+ import {
+   resolveProjectFileBackedSetting,
+@@ -637,7 +638,8 @@ const launchesThread = McpToolAccess.startsThreads(
+       const modelSelection =
+         launchedModel ??
+         validatedModelSelection ??
+-        caller?.modelSelection ??
++        (caller &&
++          inheritedModelSelection(caller.modelSelection, projectSettings?.defaultModelSelection)) ??
+         (projectDefaults
+           ? resolveNewThreadModelSelection({
+               defaultSelection: projectDefaults.defaultModelSelection,
 diff --git a/apps/server/src/observability/RpcInstrumentation.ts b/apps/server/src/observability/RpcInstrumentation.ts
 index bacff96f27..04cc53bbca 100644
 --- a/apps/server/src/observability/RpcInstrumentation.ts
@@ -6668,6 +6938,28 @@ index e55fee1c1e..a4a8b5456c 100644
  import {
    autoGuardLimits,
    consecutiveAutomatedTurns,
+diff --git a/apps/server/src/orchestration-v2/Orchestrator.ts b/apps/server/src/orchestration-v2/Orchestrator.ts
+index c0d5173330..59f3a7d128 100644
+--- a/apps/server/src/orchestration-v2/Orchestrator.ts
++++ b/apps/server/src/orchestration-v2/Orchestrator.ts
+@@ -7549,7 +7549,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
+     const group = groupsFork ? (sourceGroup ?? madeGroup) : undefined;
+     const { targetThread, transfer } = yield* threadForkService
+       .plan({
+-        sourceProjection,
++        sourceProjection: {
++          ...sourceProjection,
++          thread: {
++            ...sourceProjection.thread,
++            modelSelection: yield* ServerSettings.selectionToInherit(
++              serverSettings,
++              sourceProjection.thread,
++            ),
++          },
++        },
+         sourceRun,
+         sourceProviderThread,
+         sourceTokenUsage:
 diff --git a/apps/server/src/orchestration-v2/ProjectionControlReads.test.ts b/apps/server/src/orchestration-v2/ProjectionControlReads.test.ts
 index 7ac7fc7f2e..b4c71b9823 100644
 --- a/apps/server/src/orchestration-v2/ProjectionControlReads.test.ts
@@ -7579,6 +7871,117 @@ index 320eee00b7..02541b309f 100644
  import * as Effect from "effect/Effect";
  import * as FiberMap from "effect/FiberMap";
  import * as Stream from "effect/Stream";
+diff --git a/apps/server/src/orchestration-v2/runtimeLayer.test.ts b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
+index f112d9e536..db433d1d00 100644
+--- a/apps/server/src/orchestration-v2/runtimeLayer.test.ts
++++ b/apps/server/src/orchestration-v2/runtimeLayer.test.ts
+@@ -1221,6 +1221,106 @@ const layerSharedApplicationDataPlaneTest = Layer.mergeAll(
+ );
+ 
+ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
++  it.effect("a fork inherits the thread's model without Ultracode", () =>
++    Effect.gen(function* () {
++      const orchestrator = yield* Orchestrator.OrchestratorV2;
++      const eventSink = yield* EventSink.EventSinkV2;
++      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
++      const key = "fork-ultracode";
++      const threadId = ThreadId.make(`${key}:source`);
++      const forkThreadId = ThreadId.make(`${key}:fork`);
++      const sourceSelection = {
++        instanceId: ProviderInstanceId.make("claudeAgent"),
++        model: "claude-opus-5-5",
++        options: [
++          { id: "effort", value: "high" },
++          { id: "ultracode", value: true },
++        ],
++      } satisfies ModelSelection;
++      yield* orchestrator.dispatch({
++        type: "thread.create",
++        commandId: CommandId.make(`${key}:create`),
++        createdBy: "user",
++        creationSource: "web",
++        threadId,
++        projectId: ProjectId.make(`${key}:project`),
++        title: "Ultracode source",
++        modelSelection: sourceSelection,
++        runtimeMode: "full-access",
++        interactionMode: "default",
++        branch: null,
++        worktreePath: null,
++      });
++      const now = yield* DateTime.now;
++      const runId = RunId.make(`${key}:run`);
++      const messageId = MessageId.make(`${key}:message`);
++      yield* eventSink.write({
++        events: [
++          {
++            id: EventId.make(`${key}:run`),
++            type: "run.created",
++            threadId,
++            runId,
++            occurredAt: now,
++            payload: {
++              id: runId,
++              threadId,
++              ordinal: 1,
++              providerInstanceId: sourceSelection.instanceId,
++              modelSelection: sourceSelection,
++              providerThreadId: null,
++              userMessageId: messageId,
++              rootNodeId: null,
++              activeAttemptId: null,
++              status: "completed",
++              requestedAt: now,
++              startedAt: now,
++              completedAt: now,
++              checkpointId: null,
++              contextHandoffId: null,
++            },
++          },
++          {
++            id: EventId.make(`${key}:message`),
++            type: "message.updated",
++            threadId,
++            runId,
++            occurredAt: now,
++            payload: {
++              id: messageId,
++              threadId,
++              runId,
++              nodeId: null,
++              role: "user",
++              text: "Hello",
++              attachments: [],
++              streaming: false,
++              createdBy: "user",
++              creationSource: "web",
++              createdAt: now,
++              updatedAt: now,
++            },
++          },
++        ],
++      });
++      yield* orchestrator.dispatch({
++        type: "thread.fork",
++        commandId: CommandId.make(`${key}:fork`),
++        sourceThreadId: threadId,
++        targetThreadId: forkThreadId,
++        sourcePoint: { type: "run", runId },
++        createdBy: "user",
++        creationSource: "web",
++      });
++      yield* worker.drain();
++      const fork = yield* orchestrator.getThreadProjection(forkThreadId);
++      assert.deepEqual(fork.thread.modelSelection, {
++        ...sourceSelection,
++        options: [{ id: "effort", value: "high" }],
++      });
++    }),
++  );
++
+   const seedFailingRollbackThread = (name: string) =>
+     Effect.gen(function* () {
+       const orchestrator = yield* Orchestrator.OrchestratorV2;
 diff --git a/apps/server/src/orchestration-v2/usageLimitRecovery.ts b/apps/server/src/orchestration-v2/usageLimitRecovery.ts
 index c45dfa027c..1f45b14122 100644
 --- a/apps/server/src/orchestration-v2/usageLimitRecovery.ts
@@ -7613,6 +8016,78 @@ index 452aa3b4e5..968ce77793 100644
    }
    return resolve(yield* expandHomePath(raw.trim()));
  });
+diff --git a/apps/server/src/peer/RemoteDelegation.test.ts b/apps/server/src/peer/RemoteDelegation.test.ts
+index e3056f15b8..f71eb44f48 100644
+--- a/apps/server/src/peer/RemoteDelegation.test.ts
++++ b/apps/server/src/peer/RemoteDelegation.test.ts
+@@ -1478,6 +1478,38 @@ it.effect.each([
+     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+ );
+ 
++it.effect("a task inherits the parent's options without Ultracode unless it asks for it", () =>
++  Effect.scoped(
++    Effect.gen(function* () {
++      const effort = { id: "effort", value: "high" };
++      const ultracode = { id: "ultracode", value: true };
++      const parentModelSelection = { ...modelSelection, options: [effort, ultracode] };
++      const { thread, a } = yield* setupDelegation({ parentModelSelection });
++
++      const inherited = yield* a.call("delegate_task", {
++        task: "Run the suite on the box.",
++        target: { environmentId: box.environmentId },
++      });
++      expect(inherited.isError, JSON.stringify(inherited.content)).toBe(false);
++      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
++        ...modelSelection,
++        options: [effort],
++      });
++
++      const requested = yield* a.call("delegate_task", {
++        task: "Run the suite on the box with Ultracode.",
++        target: {
++          environmentId: box.environmentId,
++          options: [effort, ultracode],
++        },
++        clientRequestId: "ultracode-requested",
++      });
++      expect(requested.isError, JSON.stringify(requested.content)).toBe(false);
++      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(parentModelSelection);
++    }),
++  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
++);
++
+ it.effect("a task naming another driver there runs on it with the options saved there", () =>
+   Effect.scoped(
+     Effect.gen(function* () {
+diff --git a/apps/server/src/peer/RemoteDelegation.ts b/apps/server/src/peer/RemoteDelegation.ts
+index e66518b569..9bb2a20fca 100644
+--- a/apps/server/src/peer/RemoteDelegation.ts
++++ b/apps/server/src/peer/RemoteDelegation.ts
+@@ -55,6 +55,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
+ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+ import * as ProjectService from "../project/ProjectService.ts";
+ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
++import * as ServerSettings from "../serverSettings.ts";
+ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
+ import { forkParked } from "../serverActivation.ts";
+ import * as PeerForwarding from "./PeerForwarding.ts";
+@@ -178,6 +179,7 @@ const make = Effect.gen(function* () {
+   const projects = yield* ProjectService.ProjectService;
+   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+   const random = yield* SecureRandom.SecureRandom;
++  const serverSettings = yield* ServerSettings.ServerSettingsService;
+   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
+     Effect.flatMap((environment) => environment.getEnvironmentId),
+   );
+@@ -315,7 +317,7 @@ const make = Effect.gen(function* () {
+       const { target } = input;
+       // The provider and model inherit as they do for a task here. Another
+       // provider there has no model to inherit, so the caller names one.
+-      const inherited = parent.thread.modelSelection;
++      const inherited = yield* ServerSettings.selectionToInherit(serverSettings, parent.thread);
+       const instanceId =
+         target.driverKind === undefined
+           ? (target.providerInstanceId ?? inherited.instanceId)
 diff --git a/apps/server/src/policy/fixtures/current.json b/apps/server/src/policy/fixtures/current.json
 index b827117448..2276abe481 100644
 --- a/apps/server/src/policy/fixtures/current.json
@@ -8771,18 +9246,21 @@ index 5c68004040..aa20c5c054 100644
    Layer.provideMerge(TraceDiagnostics.layer),
    Layer.provideMerge(TriageService.layer.pipe(Layer.provide(GitVcsDriver.layer))),
 diff --git a/apps/server/src/serverSettings.ts b/apps/server/src/serverSettings.ts
-index 1fbeb61a46..cf79d84598 100644
+index 1fbeb61a46..58ded4be76 100644
 --- a/apps/server/src/serverSettings.ts
 +++ b/apps/server/src/serverSettings.ts
-@@ -53,6 +53,7 @@ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
+@@ -52,7 +52,10 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+ import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
  import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
  import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
++import { inheritedModelSelection } from "@t3tools/shared/model";
++import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
  import * as ServerConfig from "./config.ts";
 +import { removeRetiredSkillPackFolder } from "./provider/retiredSkillPack.ts";
  import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
  import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
  import {
-@@ -318,6 +319,7 @@ const NULLABLE_MODEL_SELECTION_KEYS = [
+@@ -318,6 +321,7 @@ const NULLABLE_MODEL_SELECTION_KEYS = [
    "sourceControlWriterModelSelection",
    "reviewGuideModelSelection",
    "speechPostProcessingModelSelection",
@@ -8790,7 +9268,7 @@ index 1fbeb61a46..cf79d84598 100644
  ] as const satisfies ReadonlyArray<keyof ServerSettings>;
  
  const PROJECT_MODEL_SELECTION_KEYS = [
-@@ -859,6 +861,8 @@ const unreadableSettings = (
+@@ -859,6 +863,8 @@ const unreadableSettings = (
    sidebarAutoSettleAfterDays: null,
    sidebarAutoSettleOnMerge: false,
    promptSuggestionsEnabled: false,
@@ -8799,7 +9277,7 @@ index 1fbeb61a46..cf79d84598 100644
    telemetryTier: "off",
  });
  
-@@ -1178,7 +1182,7 @@ function foldLegacyProjectSettings(
+@@ -1178,7 +1184,7 @@ function foldLegacyProjectSettings(
  }
  
  const make = Effect.gen(function* () {
@@ -8808,7 +9286,7 @@ index 1fbeb61a46..cf79d84598 100644
    const fs = yield* FileSystem.FileSystem;
    const pathService = yield* Path.Path;
    const secretStore = yield* ServerSecretStore.ServerSecretStore;
-@@ -1996,6 +2000,10 @@ const make = Effect.gen(function* () {
+@@ -1996,6 +2002,10 @@ const make = Effect.gen(function* () {
      const startup = Effect.gen(function* () {
        yield* startWatcher;
        yield* reloadSettings;
@@ -8819,6 +9297,26 @@ index 1fbeb61a46..cf79d84598 100644
      });
  
      const startupExit = yield* Effect.exit(startup);
+@@ -2054,6 +2064,19 @@ const make = Effect.gen(function* () {
+ 
+ export const layer = Layer.effect(ServerSettingsService, make);
+ 
++/** What a thread started from another takes: Ultracode only if the project's saved default has it. */
++export const selectionToInherit = (
++  settings: ServerSettingsService["Service"],
++  thread: { readonly modelSelection: ModelSelection; readonly projectId: ProjectId },
++) =>
++  settings.getSettings.pipe(
++    Effect.map(
++      (current) => resolveProjectSettings(current, thread.projectId).settings.defaultModelSelection,
++    ),
++    Effect.orElseSucceed(() => null),
++    Effect.map((savedDefault) => inheritedModelSelection(thread.modelSelection, savedDefault)),
++  );
++
+ /**
+  * Whether the user turned off `server`'s MCP sign-in notice on this environment, or turned the
+  * agent's own server of that name off.
 diff --git a/apps/server/src/telemetry/AnalyticsService.test.ts b/apps/server/src/telemetry/AnalyticsService.test.ts
 index 0fd0a7d9d9..c161118f02 100644
 --- a/apps/server/src/telemetry/AnalyticsService.test.ts
@@ -23673,10 +24171,23 @@ index c5ed19bce0..04fc879aab 100644
            ? ([
                {
 diff --git a/apps/web/src/components/chat/useComposerSelection.ts b/apps/web/src/components/chat/useComposerSelection.ts
-index 8ea84af07c..03b6e384a9 100644
+index 8ea84af07c..5061e24bc2 100644
 --- a/apps/web/src/components/chat/useComposerSelection.ts
 +++ b/apps/web/src/components/chat/useComposerSelection.ts
-@@ -137,8 +137,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -5,7 +5,11 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ import { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+ import type { ServerProvider } from "@t3tools/contracts/server";
+ import type { UnifiedSettings } from "@t3tools/contracts/settings";
+-import { createModelSelection, normalizeSelectionOptions } from "@t3tools/shared/model";
++import {
++  createModelSelection,
++  normalizeSelectionOptions,
++  withoutUltracode,
++} from "@t3tools/shared/model";
+ import { useMessages } from "gt-react";
+ import type { Dispatch } from "react";
+ import type { ComposerThreadTarget, DraftSessionState } from "../../composerDraftStore";
+@@ -137,8 +141,8 @@ export function useComposerSelection(input: ComposerSelectionInput) {
      instanceId: ProviderInstanceId,
      model: string,
      options?: { focusComposer?: boolean },
@@ -23687,7 +24198,7 @@ index 8ea84af07c..03b6e384a9 100644
      cancelHeldComposerSend(composerTargetKey(composerDraftTarget));
      const entry = providerStatuses.find((snapshot) => snapshot.instanceId === instanceId);
      const resolvedDriverKind = entry?.driver ?? null;
-@@ -149,7 +149,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -149,7 +153,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
        resolvedDriverKind !== lockedProvider
      ) {
        if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -23696,7 +24207,7 @@ index 8ea84af07c..03b6e384a9 100644
      }
      if (
        !supportsProviderSwitchingViaHandoff &&
-@@ -165,7 +165,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -165,7 +169,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
          currentEntry.continuation.groupKey !== entry.continuation.groupKey
        ) {
          if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -23705,7 +24216,7 @@ index 8ea84af07c..03b6e384a9 100644
        }
      }
      // The picker lists an unavailable or hidden model only as the active selection, so re-picking keeps it.
-@@ -192,16 +192,19 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -192,16 +196,19 @@ export function useComposerSelection(input: ComposerSelectionInput) {
        activeThread.modelSelection.instanceId;
      const shownSelection =
        draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;
@@ -23731,7 +24242,16 @@ index 8ea84af07c..03b6e384a9 100644
      }
      const rememberedOptions = rememberedModelOptions(instanceId, resolvedModel);
      const threadSelection = activeThread.modelSelection;
-@@ -240,7 +243,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -216,7 +223,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+               threadSelection,
+               { instanceId, model: resolvedModel },
+             )
+-          ? threadSelection.options
++          ? withoutUltracode(threadSelection.options)
+           : undefined;
+     const nextModelSelection = normalizeSelectionOptions(
+       createModelSelection(instanceId, resolvedModel, pickOptions),
+@@ -240,7 +247,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
          description: modelChangeBlockReason.description,
        });
        if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -23740,7 +24260,7 @@ index 8ea84af07c..03b6e384a9 100644
      }
      setComposerDraftModelSelection(composerDraftTarget, nextModelSelection, {
        explicit: true,
-@@ -249,6 +252,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
+@@ -249,6 +256,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
      setStickyComposerModelSelection(nextModelSelection);
      if (!isLocalDraftThread) applyThreadModelPick(composerDraftTarget);
      if (options?.focusComposer !== false) scheduleComposerFocus();
@@ -23853,6 +24373,36 @@ index 4d8b963d2e..f8c2e40a50 100644
          if (isSkillReloadCommand(trimmed)) {
            void refreshProviders({
              environmentId,
+diff --git a/apps/web/src/components/chat/useSideChat.ts b/apps/web/src/components/chat/useSideChat.ts
+index 93c7d39504..4ad9921878 100644
+--- a/apps/web/src/components/chat/useSideChat.ts
++++ b/apps/web/src/components/chat/useSideChat.ts
+@@ -21,6 +21,7 @@ import {
+   sideChatHasStarted,
+   sideChatTurnKey,
+ } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
++import { inheritedModelSelection } from "@t3tools/shared/model";
+ import { useRef } from "react";
+ 
+ import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
+@@ -88,7 +89,7 @@ export function useSideChat(input: {
+     reuseUnconfirmed = true,
+   ): Promise<boolean> => {
+     const { message, draft } = content;
+-    const { runtimeMode, modelSelection } = input.readSettings();
++    const { runtimeMode, modelSelection: composerSelection } = input.readSettings();
+     const readShell = (targetThreadId: ThreadId) =>
+       readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId));
+     const turnKey = message === undefined ? undefined : sideChatTurnKey(message);
+@@ -160,6 +161,8 @@ export function useSideChat(input: {
+     if (reused !== null && sideChatHasStarted(sideChat)) {
+       return start(threadRef, content, openPanel, false);
+     }
++    const modelSelection =
++      composerSelection && inheritedModelSelection(composerSelection, sideChat.modelSelection);
+     // A recovered fork may belong to another client even if it still has no messages.
+     const discard = () => {
+       if (reused !== null || readShell(targetThreadId)?.archivedAt !== null) return;
 diff --git a/apps/web/src/components/chat/useThreadRecovery.ts b/apps/web/src/components/chat/useThreadRecovery.ts
 index ea5cdcea47..8015df8a74 100644
 --- a/apps/web/src/components/chat/useThreadRecovery.ts
@@ -39552,6 +40102,178 @@ index 272f08dbd6..4ab2535982 100644
  export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
  
  /** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
+diff --git a/apps/web/src/composerDraftStore.test.ts b/apps/web/src/composerDraftStore.test.ts
+index 710c9a3451..2795050988 100644
+--- a/apps/web/src/composerDraftStore.test.ts
++++ b/apps/web/src/composerDraftStore.test.ts
+@@ -1957,6 +1957,36 @@ describe("composerDraftStore per-model sticky options", () => {
+       },
+     );
+   });
++
++  it("keeps Ultracode on the current thread but leaves it out of sticky and remembered options", () => {
++    const store = useComposerDraftStore.getState();
++    store.setProviderModelOptions(
++      threadRef,
++      CLAUDE_AGENT_DRIVER,
++      toSelections({ effort: "high", ultracode: true }),
++      { instanceId: CLAUDE_AGENT_INSTANCE, model: "claude-opus-5-5", persistSticky: true },
++    );
++
++    expect(
++      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
++    ).toEqual(
++      modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5", { effort: "high", ultracode: true }),
++    );
++    expect(
++      useComposerDraftStore.getState().stickyModelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
++    ).toEqual(modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5", { effort: "high" }));
++    expect(
++      useComposerDraftStore.getState().stickyOptionsByModelByProvider[CLAUDE_AGENT_INSTANCE]?.[
++        "claude-opus-5-5"
++      ],
++    ).toEqual(toSelections({ effort: "high" }));
++
++    const nextThreadId = ThreadId.make("thread-after-ultracode");
++    store.applyStickyState(scopeThreadRef(TEST_ENVIRONMENT_ID, nextThreadId));
++    expect(
++      draftFor(nextThreadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
++    ).toEqual(modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5", { effort: "high" }));
++  });
+ });
+ 
+ describe("composerDraftStore sticky composer settings", () => {
+@@ -2105,6 +2135,47 @@ describe("composerDraftStore model seed migration", () => {
+       vi.useRealTimers();
+     }
+   });
++
++  it("drops Ultracode from saved sticky choices and per-model memory when loading storage", async () => {
++    vi.useFakeTimers();
++    try {
++      const stickySelection = modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5", {
++        effort: "high",
++        ultracode: true,
++      });
++      const storage = useComposerDraftStore.persist.getOptions().storage;
++      expect(storage).toBeDefined();
++      storage?.setItem(COMPOSER_DRAFT_STORAGE_KEY, {
++        version: 8,
++        state: {
++          draftsByThreadKey: {},
++          draftThreadsByThreadKey: {},
++          logicalProjectDraftThreadKeyByLogicalProjectKey: {},
++          stickyModelSelectionByProvider: { [CLAUDE_AGENT_INSTANCE]: stickySelection },
++          stickyOptionsByModelByProvider: {
++            [CLAUDE_AGENT_INSTANCE]: {
++              "claude-opus-5-5": toSelections({ effort: "high", ultracode: true }),
++            },
++          },
++          stickyActiveProvider: CLAUDE_AGENT_INSTANCE,
++        },
++      } as never);
++      await vi.advanceTimersByTimeAsync(300);
++
++      await useComposerDraftStore.persist.rehydrate();
++
++      expect(
++        useComposerDraftStore.getState().stickyModelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
++      ).toEqual(modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-5-5", { effort: "high" }));
++      expect(
++        useComposerDraftStore.getState().stickyOptionsByModelByProvider[CLAUDE_AGENT_INSTANCE]?.[
++          "claude-opus-5-5"
++        ],
++      ).toEqual(toSelections({ effort: "high" }));
++    } finally {
++      vi.useRealTimers();
++    }
++  });
+ });
+ 
+ function createMockStorage() {
+diff --git a/apps/web/src/composerDraftStore.ts b/apps/web/src/composerDraftStore.ts
+index 427f4c636d..a00840c351 100644
+--- a/apps/web/src/composerDraftStore.ts
++++ b/apps/web/src/composerDraftStore.ts
+@@ -67,8 +67,10 @@ import * as Types from "effect/Types";
+ import {
+   createModelSelection,
+   draftModelPickMatchesThread,
++  inheritedModelSelection,
+   normalizeCustomModelSlug,
+   normalizeModelSlug,
++  withoutUltracode,
+ } from "@t3tools/shared/model";
+ import * as AsyncResult from "effect/reactivity/AsyncResult";
+ import * as Atom from "effect/reactivity/Atom";
+@@ -943,11 +945,12 @@ function cloneModelSelection(selection: ModelSelection): Types.DeepMutable<Model
+ 
+ function compactModelSelectionByProvider(
+   selections: Partial<Record<ProviderInstanceId, ModelSelection>>,
++  keep = (selection: ModelSelection) => selection,
+ ): Types.DeepMutable<Record<ProviderInstanceId, ModelSelection>> {
+   const entries: Array<[string, Types.DeepMutable<ModelSelection>]> = [];
+   for (const [provider, selection] of Object.entries(selections)) {
+     if (selection !== undefined) {
+-      entries.push([provider, cloneModelSelection(selection)]);
++      entries.push([provider, cloneModelSelection(keep(selection))]);
+     }
+   }
+   return Object.fromEntries(entries) as Types.DeepMutable<
+@@ -960,7 +963,8 @@ function compactStickyOptionsByModel(
+ ): NonNullable<PersistedComposerDraftStoreState["stickyOptionsByModelByProvider"]> {
+   const result: Record<string, Record<string, ReadonlyArray<ProviderOptionSelection>>> = {};
+   for (const [instanceId, optionsByModel] of Object.entries(optionsByModelByProvider)) {
+-    for (const [modelSlug, options] of Object.entries(optionsByModel ?? {})) {
++    for (const [modelSlug, saved] of Object.entries(optionsByModel ?? {})) {
++      const options = withoutUltracode(saved);
+       if (options === undefined || options.length === 0) continue;
+       result[instanceId] ??= {};
+       result[instanceId][modelSlug] = options;
+@@ -2785,11 +2789,14 @@ function normalizeCurrentPersistedComposerDraftStoreState(
+     ),
+     draftThreadsByThreadKey,
+     logicalProjectDraftThreadKeyByLogicalProjectKey,
+-    stickyModelSelectionByProvider: compactModelSelectionByProvider(stickyModelSelectionByProvider),
+-    stickyOptionsByModelByProvider:
+-      normalizedPersistedState.stickyOptionsByModelByProvider === undefined
+-        ? seedStickyOptionsByModel(stickyModelSelectionByProvider)
+-        : compactStickyOptionsByModel(normalizedPersistedState.stickyOptionsByModelByProvider),
++    stickyModelSelectionByProvider: compactModelSelectionByProvider(
++      stickyModelSelectionByProvider,
++      inheritedModelSelection,
++    ),
++    stickyOptionsByModelByProvider: compactStickyOptionsByModel(
++      normalizedPersistedState.stickyOptionsByModelByProvider ??
++        seedStickyOptionsByModel(stickyModelSelectionByProvider),
++    ),
+     stickyActiveProvider,
+   };
+ }
+@@ -3730,19 +3737,20 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
+               // Traits for another shown model belong in per-model memory only;
+               // the sticky selection keeps its own model's traits.
+               const appliesToSticky = rememberedModel === stickyBase.model;
+-              if (providerOpts) {
++              const rememberedOpts = withoutUltracode(providerOpts);
++              if (rememberedOpts?.length) {
+                 if (appliesToSticky) {
+                   nextStickyMap[instanceKey] = createModelSelection(
+                     instanceKey,
+                     stickyBase.model,
+-                    providerOpts,
++                    rememberedOpts,
+                   );
+                 }
+                 nextOptionsByModel = {
+                   ...state.stickyOptionsByModelByProvider,
+                   [instanceKey]: {
+                     ...state.stickyOptionsByModelByProvider[instanceKey],
+-                    [rememberedModel]: providerOpts,
++                    [rememberedModel]: rememberedOpts,
+                   },
+                 };
+               } else {
 diff --git a/apps/web/src/hooks/useCopyToClipboard.test.ts b/apps/web/src/hooks/useCopyToClipboard.test.ts
 index f085d57375..1e8c2f4da8 100644
 --- a/apps/web/src/hooks/useCopyToClipboard.test.ts
@@ -39942,6 +40664,80 @@ index 60c6fe7ea8..33e96f9276 100644
    & body {
      /* Half a pixel over the Appearance code size: 13.5px by default. */
      --diffs-font-size: calc(var(--font-size-code, 13px) + 0.5px);
+diff --git a/apps/web/src/lib/chatThreadActions.test.ts b/apps/web/src/lib/chatThreadActions.test.ts
+new file mode 100644
+index 0000000000..d68f96b1d9
+--- /dev/null
++++ b/apps/web/src/lib/chatThreadActions.test.ts
+@@ -0,0 +1,47 @@
++import { describe, expect, it } from "vite-plus/test";
++import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import { createModelSelection } from "@t3tools/shared/model";
++
++import { resolveNewThreadModelSelectionOverride } from "./chatThreadActions";
++
++const claude = ProviderInstanceId.make("claudeAgent");
++
++describe("resolveNewThreadModelSelectionOverride", () => {
++  it("does not carry Ultracode into a new thread", () => {
++    const carried = createModelSelection(claude, "claude-opus-5-5", [
++      { id: "effort", value: "high" },
++      { id: "ultracode", value: true },
++    ]);
++    expect(
++      resolveNewThreadModelSelectionOverride({
++        projectDefaultSelection: null,
++        carrySelection: carried,
++        carrySourceDraftId: "draft-one",
++        destinationDraftId: "draft-two",
++      }),
++    ).toEqual(createModelSelection(claude, "claude-opus-5-5", [{ id: "effort", value: "high" }]));
++  });
++
++  it("keeps Ultracode when it is the project default, and ignores a draft carrying to itself", () => {
++    const withUltracode = createModelSelection(claude, "claude-opus-5-5", [
++      { id: "effort", value: "high" },
++      { id: "ultracode", value: true },
++    ]);
++    expect(
++      resolveNewThreadModelSelectionOverride({
++        projectDefaultSelection: withUltracode,
++        carrySelection: null,
++        carrySourceDraftId: null,
++        destinationDraftId: "draft-two",
++      }),
++    ).toBe(withUltracode);
++    expect(
++      resolveNewThreadModelSelectionOverride({
++        projectDefaultSelection: null,
++        carrySelection: withUltracode,
++        carrySourceDraftId: "draft-one",
++        destinationDraftId: "draft-one",
++      }),
++    ).toBeNull();
++  });
++});
+diff --git a/apps/web/src/lib/chatThreadActions.ts b/apps/web/src/lib/chatThreadActions.ts
+index bbb5ea4cac..b67d992b1f 100644
+--- a/apps/web/src/lib/chatThreadActions.ts
++++ b/apps/web/src/lib/chatThreadActions.ts
+@@ -1,4 +1,5 @@
+ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
++import { inheritedModelSelection } from "@t3tools/shared/model";
+ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+ import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+@@ -49,7 +50,9 @@ export function resolveNewThreadModelSelectionOverride(input: {
+ }): ModelSelection | null {
+   return (
+     input.projectDefaultSelection ??
+-    (input.carrySourceDraftId === input.destinationDraftId ? null : input.carrySelection)
++    (input.carrySourceDraftId === input.destinationDraftId
++      ? null
++      : input.carrySelection && inheritedModelSelection(input.carrySelection))
+   );
+ }
+ 
 diff --git a/apps/web/src/lib/clientErrorReporting.ts b/apps/web/src/lib/clientErrorReporting.ts
 index 35893a0fc0..3e3655bde8 100644
 --- a/apps/web/src/lib/clientErrorReporting.ts
@@ -40616,7 +41412,7 @@ index b80f2ce767..c7a212cc34 100644
  - **Floating preview**: By default, agent-opened tabs float over chat, and closing the right panel floats its browser tab (**Settings → Browser → Auto-show floating preview**). Turn this off to open agent tabs in the right panel instead and to close the panel without a float.
  - **Take control**: Click **Take control** before interacting with an agent's tab, and release control when you want the agent to resume.
 diff --git a/docs/user/composer.md b/docs/user/composer.md
-index 77babe4b68..0e11ff3322 100644
+index 77babe4b68..76fa3502c4 100644
 --- a/docs/user/composer.md
 +++ b/docs/user/composer.md
 @@ -5,7 +5,7 @@ Use the composer to send prompts, attach files, reference threads or pull reques
@@ -40627,6 +41423,15 @@ index 77babe4b68..0e11ff3322 100644
 +- **Large pastes**: Pasting 4 KiB+ of text (or any paste that would exceed the message limit) turns it into a text-file attachment so it doesn't bloat the prompt. Use `Cmd+Shift+V` (Apple) or `Ctrl+Shift+V` (Windows/Linux) to paste inline instead, or select **Paste original** beside the attachment to turn it back into text.
  
  ## Formatting
+ 
+@@ -57,7 +57,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
+ 
+ ## Custom models and defaults
+ 
+-- **Remembered defaults**: T3 Code remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
++- **Remembered defaults**: T3 Code remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default. Ultracode stays on only in the thread where you turn it on, unless your default model has it on.
+ - **Custom models**: Add unlisted models under **Models** on a provider's page in **Settings → Providers** (not supported for Antigravity, which uses its account catalog).
+ - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
  
 diff --git a/docs/user/providers-antigravity.md b/docs/user/providers-antigravity.md
 index 793ec864d3..6d96604fa2 100644
@@ -40711,6 +41516,96 @@ index c66862e565..892f2c64a4 100644
  >;
  
  export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
+diff --git a/packages/client-runtime/src/modelOptionMemory.test.ts b/packages/client-runtime/src/modelOptionMemory.test.ts
+new file mode 100644
+index 0000000000..cdc7cc9926
+--- /dev/null
++++ b/packages/client-runtime/src/modelOptionMemory.test.ts
+@@ -0,0 +1,41 @@
++import { describe, expect, it } from "vite-plus/test";
++import type { ProviderOptionSelection } from "@t3tools/contracts/model";
++import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import { createModelSelection } from "@t3tools/shared/model";
++
++import {
++  rememberModelOptions,
++  withRememberedModelOptions,
++  withStoredModelOptions,
++} from "./modelOptionMemory.ts";
++
++const codex = ProviderInstanceId.make("codex");
++const high: ProviderOptionSelection = { id: "effort", value: "high" };
++const ultracodeOn: ProviderOptionSelection = { id: "ultracode", value: true };
++
++describe("modelOptionMemory", () => {
++  it("remembers other options but not Ultracode", () => {
++    const memory = rememberModelOptions(
++      {},
++      createModelSelection(codex, "gpt-5.4", [high, ultracodeOn]),
++    );
++    expect(memory).toEqual({ [codex]: { "gpt-5.4": [high] } });
++  });
++
++  it("restores remembered options without Ultracode, but keeps a default that has it", () => {
++    const memory = { [codex]: { "gpt-5.4": [high, ultracodeOn] } };
++    const picked = createModelSelection(codex, "gpt-5.4", [{ id: "effort", value: "low" }]);
++    expect(withRememberedModelOptions(memory, picked)).toEqual(
++      createModelSelection(codex, "gpt-5.4", [high]),
++    );
++    const defaultWithUltracode = createModelSelection(codex, "gpt-5.4", [high, ultracodeOn]);
++    expect(withRememberedModelOptions(memory, defaultWithUltracode)).toBe(defaultWithUltracode);
++  });
++
++  it("drops Ultracode when the thread's own model is picked again without options", () => {
++    const stored = createModelSelection(codex, "gpt-5.4", [high, ultracodeOn]);
++    expect(withStoredModelOptions(createModelSelection(codex, "gpt-5.4"), stored)).toEqual(
++      createModelSelection(codex, "gpt-5.4", [high]),
++    );
++  });
++});
+diff --git a/packages/client-runtime/src/modelOptionMemory.ts b/packages/client-runtime/src/modelOptionMemory.ts
+index 582d64d37a..ca3dbd3c57 100644
+--- a/packages/client-runtime/src/modelOptionMemory.ts
++++ b/packages/client-runtime/src/modelOptionMemory.ts
+@@ -1,5 +1,6 @@
+ import { ProviderOptionSelection } from "@t3tools/contracts/model";
+ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
++import { inheritedModelSelection, withoutUltracode } from "@t3tools/shared/model";
+ import * as Schema from "effect/Schema";
+ 
+ /** The options last set for each model, by provider instance and model slug. */
+@@ -11,8 +12,9 @@ export type ModelOptionMemory = typeof ModelOptionMemory.Type;
+ 
+ export function rememberModelOptions(
+   memory: ModelOptionMemory,
+-  { instanceId, model, options }: ModelSelection,
++  { instanceId, model, options: picked }: ModelSelection,
+ ): ModelOptionMemory {
++  const options = withoutUltracode(picked);
+   if (!options?.length) return memory;
+   return { ...memory, [instanceId]: { ...memory[instanceId], [model]: options } };
+ }
+@@ -21,8 +23,10 @@ export function withRememberedModelOptions<T extends ModelSelection>(
+   memory: ModelOptionMemory,
+   selection: T,
+ ): T {
+-  const remembered = memory[selection.instanceId]?.[selection.model];
+-  return remembered === undefined ||
++  const remembered = withoutUltracode(memory[selection.instanceId]?.[selection.model]);
++  return !remembered?.length ||
++    // Only a saved default brings Ultracode here, and it wins over the memory.
++    withoutUltracode(selection.options) !== selection.options ||
+     JSON.stringify(remembered) === JSON.stringify(selection.options ?? [])
+     ? selection
+     : { ...selection, options: remembered };
+@@ -36,6 +40,6 @@ export function withStoredModelOptions(
+   return !selection.options?.length &&
+     selection.instanceId === stored.instanceId &&
+     selection.model === stored.model
+-    ? stored
++    ? inheritedModelSelection(stored)
+     : selection;
+ }
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
 index 1ec95573fb..e71e379a7f 100644
 --- a/packages/client-runtime/src/rpc/client.ts
@@ -42740,6 +43635,111 @@ index 41a31a14b6..18f064ed9c 100644
  
  export const CONNECT_OAUTH_SCOPES = ["openid", "profile", "email", "offline_access"] as const;
  
+diff --git a/packages/shared/src/model.test.ts b/packages/shared/src/model.test.ts
+index f94c3fa2b7..2dbc9ff70c 100644
+--- a/packages/shared/src/model.test.ts
++++ b/packages/shared/src/model.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "vite-plus/test";
+-import type { ModelCapabilities } from "@t3tools/contracts/model";
++import type { ModelCapabilities, ProviderOptionSelection } from "@t3tools/contracts/model";
+ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+ 
+ import {
+@@ -8,10 +8,12 @@ import {
+   createModelCapabilities,
+   createModelSelection,
+   getProviderOptionDescriptors,
++  inheritedModelSelection,
+   readCustomModelEntries,
+   modelSelectionsEqual,
+   pickModelSelection,
+   withImplicitFastModeDefault,
++  withoutUltracode,
+ } from "./model.ts";
+ 
+ const codexCaps: ModelCapabilities = createModelCapabilities({
+@@ -194,6 +196,42 @@ describe("readCustomModelEntries", () => {
+   });
+ });
+ 
++describe("Ultracode inheritance", () => {
++  const codex = ProviderInstanceId.make("codex");
++  const high: ProviderOptionSelection = { id: "effort", value: "high" };
++  const ultracodeOn: ProviderOptionSelection = { id: "ultracode", value: true };
++  const ultracodeOff: ProviderOptionSelection = { id: "ultracode", value: false };
++
++  it("drops Ultracode from kept options and keeps the other choices", () => {
++    expect(withoutUltracode([high, ultracodeOn])).toEqual([high]);
++    expect(withoutUltracode([high, ultracodeOff])).toEqual([high, ultracodeOff]);
++    expect(withoutUltracode([{ id: "effort", value: "ultracode" }])).toEqual([
++      { id: "effort", value: "xhigh" },
++    ]);
++    const unchanged = [high];
++    expect(withoutUltracode(unchanged)).toBe(unchanged);
++  });
++
++  it("seeds another thread without Ultracode unless that model was chosen with it", () => {
++    const selection = createModelSelection(codex, "gpt-5.4", [high, ultracodeOn]);
++    expect(inheritedModelSelection(selection)).toEqual(
++      createModelSelection(codex, "gpt-5.4", [high]),
++    );
++    expect(inheritedModelSelection(selection, selection)).toBe(selection);
++    expect(
++      inheritedModelSelection(selection, createModelSelection(codex, "gpt-5.4", [high])),
++    ).toEqual(createModelSelection(codex, "gpt-5.4", [high]));
++    expect(
++      inheritedModelSelection(
++        selection,
++        createModelSelection(codex, "gpt-5.5", [high, ultracodeOn]),
++      ),
++    ).toEqual(createModelSelection(codex, "gpt-5.4", [high]));
++    const plain = createModelSelection(codex, "gpt-5.4", [high]);
++    expect(inheritedModelSelection(plain)).toBe(plain);
++  });
++});
++
+ describe("withImplicitFastModeDefault", () => {
+   // regression: #2981 a remembered Fast mode choice must survive the implicit default on new chats
+   it("injects fastMode false only when the model exposes fastMode and no selection exists", () => {
+diff --git a/packages/shared/src/model.ts b/packages/shared/src/model.ts
+index f750f20870..e29e9fd141 100644
+--- a/packages/shared/src/model.ts
++++ b/packages/shared/src/model.ts
+@@ -556,6 +556,33 @@ export function createModelSelection(
+   return selections.length > 0 ? { ...base, options: selections } : base;
+ }
+ 
++/** Ultracode is opted into per thread, so options kept for other threads leave it out. */
++export function withoutUltracode<
++  Options extends ReadonlyArray<ProviderOptionSelection> | undefined,
++>(options: Options): Options | Array<ProviderOptionSelection> {
++  const legacy = getRawSelectionValueById(options, "effort") === "ultracode";
++  if ((getRawSelectionValueById(options, "ultracode") ?? legacy) !== true) return options;
++  return (options ?? [])
++    .filter(({ id }) => id !== "ultracode")
++    .map((option) =>
++      legacy && option.id === "effort" ? { id: "effort", value: "xhigh" } : option,
++    );
++}
++
++/** What one thread's selection seeds another with: Ultracode only if `chosen` has it on for that model. */
++export function inheritedModelSelection(
++  selection: ModelSelection,
++  chosen?: ModelSelection | null,
++): ModelSelection {
++  const options = withoutUltracode(selection.options);
++  return options === selection.options ||
++    (chosen?.instanceId === selection.instanceId &&
++      chosen.model === selection.model &&
++      withoutUltracode(chosen.options) !== chosen.options)
++    ? selection
++    : createModelSelection(selection.instanceId, selection.model, options);
++}
++
+ // A queued turn keeps its other explicit choices even if the catalog changed while offline.
+ export function normalizeQueuedCodexEffort(
+   selection: ModelSelection,
 diff --git a/packages/shared/src/personalSkillFolder.test.ts b/packages/shared/src/personalSkillFolder.test.ts
 new file mode 100644
 index 0000000000..3c161545dd
