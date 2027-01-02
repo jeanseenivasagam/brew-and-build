@@ -4,6 +4,15 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.24.0 (2027-01-02)
+
+### Added
+- **Optional Reviewer Model for the Cross-Provider Orchestrator.** In **Settings > Providers > Orchestrator**, choose a **Reviewer Model** to check the diff and test results without editing files, and to weigh in on complex code trade-offs. It is unset by default. Each task can call on it at most once for a technical tie-break and once for a QA review pass. You can override it for one thread in the model picker footer, and **Reset** returns it to your Settings default. If the Reviewer's provider is signed out or unavailable, Settings and the footer show a warning and sending is blocked until you fix it or clear the Reviewer.
+- **Resolve technical questions automatically (on by default).** A new switch in **Settings > Providers > Orchestrator** lets the Planner answer routine and complex code questions itself and note key choices in its reply. It still asks you about design, look and feel, content, manual testing, final review and irreversible actions such as commits, pushes, releases, deletes, secrets and paid actions. Turn the switch off to send more questions to you.
+
+### Improved
+- **The Orchestrator status line shows Reviewer handoffs.** Each message can show a **Reviewer** line alongside the **Handed to** Executor line, or on its own when only the Reviewer was used. Both lines have a working **Open thread** link. A Reviewer on the same provider as the Executor is counted with the Executor line.
+
 ## 1.23.6 (2027-01-01)
 
 ### Fixed

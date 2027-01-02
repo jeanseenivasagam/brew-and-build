@@ -7653,18 +7653,18 @@ index 4bba602eb7..43ea1d9dd9 100644
                  const latest = (yield* Ref.get(sessions)).get(key);
                  const openedElsewhere = [...(latest?.openScopes ?? [])].some(
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts b/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
-index 1f1ae76e4c..aef0110fff 100644
+index 1f1ae76e4c..3ab81f4b74 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnControlService.ts
 @@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
  import * as Stream from "effect/Stream";
  
  import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-+import { formatCrossProviderOrchestratorInstruction } from "@t3tools/provider-core/server/orchestrationInstructions";
++import { formatCrossProviderOrchestratorDirective } from "@t3tools/provider-core/server/orchestrationInstructions";
  import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
  import * as EventSink from "./EventSink.ts";
  import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
-@@ -436,6 +437,28 @@ export const layer: Layer.Layer<
+@@ -436,6 +437,18 @@ export const layer: Layer.Layer<
              mcpAppModelContext,
              input.threadId,
            );
@@ -7679,21 +7679,11 @@ index 1f1ae76e4c..aef0110fff 100644
 +          const steerText =
 +            steerDirective === undefined
 +              ? steerBaseText
-+              : `${steerBaseText}\n\n${formatCrossProviderOrchestratorInstruction({
-+                  providerInstanceId: steerDirective.executor.instanceId,
-+                  model: steerDirective.executor.model,
-+                  ...(steerDirective.executor.options === undefined
-+                    ? {}
-+                    : { options: steerDirective.executor.options }),
-+                  ...(steerDirective.executorLabel === undefined
-+                    ? {}
-+                    : { label: steerDirective.executorLabel }),
-+                  ...(steerDirective.mode === undefined ? {} : { mode: steerDirective.mode }),
-+                })}`;
++              : `${steerBaseText}\n\n${formatCrossProviderOrchestratorDirective(steerDirective)}`;
            yield* loaded.session.value
              .steerTurn({
                threadId: input.threadId,
-@@ -449,13 +472,7 @@ export const layer: Layer.Layer<
+@@ -449,13 +462,7 @@ export const layer: Layer.Layer<
                ...(isLaunchCompletion(storedMessage) ? { requeuedIfUnread: true } : {}),
                message: {
                  messageId: message.id,
@@ -7710,10 +7700,10 @@ index 1f1ae76e4c..aef0110fff 100644
                  creationSource: message.creationSource,
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartOrchestratorDirective.test.ts b/apps/server/src/orchestration-v2/ProviderTurnStartOrchestratorDirective.test.ts
 new file mode 100644
-index 0000000000..431d388c53
+index 0000000000..291adebc67
 --- /dev/null
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartOrchestratorDirective.test.ts
-@@ -0,0 +1,81 @@
+@@ -0,0 +1,170 @@
 +import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 +import { assert, it } from "@effect/vitest";
@@ -7792,22 +7782,111 @@ index 0000000000..431d388c53
 +        "Hand over every job that changes files or runs a build or test suite, however small.",
 +      );
 +      assert.include(turns[0]!.text, "Decide before the first edit whether the job is yours");
++      assert.include(
++        turns[0]!.text,
++        "Resolve routine and complex technical or code questions yourself",
++      );
++      assert.include(turns[0]!.text, "Tell the Executor to report technical doubts back to you");
++      assert.notInclude(turns[0]!.text, "configured Reviewer");
++    }).pipe(Effect.provide(layer));
++  }),
++);
++
++it.effect("passes a configured reviewer and the automatic technical resolution toggle", () =>
++  Effect.gen(function* () {
++    const modelSelection = {
++      instanceId: ProviderInstanceId.make("codex"),
++      model: "gpt-5.4",
++    };
++    const reviewer = {
++      instanceId: ProviderInstanceId.make("claudeAgent"),
++      model: "claude-opus-4-6",
++    };
++    const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
++    const layer = ProviderReplayHarness.layerWithRegistry(
++      { name: "provider-turn-start-orchestrator-reviewer" },
++      ProviderAdapterRegistry.layerFromAdapters([
++        makeCapturingCodexAdapter(capturedTurns, { response: "ok", modelSelection }),
++      ]),
++      { databaseLayer: SqlitePersistence.layerMemory },
++    );
++    yield* Effect.gen(function* () {
++      const orchestrator = yield* Orchestrator.OrchestratorV2;
++      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
++      const threadId = ThreadId.make("thread-start-reviewer");
++      const projectId = ProjectId.make("project-start-reviewer");
++      yield* orchestrator.dispatch({
++        type: "thread.create",
++        commandId: CommandId.make("thread-start-reviewer:create"),
++        createdBy: "user",
++        creationSource: "web",
++        threadId,
++        projectId,
++        title: "Reviewer",
++        modelSelection,
++        runtimeMode: "full-access",
++        interactionMode: "default",
++        branch: null,
++        worktreePath: null,
++      });
++      yield* orchestrator.dispatch({
++        type: "message.dispatch",
++        commandId: CommandId.make("thread-start-reviewer:message"),
++        createdBy: "user",
++        creationSource: "web",
++        threadId,
++        messageId: MessageId.make("message-start-reviewer"),
++        text: "Do the job",
++        attachments: [],
++        modelSelection,
++        context: {
++          version: 1,
++          crossProviderOrchestrator: {
++            executor: modelSelection,
++            executorLabel: "Codex / gpt-5.4",
++            mode: "always",
++            reviewer,
++            reviewerLabel: "Claude / Claude Opus 4.6",
++            autoResolveTechnical: false,
++          },
++          records: [],
++        },
++        dispatchMode: { type: "start_immediately" },
++      });
++      yield* worker.drain();
++      const turns = yield* Ref.get(capturedTurns);
++      assert.lengthOf(turns, 1);
++      assert.include(
++        turns[0]!.text,
++        'configured Reviewer, claude-opus-4-6 on provider instance "claudeAgent" (Claude / Claude Opus 4.6)',
++      );
++      assert.include(turns[0]!.text, "The Reviewer is read-only");
++      assert.include(
++        turns[0]!.text,
++        "If the configured Reviewer fails or is unavailable, report the error to the user. Never silently switch models or fall back to native subagents.",
++      );
++      assert.notInclude(
++        turns[0]!.text,
++        "Resolve routine and complex technical or code questions yourself",
++      );
++      assert.notInclude(turns[0]!.text, "\u2014");
++      assert.notInclude(turns[0]!.text, "\u2013");
 +    }).pipe(Effect.provide(layer));
 +  }),
 +);
 diff --git a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
-index 291010d9bc..3496a39c13 100644
+index 291010d9bc..8887c2ae9c 100644
 --- a/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 +++ b/apps/server/src/orchestration-v2/ProviderTurnStartService.ts
 @@ -1,3 +1,7 @@
 +import {
 +  formatCrossProviderOrchestratorDisabledInstruction,
-+  formatCrossProviderOrchestratorInstruction,
++  formatCrossProviderOrchestratorDirective,
 +} from "@t3tools/provider-core/server/orchestrationInstructions";
  import {
    CommandId,
    RunId,
-@@ -1977,10 +1981,50 @@ export const layer: Layer.Layer<
+@@ -1977,10 +1981,38 @@ export const layer: Layer.Layer<
          session,
        }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
        // Part of the user text, so every way a turn starts carries it, after the user's own words.
@@ -7822,19 +7901,7 @@ index 291010d9bc..3496a39c13 100644
 +          : providerMessage.context?.crossProviderOrchestrator;
 +      let crossProviderNote = "";
 +      if (crossProviderDirective !== undefined) {
-+        crossProviderNote = formatCrossProviderOrchestratorInstruction({
-+          providerInstanceId: crossProviderDirective.executor.instanceId,
-+          model: crossProviderDirective.executor.model,
-+          ...(crossProviderDirective.executor.options === undefined
-+            ? {}
-+            : { options: crossProviderDirective.executor.options }),
-+          ...(crossProviderDirective.executorLabel === undefined
-+            ? {}
-+            : { label: crossProviderDirective.executorLabel }),
-+          ...(crossProviderDirective.mode === undefined
-+            ? {}
-+            : { mode: crossProviderDirective.mode }),
-+        });
++        crossProviderNote = formatCrossProviderOrchestratorDirective(crossProviderDirective);
 +      } else if (!goalCommand && !isProviderCommand(providerMessage)) {
 +        const previousUserRun = projection.runs
 +          .filter(
@@ -17491,10 +17558,10 @@ index 35c964af26..d781298a9b 100644
  export type BrewFeatureIcon = keyof typeof BREW_FEATURE_ICONS;
 diff --git a/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx b/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx
 new file mode 100644
-index 0000000000..8a103d09db
+index 0000000000..e96628f56a
 --- /dev/null
 +++ b/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,293 @@
 +import "~/index.css";
 +
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -17515,8 +17582,10 @@ index 0000000000..8a103d09db
 +  resetCrossProviderOrchestratorStoreForTests,
 +  setGlobalOrchestratorExecutor,
 +  setGlobalOrchestratorPlanner,
++  setGlobalOrchestratorReviewer,
 +  setThreadOrchestratorEnabled,
 +  setThreadOrchestratorExecutorOverride,
++  setThreadOrchestratorReviewerOverride,
 +} from "./crossProviderOrchestratorStore";
 +
 +const ENV_ID = EnvironmentId.make("environment-local");
@@ -17538,7 +17607,12 @@ index 0000000000..8a103d09db
 +      checkedAt: CHECKED_AT,
 +      models: [
 +        { slug: "claude-opus-4-6", name: "Claude Opus 4.6", isCustom: false, capabilities: null },
-+        { slug: "claude-sonnet-4-6", name: "Claude Sonnet 4.6", isCustom: false, capabilities: null },
++        {
++          slug: "claude-sonnet-4-6",
++          name: "Claude Sonnet 4.6",
++          isCustom: false,
++          capabilities: null,
++        },
 +      ],
 +      slashCommands: [],
 +      skills: [],
@@ -17600,6 +17674,34 @@ index 0000000000..8a103d09db
 +  expect(getCrossProviderOrchestratorConfig().executor).toBeNull();
 +});
 +
++it("configures an optional Reviewer and the automatic technical resolution switch", async () => {
++  using _reset = resetOrchestratorState();
++  setGlobalOrchestratorPlanner(createModelSelection(CLAUDE_ID, "claude-opus-4-6"));
++  setGlobalOrchestratorExecutor(createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"));
++  setGlobalOrchestratorReviewer(createModelSelection(CLAUDE_ID, "claude-sonnet-4-6"));
++
++  const providers = makeProviders();
++  await using screen = await render(
++    <CrossProviderOrchestratorSection
++      environmentId={ENV_ID}
++      providers={providers}
++      readOnly={false}
++    />,
++  );
++
++  await expect.element(screen.getByText("Reviewer Model")).toBeVisible();
++  const autoResolveSwitch = screen.getByRole("switch", {
++    name: "Resolve technical questions automatically",
++  });
++  await expect.element(autoResolveSwitch).toHaveAttribute("aria-checked", "true");
++  await userEvent.click(autoResolveSwitch);
++  await expect.element(autoResolveSwitch).toHaveAttribute("aria-checked", "false");
++  expect(getCrossProviderOrchestratorConfig().autoResolveTechnical).toBe(false);
++
++  await userEvent.click(screen.getByRole("button", { name: "Clear Reviewer model" }));
++  expect(getCrossProviderOrchestratorConfig().reviewer).toBeNull();
++});
++
 +it("toggles Cross-Provider Orchestrator in the model picker footer, applies Planner, and resets overrides", async () => {
 +  using _reset = resetOrchestratorState();
 +  const planner = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
@@ -17635,7 +17737,9 @@ index 0000000000..8a103d09db
 +
 +  setThreadOrchestratorExecutorOverride("env:thread-1", overrideExecutor);
 +  await expect.element(screen.getByText("Thread override")).toBeVisible();
-+  await expect.element(screen.getByRole("button", { name: /Executor: Gemini Helium/ })).toBeVisible();
++  await expect
++    .element(screen.getByRole("button", { name: /Executor: Gemini Helium/ }))
++    .toBeVisible();
 +
 +  // Global Executor default remains Gemini Neon.
 +  expect(getCrossProviderOrchestratorConfig().executor).toEqual(executor);
@@ -17646,6 +17750,53 @@ index 0000000000..8a103d09db
 +
 +  await userEvent.click(screen.getByRole("button", { name: "Configure" }));
 +  expect(onClosePicker).toHaveBeenCalledTimes(1);
++});
++
++it("shows the Reviewer override pill and names the Reviewer in the footer summary", async () => {
++  using _reset = resetOrchestratorState();
++  const planner = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
++  const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
++  const reviewer = createModelSelection(CLAUDE_ID, "claude-sonnet-4-6");
++  const overrideReviewer = createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium");
++  setGlobalOrchestratorPlanner(planner);
++  setGlobalOrchestratorExecutor(executor);
++  setGlobalOrchestratorReviewer(reviewer);
++  setThreadOrchestratorEnabled("env:thread-3", true);
++
++  const providers = makeProviders();
++  const entries = providerInstanceEntriesFor(providers, DEFAULT_UNIFIED_SETTINGS, null);
++  const modelOptions = getCustomModelOptionsByInstance(DEFAULT_UNIFIED_SETTINGS, providers);
++
++  await using screen = await render(
++    <CrossProviderOrchestratorFooter
++      environmentId={ENV_ID}
++      threadKey="env:thread-3"
++      providers={providers}
++      instanceEntries={entries}
++      modelOptionsByInstance={modelOptions}
++      onApplyPlannerSelection={() => undefined}
++    />,
++  );
++
++  await expect
++    .element(screen.getByRole("button", { name: /Reviewer: Claude Sonnet 4.6/ }))
++    .toBeVisible();
++  const summary = screen.container.querySelector('[data-cross-orchestrator-summary="true"]');
++  expect(summary?.textContent).toContain("Claude Opus 4.6 plans.");
++  expect(summary?.textContent).not.toContain("plans and reviews");
++  expect(summary?.textContent).toContain("Claude Sonnet 4.6 reviews the diff and tests.");
++
++  setThreadOrchestratorReviewerOverride("env:thread-3", overrideReviewer);
++  await expect
++    .element(screen.getByRole("button", { name: /Reviewer: Gemini Helium/ }))
++    .toBeVisible();
++  await expect.element(screen.getByText("Thread override")).toBeVisible();
++
++  await userEvent.click(screen.getByRole("button", { name: /Reset per-thread overrides/ }));
++  await expect
++    .element(screen.getByRole("button", { name: /Reviewer: Claude Sonnet 4.6/ }))
++    .toBeVisible();
++  await expect.element(screen.getByText("Thread override")).not.toBeInTheDocument();
 +});
 +
 +it("shows a warning in the model picker footer when the configured Executor is signed out", async () => {
@@ -17675,12 +17826,41 @@ index 0000000000..8a103d09db
 +    "Executor model provider Antigravity is signed out.",
 +  );
 +});
++
++it("shows a warning in the model picker footer when the configured Reviewer is signed out", async () => {
++  using _reset = resetOrchestratorState();
++  setGlobalOrchestratorPlanner(createModelSelection(CLAUDE_ID, "claude-opus-4-6"));
++  setGlobalOrchestratorExecutor(createModelSelection(CLAUDE_ID, "claude-sonnet-4-6"));
++  setGlobalOrchestratorReviewer(createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"));
++  setThreadOrchestratorEnabled("env:thread-4", true);
++
++  const providers = makeProviders({ antigravitySignedOut: true });
++  const entries = providerInstanceEntriesFor(providers, DEFAULT_UNIFIED_SETTINGS, null);
++  const modelOptions = getCustomModelOptionsByInstance(DEFAULT_UNIFIED_SETTINGS, providers);
++
++  await using screen = await render(
++    <CrossProviderOrchestratorFooter
++      environmentId={ENV_ID}
++      threadKey="env:thread-4"
++      providers={providers}
++      instanceEntries={entries}
++      modelOptionsByInstance={modelOptions}
++      onApplyPlannerSelection={() => undefined}
++    />,
++  );
++
++  const warning = screen.getByRole("alert");
++  await expect.element(warning).toBeVisible();
++  expect(warning.element().textContent).toContain(
++    "Reviewer model provider Antigravity is signed out.",
++  );
++});
 diff --git a/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx b/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx
 new file mode 100644
-index 0000000000..f14966b046
+index 0000000000..86a29755de
 --- /dev/null
 +++ b/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,417 @@
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 +import type { ServerProvider } from "@t3tools/contracts/server";
@@ -17715,6 +17895,7 @@ index 0000000000..f14966b046
 +  setThreadOrchestratorExecutorOverride,
 +  setThreadOrchestratorMode,
 +  setThreadOrchestratorPlannerOverride,
++  setThreadOrchestratorReviewerOverride,
 +  useCrossProviderOrchestratorConfig,
 +  useCrossProviderOrchestratorThreadState,
 +} from "./crossProviderOrchestratorStore";
@@ -17808,6 +17989,7 @@ index 0000000000..f14966b046
 +  const validation = validateOrchestratorPair({
 +    planner: plannerSelection,
 +    executor: effective.executor,
++    reviewer: effective.reviewer,
 +    providers: props.providers,
 +  });
 +  const plannerName = plannerSelection
@@ -17815,6 +17997,9 @@ index 0000000000..f14966b046
 +    : null;
 +  const executorName = effective.executor
 +    ? resolveModelDisplayName(effective.executor, props.providers)
++    : null;
++  const reviewerName = effective.reviewer
++    ? resolveModelDisplayName(effective.reviewer, props.providers)
 +    : null;
 +  const defaultPlannerName = defaultPlanner
 +    ? resolveModelDisplayName(defaultPlanner, props.providers)
@@ -17854,6 +18039,11 @@ index 0000000000..f14966b046
 +    setThreadOrchestratorExecutorOverride(props.threadKey, selection);
 +  };
 +
++  const handleReviewerOverride = (selection: ModelSelection) => {
++    if (!props.threadKey) return;
++    setThreadOrchestratorReviewerOverride(props.threadKey, selection);
++  };
++
 +  const handleMode = (mode: CrossProviderOrchestratorMode) => {
 +    if (!props.threadKey) return;
 +    setThreadOrchestratorMode(props.threadKey, mode);
@@ -17872,6 +18062,9 @@ index 0000000000..f14966b046
 +    null;
 +  const executorEntry =
 +    props.instanceEntries.find((entry) => entry.instanceId === effective.executor?.instanceId) ??
++    null;
++  const reviewerEntry =
++    props.instanceEntries.find((entry) => entry.instanceId === effective.reviewer?.instanceId) ??
 +    null;
 +
 +  const hasConfiguredPair = effective.planner !== null || effective.executor !== null;
@@ -17970,18 +18163,39 @@ index 0000000000..f14966b046
 +              {gt`Use ${{ model: defaultPlannerName }}`}
 +            </button>
 +          ) : null}
-+          <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-+          <span className="text-muted-foreground">{gt`Executor`}</span>
-+          <RoleOverrideButton
-+            roleLabel={gt`Executor`}
-+            environmentId={props.environmentId}
-+            selection={effective.executor}
-+            providers={props.providers}
-+            instanceEntries={props.instanceEntries}
-+            modelOptionsByInstance={props.modelOptionsByInstance}
-+            disabled={props.disabled === true}
-+            onPick={handleExecutorOverride}
-+          />
++          <span className="inline-flex items-center gap-1.5">
++            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
++            <span className="text-muted-foreground">{gt`Executor`}</span>
++            <RoleOverrideButton
++              roleLabel={gt`Executor`}
++              environmentId={props.environmentId}
++              selection={effective.executor}
++              providers={props.providers}
++              instanceEntries={props.instanceEntries}
++              modelOptionsByInstance={props.modelOptionsByInstance}
++              disabled={props.disabled === true}
++              onPick={handleExecutorOverride}
++            />
++          </span>
++          {effective.reviewer !== null ? (
++            <span className="inline-flex items-center gap-1.5">
++              <ArrowRightIcon
++                aria-hidden="true"
++                className="size-3 shrink-0 text-muted-foreground"
++              />
++              <span className="text-muted-foreground">{gt`Reviewer`}</span>
++              <RoleOverrideButton
++                roleLabel={gt`Reviewer`}
++                environmentId={props.environmentId}
++                selection={effective.reviewer}
++                providers={props.providers}
++                instanceEntries={props.instanceEntries}
++                modelOptionsByInstance={props.modelOptionsByInstance}
++                disabled={props.disabled === true}
++                onPick={handleReviewerOverride}
++              />
++            </span>
++          ) : null}
 +          {effective.hasAnyOverride ? (
 +            <span className="rounded bg-accent px-1.5 py-0.5 text-2xs text-accent-foreground">
 +              {gt`Thread override`}
@@ -18013,6 +18227,22 @@ index 0000000000..f14966b046
 +          <span className="truncate">
 +            {formatOrchestratorSelectionLabel(effective.executor, props.providers)}
 +          </span>
++          {effective.reviewer !== null ? (
++            <>
++              <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0" />
++              {reviewerEntry ? (
++                <ProviderInstanceIcon
++                  driverKind={reviewerEntry.driverKind}
++                  displayName={reviewerEntry.displayName}
++                  badgeContent="none"
++                  className="size-3 shrink-0"
++                />
++              ) : null}
++              <span className="truncate">
++                {formatOrchestratorSelectionLabel(effective.reviewer, props.providers)}
++              </span>
++            </>
++          ) : null}
 +        </div>
 +      ) : (
 +        <div className="ps-0.5 text-muted-foreground">
@@ -18026,8 +18256,12 @@ index 0000000000..f14966b046
 +          className="min-h-[2lh] w-0 min-w-full ps-0.5 text-muted-foreground"
 +        >
 +          {effective.mode === "always"
-+            ? gt`${{ planner: plannerName }} plans and reviews. ${{ executor: executorName }} does every job that changes files or runs a build. Questions stay with ${{ planner: plannerName }}.`
-+            : gt`${{ planner: plannerName }} plans and reviews. ${{ executor: executorName }} does the larger jobs. Questions and small jobs stay with ${{ planner: plannerName }}.`}
++            ? reviewerName
++              ? gt`${{ planner: plannerName }} plans. ${{ executor: executorName }} does every job that changes files or runs a build. ${{ reviewer: reviewerName }} reviews the diff and tests. Questions stay with ${{ planner: plannerName }}.`
++              : gt`${{ planner: plannerName }} plans and reviews. ${{ executor: executorName }} does every job that changes files or runs a build. Questions stay with ${{ planner: plannerName }}.`
++            : reviewerName
++              ? gt`${{ planner: plannerName }} plans. ${{ executor: executorName }} does the larger jobs. ${{ reviewer: reviewerName }} reviews the diff and tests. Questions and small jobs stay with ${{ planner: plannerName }}.`
++              : gt`${{ planner: plannerName }} plans and reviews. ${{ executor: executorName }} does the larger jobs. Questions and small jobs stay with ${{ planner: plannerName }}.`}
 +        </p>
 +      ) : null}
 +
@@ -18046,10 +18280,10 @@ index 0000000000..f14966b046
 +}
 diff --git a/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx b/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx
 new file mode 100644
-index 0000000000..c69f3aab1a
+index 0000000000..6e06278181
 --- /dev/null
 +++ b/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx
-@@ -0,0 +1,202 @@
+@@ -0,0 +1,240 @@
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 +import type { ServerProvider } from "@t3tools/contracts/server";
@@ -18070,13 +18304,16 @@ index 0000000000..c69f3aab1a
 +  SettingsSection,
 +} from "../settings/settingsLayout";
 +import { useSearchableSetting } from "../settings/settingsSearch";
++import { Switch } from "../ui/switch";
 +import {
 +  type CrossProviderOrchestratorRole,
 +  validateOrchestratorPair,
 +} from "./crossProviderOrchestrator.logic";
 +import {
++  setGlobalOrchestratorAutoResolveTechnical,
 +  setGlobalOrchestratorExecutor,
 +  setGlobalOrchestratorPlanner,
++  setGlobalOrchestratorReviewer,
 +  useCrossProviderOrchestratorConfig,
 +} from "./crossProviderOrchestratorStore";
 +
@@ -18108,11 +18345,7 @@ index 0000000000..c69f3aab1a
 +  const activeEntry = entries.find((entry) => entry.instanceId === props.selection?.instanceId);
 +
 +  if (!activeInstanceId) {
-+    return (
-+      <span className="text-sm text-muted-foreground">
-+        {gt`No enabled providers`}
-+      </span>
-+    );
++    return <span className="text-sm text-muted-foreground">{gt`No enabled providers`}</span>;
 +  }
 +
 +  return (
@@ -18173,6 +18406,7 @@ index 0000000000..c69f3aab1a
 +  const validation = validateOrchestratorPair({
 +    planner: config.planner,
 +    executor: config.executor,
++    reviewer: config.reviewer,
 +    providers: props.providers,
 +  });
 +  const activeWarnings = validation.issues.filter((issue) => issue.reason !== "unset");
@@ -18230,6 +18464,46 @@ index 0000000000..c69f3aab1a
 +        }
 +      />
 +
++      <SettingsRow
++        id="orchestrator-reviewer-model"
++        title={gt`Reviewer Model`}
++        description={gt`Optional read-only reviewer that checks the diff and test results. You can also override it per thread from the model picker.`}
++        resetAction={
++          !props.readOnly && config.reviewer !== null ? (
++            <SettingResetButton
++              ariaLabel={gt`Clear Reviewer model`}
++              onClick={() => setGlobalOrchestratorReviewer(null)}
++            />
++          ) : null
++        }
++        control={
++          <OrchestratorModelPickerControl
++            role="reviewer"
++            environmentId={props.environmentId}
++            selection={config.reviewer}
++            providers={props.providers}
++            readOnly={props.readOnly}
++            onChange={setGlobalOrchestratorReviewer}
++          />
++        }
++      />
++
++      <SettingsRow
++        id="orchestrator-auto-resolve-technical"
++        title={gt`Resolve technical questions automatically`}
++        description={gt`Lets the Planner answer routine and technical questions internally and note key choices in the reply. Turn it off to send more questions to you.`}
++        control={
++          <Switch
++            checked={config.autoResolveTechnical}
++            disabled={props.readOnly}
++            onCheckedChange={(checked) =>
++              setGlobalOrchestratorAutoResolveTechnical(Boolean(checked))
++            }
++            aria-label={gt`Resolve technical questions automatically`}
++          />
++        }
++      />
++
 +      {activeWarnings.length > 0 ? (
 +        <div
 +          role="alert"
@@ -18238,9 +18512,7 @@ index 0000000000..c69f3aab1a
 +        >
 +          <AlertTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
 +          <div className="min-w-0 space-y-1">
-+            <div className="font-medium text-foreground">
-+              {gt`Provider attention needed`}
-+            </div>
++            <div className="font-medium text-foreground">{gt`Provider attention needed`}</div>
 +            {activeWarnings.map((issue) => (
 +              <p key={`${issue.role}:${issue.reason}`} className="text-muted-foreground">
 +                {issue.message}
@@ -19711,10 +19983,10 @@ index 1a3020de89..7db1fdefbd 100644
        title: m(msg("Open a thread to see the cheat sheet.")),
 diff --git a/apps/web/src/components/brew/crossProviderOrchestrator.logic.test.ts b/apps/web/src/components/brew/crossProviderOrchestrator.logic.test.ts
 new file mode 100644
-index 0000000000..501f9af248
+index 0000000000..22d7594460
 --- /dev/null
 +++ b/apps/web/src/components/brew/crossProviderOrchestrator.logic.test.ts
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,592 @@
 +import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 +import type { ServerProvider } from "@t3tools/contracts/server";
 +import { createModelSelection } from "@t3tools/shared/model";
@@ -19739,12 +20011,15 @@ index 0000000000..501f9af248
 +  getCrossProviderOrchestratorThreadState,
 +  migrateThreadOrchestratorState,
 +  resetCrossProviderOrchestratorStoreForTests,
++  setGlobalOrchestratorAutoResolveTechnical,
 +  setGlobalOrchestratorExecutor,
 +  setGlobalOrchestratorPlanner,
++  setGlobalOrchestratorReviewer,
 +  setThreadOrchestratorEnabled,
 +  setThreadOrchestratorExecutorOverride,
 +  setThreadOrchestratorMode,
 +  setThreadOrchestratorPlannerOverride,
++  setThreadOrchestratorReviewerOverride,
 +} from "./crossProviderOrchestratorStore";
 +
 +const CHECKED_AT = "2026-12-26T00:00:00.000Z";
@@ -19827,23 +20102,52 @@ index 0000000000..501f9af248
 +    const executorOverride = createModelSelection(CLAUDE_ID, "claude-sonnet-4-6");
 +
 +    const fromDefaults = resolveEffectiveOrchestratorState(
-+      { planner: plannerDefault, executor: executorDefault },
++      {
++        planner: plannerDefault,
++        executor: executorDefault,
++        reviewer: null,
++        autoResolveTechnical: true,
++      },
 +      { enabled: true },
 +    );
 +    expect(fromDefaults.enabled).toBe(true);
 +    expect(fromDefaults.planner).toEqual(plannerDefault);
 +    expect(fromDefaults.executor).toEqual(executorDefault);
++    expect(fromDefaults.reviewer).toBeNull();
++    expect(fromDefaults.autoResolveTechnical).toBe(true);
++    expect(fromDefaults.hasReviewerOverride).toBe(false);
 +    expect(fromDefaults.hasAnyOverride).toBe(false);
 +
++    const reviewerDefault = createModelSelection(CLAUDE_ID, "claude-sonnet-4-6");
++    const reviewerOverride = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
 +    const withOverride = resolveEffectiveOrchestratorState(
-+      { planner: plannerDefault, executor: executorDefault },
-+      { enabled: true, executorOverride },
++      {
++        planner: plannerDefault,
++        executor: executorDefault,
++        reviewer: reviewerDefault,
++        autoResolveTechnical: false,
++      },
++      { enabled: true, executorOverride, reviewerOverride },
 +    );
 +    expect(withOverride.planner).toEqual(plannerDefault);
 +    expect(withOverride.executor).toEqual(executorOverride);
++    expect(withOverride.reviewer).toEqual(reviewerOverride);
++    expect(withOverride.autoResolveTechnical).toBe(false);
 +    expect(withOverride.hasPlannerOverride).toBe(false);
 +    expect(withOverride.hasExecutorOverride).toBe(true);
++    expect(withOverride.hasReviewerOverride).toBe(true);
 +    expect(withOverride.hasAnyOverride).toBe(true);
++
++    const reviewerFromDefault = resolveEffectiveOrchestratorState(
++      {
++        planner: plannerDefault,
++        executor: executorDefault,
++        reviewer: reviewerDefault,
++        autoResolveTechnical: true,
++      },
++      { enabled: true },
++    );
++    expect(reviewerFromDefault.reviewer).toEqual(reviewerDefault);
 +  });
 +
 +  it("validates ready cross-provider pairs in both directions", () => {
@@ -19900,6 +20204,95 @@ index 0000000000..501f9af248
 +    expect(missing.issues[1]?.reason).toBe("unset");
 +  });
 +
++  it("treats a null Reviewer as optional and validates a configured Reviewer", () => {
++    const planner = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
++    const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
++    const withoutReviewer = validateOrchestratorPair({
++      planner,
++      executor,
++      reviewer: null,
++      providers: PROVIDERS,
++    });
++    expect(withoutReviewer.ready).toBe(true);
++    expect(withoutReviewer.reviewer).toBeNull();
++    expect(withoutReviewer.issues).toEqual([]);
++    expect(withoutReviewer.blockingMessage).toBeNull();
++
++    const validReviewer = validateOrchestratorPair({
++      planner,
++      executor,
++      reviewer: createModelSelection(CLAUDE_ID, "claude-sonnet-4-6"),
++      providers: PROVIDERS,
++    });
++    expect(validReviewer.ready).toBe(true);
++    expect(validReviewer.reviewer?.ok).toBe(true);
++    expect(validReviewer.issues).toEqual([]);
++
++    const signedOutReviewer = validateOrchestratorPair({
++      planner,
++      executor,
++      reviewer: createModelSelection(CODEX_ID, "gpt-5.4"),
++      providers: PROVIDERS,
++    });
++    expect(signedOutReviewer.ready).toBe(false);
++    expect(signedOutReviewer.reviewer?.ok).toBe(false);
++    if (signedOutReviewer.reviewer && !signedOutReviewer.reviewer.ok) {
++      expect(signedOutReviewer.reviewer.reason).toBe("signed_out");
++      expect(signedOutReviewer.reviewer.message).toContain(
++        "Reviewer model provider Codex is signed out",
++      );
++    }
++    expect(signedOutReviewer.blockingMessage).toContain(
++      "Reviewer model provider Codex is signed out",
++    );
++
++    const disabledReviewer = validateOrchestratorPair({
++      planner,
++      executor,
++      reviewer: createModelSelection(DEEPSEEK_ID, "deepseek-flash"),
++      providers: PROVIDERS,
++    });
++    expect(disabledReviewer.ready).toBe(false);
++    if (disabledReviewer.reviewer && !disabledReviewer.reviewer.ok) {
++      expect(disabledReviewer.reviewer.reason).toBe("disabled");
++    }
++
++    const missingReviewer = validateOrchestratorPair({
++      planner,
++      executor,
++      reviewer: createModelSelection(ProviderInstanceId.make("missing-reviewer"), "foo"),
++      providers: PROVIDERS,
++    });
++    expect(missingReviewer.ready).toBe(false);
++    if (missingReviewer.reviewer && !missingReviewer.reviewer.ok) {
++      expect(missingReviewer.reviewer.reason).toBe("missing");
++    }
++
++    const unavailableProviders = [
++      ...PROVIDERS,
++      makeProvider({
++        instanceId: ProviderInstanceId.make("broken-reviewer"),
++        driver: ProviderDriverKind.make("codex"),
++        displayName: "Broken",
++        status: "error",
++      }),
++    ];
++    const unavailableReviewer = validateOrchestratorPair({
++      planner,
++      executor,
++      reviewer: createModelSelection(ProviderInstanceId.make("broken-reviewer"), "foo"),
++      providers: unavailableProviders,
++    });
++    expect(unavailableReviewer.ready).toBe(false);
++    expect(unavailableReviewer.issues).toHaveLength(1);
++    if (unavailableReviewer.reviewer && !unavailableReviewer.reviewer.ok) {
++      expect(unavailableReviewer.reviewer.reason).toBe("unavailable");
++      expect(unavailableReviewer.reviewer.message).toContain(
++        "Reviewer model provider Broken is unavailable",
++      );
++    }
++  });
++
 +  it("builds directives and labels cleanly", () => {
 +    const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon", [
 +      { id: "thinkingLevel", value: "medium" },
@@ -19911,9 +20304,30 @@ index 0000000000..501f9af248
 +    expect(directive.executor).toEqual(executor);
 +    expect(directive.executorLabel).toBe("Antigravity / Gemini Neon (Medium)");
 +    expect(directive.mode).toBe("auto");
++    expect(directive.reviewer).toBeUndefined();
++    expect(directive.reviewerLabel).toBeUndefined();
++    expect(directive.autoResolveTechnical).toBe(true);
 +    expect(buildCrossProviderOrchestratorDirective(executor, PROVIDERS, "always").mode).toBe(
 +      "always",
 +    );
++
++    const reviewer = createModelSelection(CLAUDE_ID, "claude-opus-4-6", [
++      { id: "effort", value: "high" },
++    ]);
++    const withReviewer = buildCrossProviderOrchestratorDirective(
++      executor,
++      PROVIDERS,
++      "auto",
++      reviewer,
++      false,
++    );
++    expect(withReviewer.reviewer).toEqual(reviewer);
++    expect(withReviewer.reviewerLabel).toBe("Claude / Claude Opus 4.6 (High)");
++    expect(withReviewer.autoResolveTechnical).toBe(false);
++    expect(
++      buildCrossProviderOrchestratorDirective(executor, PROVIDERS, "auto", reviewer, true)
++        .autoResolveTechnical,
++    ).toBe(true);
 +
 +    const antigravityHigh = createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium", [
 +      { id: "thought_level", value: "high" },
@@ -19941,16 +20355,34 @@ index 0000000000..501f9af248
 +    );
 +  });
 +
-+  it("round-trips serialized config safely", () => {
++  it("round-trips serialized config safely and defaults missing new fields", () => {
 +    const config = {
 +      planner: createModelSelection(CLAUDE_ID, "claude-opus-4-6", [
 +        { id: "effort", value: "high" },
 +      ]),
 +      executor: createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium"),
++      reviewer: createModelSelection(CLAUDE_ID, "claude-sonnet-4-6"),
++      autoResolveTechnical: false,
 +    };
 +    const roundTripped = parseStoredOrchestratorConfig(serializeOrchestratorConfig(config));
 +    expect(roundTripped).toEqual(config);
++    expect(
++      parseStoredOrchestratorConfig(
++        JSON.stringify({ planner: config.planner, executor: config.executor }),
++      ),
++    ).toEqual({
++      planner: config.planner,
++      executor: config.executor,
++      reviewer: null,
++      autoResolveTechnical: true,
++    });
 +    expect(parseStoredOrchestratorConfig("not-json")).toEqual(EMPTY_ORCHESTRATOR_CONFIG);
++    expect(EMPTY_ORCHESTRATOR_CONFIG).toEqual({
++      planner: null,
++      executor: null,
++      reviewer: null,
++      autoResolveTechnical: true,
++    });
 +  });
 +
 +  it("uses the thread's selected model as Planner after a Settings change", () => {
@@ -19958,7 +20390,7 @@ index 0000000000..501f9af248
 +    const newDefault = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
 +    const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
 +    const effective = resolveEffectiveOrchestratorState(
-+      { planner: newDefault, executor },
++      { planner: newDefault, executor, reviewer: null, autoResolveTechnical: true },
 +      { enabled: true },
 +    );
 +    const footer = resolveOrchestratorFooterPlanner({
@@ -20021,22 +20453,45 @@ index 0000000000..501f9af248
 +    const planner = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
 +    const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
 +    const override = createModelSelection(ANTIGRAVITY_ID, "gemini-4-helium");
++    const reviewer = createModelSelection(CLAUDE_ID, "claude-sonnet-4-6");
++    const reviewerOverride = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
++
++    expect(getCrossProviderOrchestratorConfig()).toEqual({
++      planner: null,
++      executor: null,
++      reviewer: null,
++      autoResolveTechnical: true,
++    });
 +
 +    setGlobalOrchestratorPlanner(planner);
 +    setGlobalOrchestratorExecutor(executor);
-+    expect(getCrossProviderOrchestratorConfig()).toEqual({ planner, executor });
++    setGlobalOrchestratorReviewer(reviewer);
++    setGlobalOrchestratorAutoResolveTechnical(false);
++    expect(getCrossProviderOrchestratorConfig()).toEqual({
++      planner,
++      executor,
++      reviewer,
++      autoResolveTechnical: false,
++    });
 +
 +    setThreadOrchestratorEnabled("draft:1", true);
 +    setThreadOrchestratorExecutorOverride("draft:1", override);
 +    setThreadOrchestratorPlannerOverride("draft:1", executor);
++    setThreadOrchestratorReviewerOverride("draft:1", reviewerOverride);
 +    expect(getCrossProviderOrchestratorThreadState("draft:1")).toEqual({
 +      enabled: true,
 +      plannerOverride: executor,
 +      executorOverride: override,
++      reviewerOverride,
 +    });
 +
 +    // Global config stays unchanged when per-thread overrides are applied.
-+    expect(getCrossProviderOrchestratorConfig()).toEqual({ planner, executor });
++    expect(getCrossProviderOrchestratorConfig()).toEqual({
++      planner,
++      executor,
++      reviewer,
++      autoResolveTechnical: false,
++    });
 +
 +    migrateThreadOrchestratorState("draft:1", "env-local:thread-42");
 +    expect(getCrossProviderOrchestratorThreadState("draft:1")).toEqual({ enabled: false });
@@ -20044,11 +20499,39 @@ index 0000000000..501f9af248
 +      enabled: true,
 +      plannerOverride: executor,
 +      executorOverride: override,
++      reviewerOverride,
 +    });
 +
 +    clearThreadOrchestratorOverrides("env-local:thread-42");
 +    expect(getCrossProviderOrchestratorThreadState("env-local:thread-42")).toEqual({
 +      enabled: true,
++    });
++  });
++
++  it("keeps reviewer overrides on disabled threads and cleans them up on clear or null", () => {
++    const reviewerOverride = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
++    setThreadOrchestratorEnabled("draft:reviewer", true);
++    setThreadOrchestratorReviewerOverride("draft:reviewer", reviewerOverride);
++    setThreadOrchestratorEnabled("draft:reviewer", false);
++    expect(getCrossProviderOrchestratorThreadState("draft:reviewer")).toEqual({
++      enabled: false,
++      reviewerOverride,
++    });
++
++    clearThreadOrchestratorOverrides("draft:reviewer");
++    expect(getCrossProviderOrchestratorThreadState("draft:reviewer")).toEqual({ enabled: false });
++
++    setThreadOrchestratorEnabled("draft:reviewer", true);
++    setThreadOrchestratorReviewerOverride("draft:reviewer", reviewerOverride);
++    setThreadOrchestratorReviewerOverride("draft:reviewer", null);
++    expect(getCrossProviderOrchestratorThreadState("draft:reviewer")).toEqual({ enabled: true });
++
++    expect(
++      parseStoredOrchestratorThreads(
++        JSON.stringify({ "saved:thread": { enabled: false, reviewerOverride } }),
++      ),
++    ).toEqual({
++      "saved:thread": { enabled: false, reviewerOverride },
 +    });
 +  });
 +
@@ -20098,10 +20581,10 @@ index 0000000000..501f9af248
 +});
 diff --git a/apps/web/src/components/brew/crossProviderOrchestrator.logic.ts b/apps/web/src/components/brew/crossProviderOrchestrator.logic.ts
 new file mode 100644
-index 0000000000..4879c1f131
+index 0000000000..0eca2fff27
 --- /dev/null
 +++ b/apps/web/src/components/brew/crossProviderOrchestrator.logic.ts
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,448 @@
 +import type {
 +  CrossProviderOrchestratorDirective,
 +  CrossProviderOrchestratorMode,
@@ -20115,23 +20598,28 @@ index 0000000000..4879c1f131
 +
 +export type { CrossProviderOrchestratorMode };
 +
-+export type CrossProviderOrchestratorRole = "planner" | "executor";
++export type CrossProviderOrchestratorRole = "planner" | "executor" | "reviewer";
 +
 +export interface CrossProviderOrchestratorConfig {
 +  readonly planner: ModelSelection | null;
 +  readonly executor: ModelSelection | null;
++  readonly reviewer: ModelSelection | null;
++  readonly autoResolveTechnical: boolean;
 +}
 +
 +export interface CrossProviderOrchestratorThreadState {
 +  readonly enabled: boolean;
 +  readonly plannerOverride?: ModelSelection | null;
 +  readonly executorOverride?: ModelSelection | null;
++  readonly reviewerOverride?: ModelSelection | null;
 +  readonly mode?: CrossProviderOrchestratorMode;
 +}
 +
 +export const EMPTY_ORCHESTRATOR_CONFIG: CrossProviderOrchestratorConfig = {
 +  planner: null,
 +  executor: null,
++  reviewer: null,
++  autoResolveTechnical: true,
 +};
 +
 +export const DEFAULT_ORCHESTRATOR_THREAD_STATE: CrossProviderOrchestratorThreadState = {
@@ -20144,9 +20632,12 @@ index 0000000000..4879c1f131
 +  readonly enabled: boolean;
 +  readonly planner: ModelSelection | null;
 +  readonly executor: ModelSelection | null;
++  readonly reviewer: ModelSelection | null;
++  readonly autoResolveTechnical: boolean;
 +  readonly mode: CrossProviderOrchestratorMode;
 +  readonly hasPlannerOverride: boolean;
 +  readonly hasExecutorOverride: boolean;
++  readonly hasReviewerOverride: boolean;
 +  readonly hasAnyOverride: boolean;
 +}
 +
@@ -20183,6 +20674,7 @@ index 0000000000..4879c1f131
 +  readonly ready: boolean;
 +  readonly planner: OrchestratorTargetValidation;
 +  readonly executor: OrchestratorTargetValidation;
++  readonly reviewer: OrchestratorTargetValidation | null;
 +  readonly issues: ReadonlyArray<OrchestratorTargetValidationIssue>;
 +  readonly blockingMessage: string | null;
 +}
@@ -20195,14 +20687,19 @@ index 0000000000..4879c1f131
 +    threadState?.plannerOverride !== undefined && threadState.plannerOverride !== null;
 +  const hasExecutorOverride =
 +    threadState?.executorOverride !== undefined && threadState.executorOverride !== null;
++  const hasReviewerOverride =
++    threadState?.reviewerOverride !== undefined && threadState.reviewerOverride !== null;
 +  return {
 +    enabled: threadState?.enabled === true,
 +    planner: hasPlannerOverride ? (threadState?.plannerOverride ?? null) : config.planner,
 +    executor: hasExecutorOverride ? (threadState?.executorOverride ?? null) : config.executor,
++    reviewer: hasReviewerOverride ? (threadState?.reviewerOverride ?? null) : config.reviewer,
++    autoResolveTechnical: config.autoResolveTechnical,
 +    mode: threadState?.mode ?? DEFAULT_ORCHESTRATOR_MODE,
 +    hasPlannerOverride,
 +    hasExecutorOverride,
-+    hasAnyOverride: hasPlannerOverride || hasExecutorOverride,
++    hasReviewerOverride,
++    hasAnyOverride: hasPlannerOverride || hasExecutorOverride || hasReviewerOverride,
 +  };
 +}
 +
@@ -20295,7 +20792,9 @@ index 0000000000..4879c1f131
 +}
 +
 +function roleLabel(role: CrossProviderOrchestratorRole): string {
-+  return role === "planner" ? mSource(msg("Orchestrator model")) : mSource(msg("Executor model"));
++  if (role === "planner") return mSource(msg("Orchestrator model"));
++  if (role === "reviewer") return mSource(msg("Reviewer model"));
++  return mSource(msg("Executor model"));
 +}
 +
 +export function validateOrchestratorTarget(
@@ -20391,38 +20890,58 @@ index 0000000000..4879c1f131
 +export function validateOrchestratorPair(input: {
 +  readonly planner: ModelSelection | null;
 +  readonly executor: ModelSelection | null;
++  readonly reviewer?: ModelSelection | null;
 +  readonly providers: ReadonlyArray<ServerProvider>;
 +}): OrchestratorPairValidation {
 +  const planner = validateOrchestratorTarget("planner", input.planner, input.providers);
 +  const executor = validateOrchestratorTarget("executor", input.executor, input.providers);
++  const reviewer =
++    input.reviewer === null || input.reviewer === undefined
++      ? null
++      : validateOrchestratorTarget("reviewer", input.reviewer, input.providers);
 +  const issues: Array<OrchestratorTargetValidationIssue> = [];
 +  if (!planner.ok) issues.push(planner);
 +  if (!executor.ok) issues.push(executor);
++  if (reviewer !== null && !reviewer.ok) issues.push(reviewer);
 +  return {
-+    ready: planner.ok && executor.ok,
++    ready: planner.ok && executor.ok && (reviewer === null || reviewer.ok),
 +    planner,
 +    executor,
++    reviewer,
 +    issues,
 +    blockingMessage: issues[0]?.message ?? null,
 +  };
++}
++
++function orchestratorLabel(
++  selection: ModelSelection,
++  providers: ReadonlyArray<ServerProvider>,
++): string {
++  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
++  const modelName = resolveModelDisplayName(selection, providers);
++  const providerLabel = provider ? providerDisplayLabel(provider) : selection.instanceId;
++  const effort = formatOptionSummary(selection.options);
++  return effort ? `${providerLabel} / ${modelName} (${effort})` : `${providerLabel} / ${modelName}`;
 +}
 +
 +export function buildCrossProviderOrchestratorDirective(
 +  executor: ModelSelection,
 +  providers: ReadonlyArray<ServerProvider>,
 +  mode: CrossProviderOrchestratorMode = DEFAULT_ORCHESTRATOR_MODE,
++  reviewer: ModelSelection | null = null,
++  autoResolveTechnical: boolean = true,
 +): CrossProviderOrchestratorDirective {
-+  const provider = providers.find((candidate) => candidate.instanceId === executor.instanceId);
-+  const modelName = resolveModelDisplayName(executor, providers);
-+  const providerLabel = provider ? providerDisplayLabel(provider) : executor.instanceId;
-+  const effort = formatOptionSummary(executor.options);
-+  const label = effort
-+    ? `${providerLabel} / ${modelName} (${effort})`
-+    : `${providerLabel} / ${modelName}`;
 +  return {
 +    executor: createModelSelection(executor.instanceId, executor.model, executor.options),
-+    executorLabel: label,
++    executorLabel: orchestratorLabel(executor, providers),
 +    mode,
++    ...(reviewer === null
++      ? {}
++      : {
++          reviewer: createModelSelection(reviewer.instanceId, reviewer.model, reviewer.options),
++          reviewerLabel: orchestratorLabel(reviewer, providers),
++        }),
++    autoResolveTechnical,
 +  };
 +}
 +
@@ -20459,6 +20978,9 @@ index 0000000000..4879c1f131
 +    return {
 +      planner: parseStoredModelSelection(record.planner),
 +      executor: parseStoredModelSelection(record.executor),
++      reviewer: parseStoredModelSelection(record.reviewer),
++      autoResolveTechnical:
++        typeof record.autoResolveTechnical === "boolean" ? record.autoResolveTechnical : true,
 +    };
 +  } catch {
 +    return EMPTY_ORCHESTRATOR_CONFIG;
@@ -20469,6 +20991,8 @@ index 0000000000..4879c1f131
 +  return JSON.stringify({
 +    planner: config.planner,
 +    executor: config.executor,
++    reviewer: config.reviewer,
++    autoResolveTechnical: config.autoResolveTechnical,
 +  });
 +}
 +
@@ -20486,12 +21010,20 @@ index 0000000000..4879c1f131
 +      const enabled = entry.enabled === true;
 +      const plannerOverride = parseStoredModelSelection(entry.plannerOverride);
 +      const executorOverride = parseStoredModelSelection(entry.executorOverride);
++      const reviewerOverride = parseStoredModelSelection(entry.reviewerOverride);
 +      const mode = entry.mode === "auto" || entry.mode === "always" ? entry.mode : undefined;
-+      if (enabled || plannerOverride || executorOverride || mode !== undefined) {
++      if (
++        enabled ||
++        plannerOverride ||
++        executorOverride ||
++        reviewerOverride ||
++        mode !== undefined
++      ) {
 +        out[key] = {
 +          enabled,
 +          ...(plannerOverride ? { plannerOverride } : {}),
 +          ...(executorOverride ? { executorOverride } : {}),
++          ...(reviewerOverride ? { reviewerOverride } : {}),
 +          ...(mode === undefined ? {} : { mode }),
 +        };
 +      }
@@ -20503,10 +21035,10 @@ index 0000000000..4879c1f131
 +}
 diff --git a/apps/web/src/components/brew/crossProviderOrchestratorStore.ts b/apps/web/src/components/brew/crossProviderOrchestratorStore.ts
 new file mode 100644
-index 0000000000..1f5bdf147b
+index 0000000000..70b85f1e7d
 --- /dev/null
 +++ b/apps/web/src/components/brew/crossProviderOrchestratorStore.ts
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,294 @@
 +import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 +import { useSyncExternalStore } from "react";
 +
@@ -20616,6 +21148,16 @@ index 0000000000..1f5bdf147b
 +  persistConfig({ ...current, executor: selection });
 +}
 +
++export function setGlobalOrchestratorReviewer(selection: ModelSelection | null): void {
++  const current = getCrossProviderOrchestratorConfig();
++  persistConfig({ ...current, reviewer: selection });
++}
++
++export function setGlobalOrchestratorAutoResolveTechnical(enabled: boolean): void {
++  const current = getCrossProviderOrchestratorConfig();
++  persistConfig({ ...current, autoResolveTechnical: enabled });
++}
++
 +export function setThreadOrchestratorEnabled(threadKey: string, enabled: boolean): void {
 +  const all = getAllThreadStates();
 +  const prev = all[threadKey] ?? DEFAULT_ORCHESTRATOR_THREAD_STATE;
@@ -20628,6 +21170,7 @@ index 0000000000..1f5bdf147b
 +    !nextEntry.enabled &&
 +    !nextEntry.plannerOverride &&
 +    !nextEntry.executorOverride &&
++    !nextEntry.reviewerOverride &&
 +    nextEntry.mode === undefined
 +  ) {
 +    delete nextAll[threadKey];
@@ -20647,6 +21190,7 @@ index 0000000000..1f5bdf147b
 +    enabled: prev.enabled,
 +    ...(prev.plannerOverride ? { plannerOverride: prev.plannerOverride } : {}),
 +    ...(prev.executorOverride ? { executorOverride: prev.executorOverride } : {}),
++    ...(prev.reviewerOverride ? { reviewerOverride: prev.reviewerOverride } : {}),
 +    mode,
 +  };
 +  const nextAll = { ...all };
@@ -20664,6 +21208,7 @@ index 0000000000..1f5bdf147b
 +    enabled: prev.enabled,
 +    ...(selection ? { plannerOverride: selection } : {}),
 +    ...(prev.executorOverride ? { executorOverride: prev.executorOverride } : {}),
++    ...(prev.reviewerOverride ? { reviewerOverride: prev.reviewerOverride } : {}),
 +    ...(prev.mode ? { mode: prev.mode } : {}),
 +  };
 +  const nextAll = { ...all };
@@ -20671,6 +21216,7 @@ index 0000000000..1f5bdf147b
 +    !nextEntry.enabled &&
 +    !nextEntry.plannerOverride &&
 +    !nextEntry.executorOverride &&
++    !nextEntry.reviewerOverride &&
 +    nextEntry.mode === undefined
 +  ) {
 +    delete nextAll[threadKey];
@@ -20690,6 +21236,7 @@ index 0000000000..1f5bdf147b
 +    enabled: prev.enabled,
 +    ...(prev.plannerOverride ? { plannerOverride: prev.plannerOverride } : {}),
 +    ...(selection ? { executorOverride: selection } : {}),
++    ...(prev.reviewerOverride ? { reviewerOverride: prev.reviewerOverride } : {}),
 +    ...(prev.mode ? { mode: prev.mode } : {}),
 +  };
 +  const nextAll = { ...all };
@@ -20697,6 +21244,35 @@ index 0000000000..1f5bdf147b
 +    !nextEntry.enabled &&
 +    !nextEntry.plannerOverride &&
 +    !nextEntry.executorOverride &&
++    !nextEntry.reviewerOverride &&
++    nextEntry.mode === undefined
++  ) {
++    delete nextAll[threadKey];
++  } else {
++    nextAll[threadKey] = nextEntry;
++  }
++  persistThreads(nextAll);
++}
++
++export function setThreadOrchestratorReviewerOverride(
++  threadKey: string,
++  selection: ModelSelection | null,
++): void {
++  const all = getAllThreadStates();
++  const prev = all[threadKey] ?? DEFAULT_ORCHESTRATOR_THREAD_STATE;
++  const nextEntry: CrossProviderOrchestratorThreadState = {
++    enabled: prev.enabled,
++    ...(prev.plannerOverride ? { plannerOverride: prev.plannerOverride } : {}),
++    ...(prev.executorOverride ? { executorOverride: prev.executorOverride } : {}),
++    ...(selection ? { reviewerOverride: selection } : {}),
++    ...(prev.mode ? { mode: prev.mode } : {}),
++  };
++  const nextAll = { ...all };
++  if (
++    !nextEntry.enabled &&
++    !nextEntry.plannerOverride &&
++    !nextEntry.executorOverride &&
++    !nextEntry.reviewerOverride &&
 +    nextEntry.mode === undefined
 +  ) {
 +    delete nextAll[threadKey];
@@ -20759,10 +21335,10 @@ index 0000000000..1f5bdf147b
 +}
 diff --git a/apps/web/src/components/brew/orchestratorStatusLine.logic.test.ts b/apps/web/src/components/brew/orchestratorStatusLine.logic.test.ts
 new file mode 100644
-index 0000000000..abb76e9037
+index 0000000000..59f6672ba2
 --- /dev/null
 +++ b/apps/web/src/components/brew/orchestratorStatusLine.logic.test.ts
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,425 @@
 +import { NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 +import type { CrossProviderOrchestratorDirective } from "@t3tools/contracts/composerContext";
 +import type {
@@ -20825,15 +21401,19 @@ index 0000000000..abb76e9037
 +];
 +
 +const EXECUTOR = createModelSelection(DEEPSEEK_ID, "deepseek-flash");
++const REVIEWER = createModelSelection(CLAUDE_ID, "claude-sonnet-4-6");
 +const PLANNER = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
 +
 +function directive(
 +  mode?: CrossProviderOrchestratorDirective["mode"],
++  options?: { readonly reviewer?: boolean; readonly reviewerSelection?: typeof REVIEWER },
 +): CrossProviderOrchestratorDirective {
++  const reviewer = options?.reviewerSelection ?? (options?.reviewer ? REVIEWER : undefined);
 +  return {
 +    executor: EXECUTOR,
 +    executorLabel: "DeepSeek / DeepSeek Flash",
 +    ...(mode === undefined ? {} : { mode }),
++    ...(reviewer === undefined ? {} : { reviewer, reviewerLabel: "Claude / Claude Sonnet 4.6" }),
 +  };
 +}
 +
@@ -20961,9 +21541,14 @@ index 0000000000..abb76e9037
 +      }),
 +    ).toEqual({
 +      kind: "handoff",
-+      executorName: "DeepSeek Flash",
-+      states: [{ state: expected, count: 1 }],
-+      childThreadId: ThreadId.make("child-child"),
++      handoffs: [
++        {
++          role: "executor",
++          name: "DeepSeek Flash",
++          states: [{ state: expected, count: 1 }],
++          childThreadId: ThreadId.make("child-child"),
++        },
++      ],
 +    });
 +  });
 +
@@ -20993,14 +21578,19 @@ index 0000000000..abb76e9037
 +    });
 +    expect(result).toEqual({
 +      kind: "handoff",
-+      executorName: "DeepSeek Flash",
-+      states: [
-+        { state: "failed", count: 1 },
-+        { state: "working", count: 2 },
-+        { state: "stopped", count: 1 },
-+        { state: "done", count: 1 },
++      handoffs: [
++        {
++          role: "executor",
++          name: "DeepSeek Flash",
++          states: [
++            { state: "failed", count: 1 },
++            { state: "working", count: 2 },
++            { state: "stopped", count: 1 },
++            { state: "done", count: 1 },
++          ],
++          childThreadId: ThreadId.make("failed-child"),
++        },
 +      ],
-+      childThreadId: ThreadId.make("failed-child"),
 +    });
 +  });
 +
@@ -21022,6 +21612,90 @@ index 0000000000..abb76e9037
 +    expect(
 +      derive([subagent("child", { status: "completed" }), fileChange("seam", other)]),
 +    ).toMatchObject({ kind: "handoff" });
++  });
++
++  it("shows Reviewer handoffs alone instead of claiming the Planner handled it", () => {
++    const result = statusLine({
++      directive: directive(undefined, { reviewer: true }),
++      turnItems: [
++        subagent("review", {
++          status: "completed",
++          providerInstanceId: CLAUDE_ID,
++          childThreadId: ThreadId.make("reviewer-child"),
++        }),
++      ],
++    });
++    expect(result).toEqual({
++      kind: "handoff",
++      handoffs: [
++        {
++          role: "reviewer",
++          name: "Claude Sonnet 4.6",
++          states: [{ state: "done", count: 1 }],
++          childThreadId: ThreadId.make("reviewer-child"),
++        },
++      ],
++    });
++  });
++
++  it("shows Executor and Reviewer handoffs alongside each other", () => {
++    const result = statusLine({
++      directive: directive(undefined, { reviewer: true }),
++      runStatus: "running",
++      turnItems: [
++        subagent("exec", {
++          status: "running",
++          providerInstanceId: DEEPSEEK_ID,
++          childThreadId: ThreadId.make("executor-child"),
++        }),
++        subagent("review", {
++          status: "completed",
++          providerInstanceId: CLAUDE_ID,
++          childThreadId: ThreadId.make("reviewer-child"),
++        }),
++        subagent("other", {
++          status: "running",
++          providerInstanceId: ProviderInstanceId.make("unrelated"),
++        }),
++      ],
++    });
++    expect(result).toEqual({
++      kind: "handoff",
++      handoffs: [
++        {
++          role: "executor",
++          name: "DeepSeek Flash",
++          states: [{ state: "working", count: 1 }],
++          childThreadId: ThreadId.make("executor-child"),
++        },
++        {
++          role: "reviewer",
++          name: "Claude Sonnet 4.6",
++          states: [{ state: "done", count: 1 }],
++          childThreadId: ThreadId.make("reviewer-child"),
++        },
++      ],
++    });
++  });
++
++  it("counts handoffs once when Executor and Reviewer share a provider instance", () => {
++    const result = statusLine({
++      directive: directive(undefined, {
++        reviewerSelection: createModelSelection(DEEPSEEK_ID, "deepseek-flash"),
++      }),
++      turnItems: [subagent("shared", { status: "completed" })],
++    });
++    expect(result).toEqual({
++      kind: "handoff",
++      handoffs: [
++        {
++          role: "executor",
++          name: "DeepSeek Flash",
++          states: [{ state: "done", count: 1 }],
++          childThreadId: ThreadId.make("child-shared"),
++        },
++      ],
++    });
 +  });
 +
 +  it("uses the run's own model as Planner name", () => {
@@ -21054,7 +21728,10 @@ index 0000000000..abb76e9037
 +        runStatus: "interrupted",
 +        turnItems: [subagent("child", { status: "cancelled" })],
 +      }),
-+    ).toMatchObject({ kind: "handoff", states: [{ state: "stopped", count: 1 }] });
++    ).toMatchObject({
++      kind: "handoff",
++      handoffs: [{ role: "executor", states: [{ state: "stopped", count: 1 }] }],
++    });
 +  });
 +
 +  it("warns about file changes without a handoff only in Always mode", () => {
@@ -21089,13 +21766,14 @@ index 0000000000..abb76e9037
 +});
 diff --git a/apps/web/src/components/brew/orchestratorStatusLine.logic.ts b/apps/web/src/components/brew/orchestratorStatusLine.logic.ts
 new file mode 100644
-index 0000000000..7d0ccad3f0
+index 0000000000..e873f7963c
 --- /dev/null
 +++ b/apps/web/src/components/brew/orchestratorStatusLine.logic.ts
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,160 @@
 +import type { RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 +import type { CrossProviderOrchestratorDirective } from "@t3tools/contracts/composerContext";
 +import type { ModelSelection } from "@t3tools/contracts/modelSelection";
++import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 +import type {
 +  OrchestrationV2RunStatus,
 +  OrchestrationV2TurnItem,
@@ -21123,18 +21801,31 @@ index 0000000000..7d0ccad3f0
 +  readonly count: number;
 +}
 +
++export type OrchestratorHandoffRole = "executor" | "reviewer";
++
++export interface OrchestratorHandoffSummary {
++  readonly role: OrchestratorHandoffRole;
++  readonly name: string;
++  readonly states: ReadonlyArray<OrchestratorHandoffStateCount>;
++  readonly childThreadId: ThreadId | null;
++}
++
 +export type OrchestratorStatusLineDecision =
 +  | {
 +      readonly kind: "handoff";
-+      readonly executorName: string;
-+      readonly states: ReadonlyArray<OrchestratorHandoffStateCount>;
-+      readonly childThreadId: ThreadId | null;
++      readonly handoffs: ReadonlyArray<OrchestratorHandoffSummary>;
 +    }
 +  | {
 +      readonly kind: "planner";
 +      readonly plannerName: string;
 +      readonly changedFiles: boolean;
 +    };
++
++interface OrchestratorSubagentItem {
++  readonly status: OrchestrationV2TurnItem["status"];
++  readonly childThreadId: ThreadId | null;
++  readonly providerInstanceId: ProviderInstanceId;
++}
 +
 +function handoffState(status: OrchestrationV2TurnItem["status"]): OrchestratorHandoffState {
 +  switch (status) {
@@ -21150,15 +21841,34 @@ index 0000000000..7d0ccad3f0
 +  }
 +}
 +
-+function executorDisplayName(
-+  directive: CrossProviderOrchestratorDirective,
++function targetDisplayName(
++  selection: ModelSelection,
++  label: string | undefined,
 +  providers: ReadonlyArray<ServerProvider>,
 +): string {
-+  const provider = providers.find(
-+    (candidate) => candidate.instanceId === directive.executor.instanceId,
-+  );
-+  const model = provider?.models.find((candidate) => candidate.slug === directive.executor.model);
-+  return model?.name ?? directive.executorLabel?.trim() ?? directive.executor.model;
++  const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
++  const model = provider?.models.find((candidate) => candidate.slug === selection.model);
++  return model?.name ?? label?.trim() ?? selection.model;
++}
++
++function summarizeHandoffs(handoffs: ReadonlyArray<OrchestratorSubagentItem>): {
++  readonly states: ReadonlyArray<OrchestratorHandoffStateCount>;
++  readonly childThreadId: ThreadId | null;
++} {
++  const counts = new Map<OrchestratorHandoffState, number>();
++  for (const item of handoffs) {
++    const state = handoffState(item.status);
++    counts.set(state, (counts.get(state) ?? 0) + 1);
++  }
++  const states = HANDOFF_STATE_ORDER.flatMap((state) => {
++    const count = counts.get(state);
++    return count === undefined ? [] : [{ state, count }];
++  });
++  const topState = states[0]!.state;
++  const topHandoffs = handoffs.filter((item) => handoffState(item.status) === topState);
++  const childThreadId =
++    topHandoffs.find((item) => item.childThreadId !== null)?.childThreadId ?? null;
++  return { states, childThreadId };
 +}
 +
 +export function deriveOrchestratorStatusLine(input: {
@@ -21175,32 +21885,38 @@ index 0000000000..7d0ccad3f0
 +  const run = input.runs.find((candidate) => candidate.id === input.runId);
 +  if (run === undefined) return null;
 +  const runItems = input.turnItems.filter((item) => item.runId === run.id);
-+  const handoffs = runItems.filter(
-+    (item): item is Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }> =>
-+      item.type === "subagent" &&
-+      item.origin === "app_owned" &&
-+      item.providerInstanceId === directive.executor.instanceId,
++  const appOwnedHandoffs = runItems.filter(
++    (
++      item,
++    ): item is Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }> &
++      OrchestratorSubagentItem => item.type === "subagent" && item.origin === "app_owned",
 +  );
-+  if (handoffs.length > 0) {
-+    const counts = new Map<OrchestratorHandoffState, number>();
-+    for (const item of handoffs) {
-+      const state = handoffState(item.status);
-+      counts.set(state, (counts.get(state) ?? 0) + 1);
++  const executorHandoffs = appOwnedHandoffs.filter(
++    (item) => item.providerInstanceId === directive.executor.instanceId,
++  );
++  // A Reviewer on the Executor's provider cannot be told apart from Executor handoffs.
++  const reviewer = directive.reviewer;
++  const reviewerHandoffs =
++    reviewer !== undefined && reviewer.instanceId !== directive.executor.instanceId
++      ? appOwnedHandoffs.filter((item) => item.providerInstanceId === reviewer.instanceId)
++      : [];
++  if (executorHandoffs.length > 0 || reviewerHandoffs.length > 0) {
++    const handoffs: Array<OrchestratorHandoffSummary> = [];
++    if (executorHandoffs.length > 0) {
++      handoffs.push({
++        role: "executor",
++        name: targetDisplayName(directive.executor, directive.executorLabel, input.providers),
++        ...summarizeHandoffs(executorHandoffs),
++      });
 +    }
-+    const states = HANDOFF_STATE_ORDER.flatMap((state) => {
-+      const count = counts.get(state);
-+      return count === undefined ? [] : [{ state, count }];
-+    });
-+    const topState = states[0]!.state;
-+    const topHandoffs = handoffs.filter((item) => handoffState(item.status) === topState);
-+    const childThreadId =
-+      topHandoffs.find((item) => item.childThreadId !== null)?.childThreadId ?? null;
-+    return {
-+      kind: "handoff",
-+      executorName: executorDisplayName(directive, input.providers),
-+      states,
-+      childThreadId,
-+    };
++    if (reviewerHandoffs.length > 0 && reviewer !== undefined) {
++      handoffs.push({
++        role: "reviewer",
++        name: targetDisplayName(reviewer, directive.reviewerLabel, input.providers),
++        ...summarizeHandoffs(reviewerHandoffs),
++      });
++    }
++    return { kind: "handoff", handoffs };
 +  }
 +  if (run.status !== "completed") return null;
 +  // A handoff may sit in history that is not loaded, so claim nothing about a cut run.
@@ -21680,7 +22396,7 @@ index aff0437e4c..854003bb11 100644
          inlineSize={inlineSize}
          layoutControls={layoutControls}
 diff --git a/apps/web/src/components/chat/ComposerControlsBar.tsx b/apps/web/src/components/chat/ComposerControlsBar.tsx
-index 4eb5246d52..0c2cc28ccb 100644
+index 4eb5246d52..05a440d005 100644
 --- a/apps/web/src/components/chat/ComposerControlsBar.tsx
 +++ b/apps/web/src/components/chat/ComposerControlsBar.tsx
 @@ -3,7 +3,8 @@ import type { PromptUltrathink } from "./TraitsPicker";
@@ -21713,7 +22429,7 @@ index 4eb5246d52..0c2cc28ccb 100644
  
  /**
   * The composer footer controls: the model picker (which also holds effort, speed and
-@@ -164,6 +178,91 @@ export function ComposerControlsBar(props: {
+@@ -164,6 +178,92 @@ export function ComposerControlsBar(props: {
      onPromptEdit,
    });
    const effort = describeComposerEffort(traitsInput, props.effortDisplay, controlSize, m);
@@ -21730,6 +22446,7 @@ index 4eb5246d52..0c2cc28ccb 100644
 +    ? validateOrchestratorPair({
 +        planner: selectedModelSelection,
 +        executor: effectiveOrchestrator.executor,
++        reviewer: effectiveOrchestrator.reviewer,
 +        providers: serverProviders,
 +      })
 +    : null;
@@ -21805,7 +22522,7 @@ index 4eb5246d52..0c2cc28ccb 100644
    const restingBlockDefs = showModeBlock
      ? [
          {
-@@ -196,7 +295,7 @@ export function ComposerControlsBar(props: {
+@@ -196,7 +296,7 @@ export function ComposerControlsBar(props: {
        multipleModelSelections={multipleModelSelections}
        onMultipleModelSelectionsChange={onMultipleModelSelectionsChange}
        selectedModelSelection={selectedModelSelection}
@@ -21814,7 +22531,7 @@ index 4eb5246d52..0c2cc28ccb 100644
        activeInstanceId={
          providerCatalogPending
            ? (activeThreadModelSelection?.instanceId ?? selectedInstanceId)
-@@ -218,8 +317,8 @@ export function ComposerControlsBar(props: {
+@@ -218,8 +318,8 @@ export function ComposerControlsBar(props: {
          MODEL_TRIGGER_STATES,
          composerControlsCollapsed ? "min-w-13 shrink text-xs!" : "min-w-13",
        )}
@@ -21825,7 +22542,7 @@ index 4eb5246d52..0c2cc28ccb 100644
        triggerShortcuts={
          pickerOwnsModeShortcut ? "composer.effort composer.mode" : "composer.effort"
        }
-@@ -230,6 +329,19 @@ export function ComposerControlsBar(props: {
+@@ -230,6 +330,19 @@ export function ComposerControlsBar(props: {
            runtimeMode={compatibleRuntimeMode}
            runtimeModeOptions={compatibleRuntimeModeOptions}
            onRuntimeModeChange={handleRuntimeModeChange}
@@ -22461,10 +23178,10 @@ index e042a37850..0000000000
 -}
 diff --git a/apps/web/src/components/chat/OrchestratorStatusLine.tsx b/apps/web/src/components/chat/OrchestratorStatusLine.tsx
 new file mode 100644
-index 0000000000..718f3f984a
+index 0000000000..0942ad95b6
 --- /dev/null
 +++ b/apps/web/src/components/chat/OrchestratorStatusLine.tsx
-@@ -0,0 +1,63 @@
+@@ -0,0 +1,82 @@
 +import { use } from "react";
 +import { useGT } from "gt-react";
 +import { SideThreadsOpenContext, useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
@@ -22488,43 +23205,62 @@ index 0000000000..718f3f984a
 +    done: gt`done`,
 +  };
 +  const { decision } = props;
-+  let text: string;
++  let text: string | null = null;
 +  if (decision.kind === "planner") {
 +    text = decision.changedFiles
 +      ? gt`${{ planner: decision.plannerName }} changed files without handing over`
 +      : gt`${{ planner: decision.plannerName }} handled this itself`;
-+  } else if (decision.states.length === 1 && decision.states[0]!.count === 1) {
-+    text = gt`Handed to ${{ executor: decision.executorName }}: ${{ state: stateLabels[decision.states[0]!.state] }}`;
-+  } else {
-+    const summary = decision.states
-+      .map(({ state, count }) => gt`${{ count }} ${{ state: stateLabels[state] }}`)
-+      .join(", ");
-+    text = gt`Handed to ${{ executor: decision.executorName }}: ${{ states: summary }}`;
 +  }
-+  const childThreadId = decision.kind === "handoff" ? decision.childThreadId : null;
++  const handoffs = decision.kind === "handoff" ? decision.handoffs : [];
 +  return (
 +    <div
 +      data-orchestrator-status="true"
 +      className="flex w-full max-w-[80%] min-w-0 flex-wrap items-center justify-end gap-1.5 pe-1 text-xs text-muted-foreground"
 +    >
-+      <span data-orchestrator-status-kind={decision.kind}>{text}</span>
-+      {childThreadId !== null && canOpen ? (
-+        <button
-+          type="button"
-+          data-orchestrator-status-open="true"
-+          aria-label={
-+            decision.kind === "handoff"
-+              ? gt`Open ${{ executor: decision.executorName }} thread`
-+              : undefined
-+          }
-+          className="cursor-pointer rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-+          {...trigger((intent) => ctx.onOpenThread(childThreadId, undefined, intent), {
-+            panel: true,
-+          })}
-+        >
-+          {gt`Open thread`}
-+        </button>
-+      ) : null}
++      {decision.kind === "planner" ? (
++        <span data-orchestrator-status-kind="planner">{text}</span>
++      ) : (
++        handoffs.map((handoff) => {
++          const statesText =
++            handoff.states.length === 1 && handoff.states[0]!.count === 1
++              ? stateLabels[handoff.states[0]!.state]
++              : handoff.states
++                  .map(({ state, count }) => gt`${{ count }} ${{ state: stateLabels[state] }}`)
++                  .join(", ");
++          const lineText =
++            handoff.role === "reviewer"
++              ? gt`Reviewer ${{ reviewer: handoff.name }}: ${{ states: statesText }}`
++              : gt`Handed to ${{ executor: handoff.name }}: ${{ states: statesText }}`;
++          const childThreadId = handoff.childThreadId;
++          return (
++            <span
++              key={handoff.role}
++              data-orchestrator-status-kind="handoff"
++              data-orchestrator-handoff-role={handoff.role}
++              className="inline-flex min-w-0 flex-wrap items-center justify-end gap-1.5"
++            >
++              <span>{lineText}</span>
++              {childThreadId !== null && canOpen ? (
++                <button
++                  type="button"
++                  data-orchestrator-status-open="true"
++                  aria-label={
++                    handoff.role === "reviewer"
++                      ? gt`Open Reviewer ${{ reviewer: handoff.name }} thread`
++                      : gt`Open ${{ executor: handoff.name }} thread`
++                  }
++                  className="cursor-pointer rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
++                  {...trigger((intent) => ctx.onOpenThread(childThreadId, undefined, intent), {
++                    panel: true,
++                  })}
++                >
++                  {gt`Open thread`}
++                </button>
++              ) : null}
++            </span>
++          );
++        })
++      )}
 +    </div>
 +  );
 +}
@@ -24269,7 +25005,7 @@ index 8ea84af07c..5061e24bc2 100644
    const onProviderModelSelectStable = useStableCallback(onProviderModelSelect);
    const onEnvModeChange = (mode: DraftThreadEnvMode) => {
 diff --git a/apps/web/src/components/chat/useComposerSend.ts b/apps/web/src/components/chat/useComposerSend.ts
-index 4d8b963d2e..f8c2e40a50 100644
+index 4d8b963d2e..4600b258c6 100644
 --- a/apps/web/src/components/chat/useComposerSend.ts
 +++ b/apps/web/src/components/chat/useComposerSend.ts
 @@ -81,6 +81,16 @@ import { announceThreadJumpHeld, type ThreadJumpHold } from "./threadJumpGuard";
@@ -24289,7 +25025,7 @@ index 4d8b963d2e..f8c2e40a50 100644
  import {
    beginBackgroundDraftSubmissionByRef,
    clearBackgroundDraftSubmissionByRef,
-@@ -1214,11 +1224,49 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1214,11 +1224,52 @@ export function useComposerSend(input: ComposerSendInput) {
          return;
        }
      }
@@ -24306,6 +25042,7 @@ index 4d8b963d2e..f8c2e40a50 100644
 +      const orchestratorValidation = validateOrchestratorPair({
 +        planner: ctxSelectedModelSelection,
 +        executor: effectiveOrchestrator.executor,
++        reviewer: effectiveOrchestrator.reviewer,
 +        providers: liveServerProviders,
 +      });
 +      if (!orchestratorValidation.ready || effectiveOrchestrator.executor === null) {
@@ -24328,6 +25065,8 @@ index 4d8b963d2e..f8c2e40a50 100644
 +        effectiveOrchestrator.executor,
 +        liveServerProviders,
 +        effectiveOrchestrator.mode,
++        effectiveOrchestrator.reviewer,
++        effectiveOrchestrator.autoResolveTechnical,
 +      );
 +    }
 +
@@ -24341,7 +25080,7 @@ index 4d8b963d2e..f8c2e40a50 100644
          terminalContexts: composerTerminalContextsSnapshot,
          reviewComments: composerReviewCommentsSnapshot,
          previewAnnotations: composerPreviewAnnotationsSnapshot,
-@@ -1230,6 +1278,18 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1230,6 +1281,18 @@ export function useComposerSend(input: ComposerSendInput) {
            attachmentId: attachmentIds[index] ?? attachment.id,
          })),
        });
@@ -24360,7 +25099,7 @@ index 4d8b963d2e..f8c2e40a50 100644
      const outgoingMessageContext = buildOutgoingMessageContext(
        composerAttachmentsSnapshot.map((attachment) => attachment.id),
      );
-@@ -1792,6 +1852,12 @@ export function useComposerSend(input: ComposerSendInput) {
+@@ -1792,6 +1855,12 @@ export function useComposerSend(input: ComposerSendInput) {
          failure = startResult;
        } else {
          turnStartSucceeded = true;
@@ -24694,55 +25433,6 @@ index 7133cc377a..934bd406e6 100644
 +  ).toBe("Preparing update…");
 +  expect(resolveDesktopUpdateProgress({ ...baseState, status: "up-to-date" })).toBeNull();
  });
-diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
-index 64b789c16c..71c1150a64 100644
---- a/apps/web/src/components/desktopUpdate.logic.ts
-+++ b/apps/web/src/components/desktopUpdate.logic.ts
-@@ -143,6 +143,9 @@ export function getDesktopUpdateButtonTooltip(
-       : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
-   }
-   if (state.status === "downloading") {
-+    if (state.downloadPhase === "preparing") {
-+      return resolve(msg("Preparing update…"));
-+    }
-     return typeof state.downloadPercent === "number"
-       ? resolve(msg`Downloading update (${{ percent: Math.floor(state.downloadPercent) }}%)`)
-       : resolve(msg("Downloading update"));
-@@ -223,6 +226,14 @@ export function resolveDesktopUpdateProgress(
-   resolve: MessageResolver = mSource,
- ): DesktopUpdateProgress | null {
-   if (state?.status === "downloading") {
-+    if (state.downloadPhase === "preparing") {
-+      return {
-+        stage: "downloading",
-+        label: resolve(msg("Preparing update…")),
-+        shortLabel: resolve(msg("Preparing…")),
-+        percent: null,
-+      };
-+    }
-     const percent =
-       typeof state.downloadPercent === "number"
-         ? Math.max(0, Math.min(100, Math.floor(state.downloadPercent)))
-@@ -299,6 +310,8 @@ export const updateInstalling = {
-   },
- };
- 
-+const UPDATE_CARD_MS = 3000;
-+
- /**
-  * macOS can refuse the restart after installUpdate resolves; the desktop then reports it as a
-  * later state with errorContext "install". Success quits the app, so this never resolves then.
-@@ -317,8 +330,8 @@ export async function installDesktopUpdate(
-   });
-   setInstalling(true);
-   try {
--    // Long enough to read the progress card before the desktop starts shutting things down.
--    await new Promise((resolve) => setTimeout(resolve, 500));
-+    // Long enough to read the card before the desktop starts shutting things down.
-+    await new Promise((resolve) => setTimeout(resolve, UPDATE_CARD_MS));
-     const result = await bridge.installUpdate(expectedVersion);
-     if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
-       return result;
 diff --git a/apps/web/src/components/gemini/GeminiDialogHost.tsx b/apps/web/src/components/gemini/GeminiDialogHost.tsx
 new file mode 100644
 index 0000000000..25f3fda0e7
@@ -41867,10 +42557,10 @@ index 1b20a9411c..29e4c706b6 100644
    // The server runs this file: saving it is running code there, as a terminal does.
    [WS_METHODS.workflowsSaveDefinition]: AuthTerminalOperateScope,
 diff --git a/packages/contracts/src/composerContext.test.ts b/packages/contracts/src/composerContext.test.ts
-index c64d7916bc..5f7593add5 100644
+index c64d7916bc..a1290deb6a 100644
 --- a/packages/contracts/src/composerContext.test.ts
 +++ b/packages/contracts/src/composerContext.test.ts
-@@ -171,6 +171,29 @@ describe("OrchestrationMessageContext", () => {
+@@ -171,6 +171,68 @@ describe("OrchestrationMessageContext", () => {
      });
      expect(context.records.map((record) => record.kind)).toEqual(["skill", "terminal"]);
    });
@@ -41886,6 +42576,9 @@ index c64d7916bc..5f7593add5 100644
 +      executor,
 +      executorLabel: "Claude / Claude Opus 4.6",
 +    });
++    expect(oldContext.crossProviderOrchestrator?.reviewer).toBeUndefined();
++    expect(oldContext.crossProviderOrchestrator?.reviewerLabel).toBeUndefined();
++    expect(oldContext.crossProviderOrchestrator?.autoResolveTechnical).toBeUndefined();
 +    const alwaysContext = decodeContext({
 +      version: 1,
 +      crossProviderOrchestrator: {
@@ -41897,11 +42590,47 @@ index c64d7916bc..5f7593add5 100644
 +    });
 +    expect(alwaysContext.crossProviderOrchestrator?.mode).toBe("always");
 +  });
++
++  it("decodes reviewer target and automatic technical resolution fields", () => {
++    const executor = { instanceId: "claudeAgent", model: "claude-opus-4-6" };
++    const reviewer = {
++      instanceId: "antigravity",
++      model: "gemini-4-neon",
++      options: [{ id: "thinkingLevel", value: "high" }],
++    };
++    const context = decodeContext({
++      version: 1,
++      crossProviderOrchestrator: {
++        executor,
++        executorLabel: "Claude / Claude Opus 4.6",
++        mode: "always",
++        reviewer,
++        reviewerLabel: "Antigravity / Gemini Neon (High)",
++        autoResolveTechnical: false,
++      },
++      records: [],
++    });
++    expect(context.crossProviderOrchestrator).toEqual({
++      executor,
++      executorLabel: "Claude / Claude Opus 4.6",
++      mode: "always",
++      reviewer,
++      reviewerLabel: "Antigravity / Gemini Neon (High)",
++      autoResolveTechnical: false,
++    });
++    const enabled = decodeContext({
++      version: 1,
++      crossProviderOrchestrator: { executor, autoResolveTechnical: true },
++      records: [],
++    });
++    expect(enabled.crossProviderOrchestrator?.autoResolveTechnical).toBe(true);
++    expect(enabled.crossProviderOrchestrator?.reviewer).toBeUndefined();
++  });
  });
  
  describe("ReviewCommentContextRecord", () => {
 diff --git a/packages/contracts/src/composerContext.ts b/packages/contracts/src/composerContext.ts
-index 4f23797e24..9e69b0fd9e 100644
+index 4f23797e24..5d084fc01d 100644
 --- a/packages/contracts/src/composerContext.ts
 +++ b/packages/contracts/src/composerContext.ts
 @@ -15,6 +15,7 @@ import {
@@ -41912,7 +42641,7 @@ index 4f23797e24..9e69b0fd9e 100644
  
  /** Image and file records reference `ChatAttachment` ids, never bytes. */
  
-@@ -327,10 +328,26 @@ export const GuestMessageAttribution = Schema.Struct({
+@@ -327,10 +328,31 @@ export const GuestMessageAttribution = Schema.Struct({
  });
  export type GuestMessageAttribution = typeof GuestMessageAttribution.Type;
  
@@ -41928,6 +42657,11 @@ index 4f23797e24..9e69b0fd9e 100644
 +  executorLabel: Schema.optional(TrimmedNonEmptyString),
 +  /** Missing on messages saved before the mode existed; those read as auto. */
 +  mode: Schema.optional(CrossProviderOrchestratorMode),
++  /** Optional read-only Reviewer target; missing when no Reviewer is configured. */
++  reviewer: Schema.optional(ModelSelection),
++  reviewerLabel: Schema.optional(TrimmedNonEmptyString),
++  /** Missing on older messages; those read as automatic technical resolution. */
++  autoResolveTechnical: Schema.optional(Schema.Boolean),
 +});
 +export type CrossProviderOrchestratorDirective = typeof CrossProviderOrchestratorDirective.Type;
 +
@@ -42728,19 +43462,21 @@ index 8b59c230e1..833074fa06 100644
          Effect.flatMap(resolve("generateCommitMessage"), (service) =>
            service.generateCommitMessage(input),
 diff --git a/packages/provider-core/src/server/orchestrationInstructions.test.ts b/packages/provider-core/src/server/orchestrationInstructions.test.ts
-index 6d013ba6f7..74af2017e2 100644
+index 6d013ba6f7..60d6512c85 100644
 --- a/packages/provider-core/src/server/orchestrationInstructions.test.ts
 +++ b/packages/provider-core/src/server/orchestrationInstructions.test.ts
-@@ -1,6 +1,8 @@
+@@ -1,6 +1,10 @@
  import { assert, describe, it } from "@effect/vitest";
++import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
  
  import {
 +  formatCrossProviderOrchestratorDisabledInstruction,
++  formatCrossProviderOrchestratorDirective,
 +  formatCrossProviderOrchestratorInstruction,
    stripT3PromptInstructions,
    T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
    T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
-@@ -159,6 +161,7 @@ describe("T3 device instructions", () => {
+@@ -159,6 +163,7 @@ describe("T3 device instructions", () => {
      const fullRuntimeBlock = buildRuntimeInstructions({
        harness: "acpRegistry",
        agentFeedback: "auto",
@@ -42748,7 +43484,7 @@ index 6d013ba6f7..74af2017e2 100644
        runtimePolicy: {
          cwd: "/repo/a",
          workspace: {
-@@ -193,4 +196,67 @@ describe("T3 device instructions", () => {
+@@ -193,4 +198,209 @@ describe("T3 device instructions", () => {
      const prose = "Why does <t3_code_instructions> show up in chat?";
      assert.equal(stripT3PromptInstructions(prose), prose);
    });
@@ -42815,13 +43551,158 @@ index 6d013ba6f7..74af2017e2 100644
 +    assert.notInclude(always, "few steps");
 +    assert.notInclude(always, "larger job");
 +  });
++
++  it("routes routine and complex technical questions to the Planner by default", () => {
++    const target = {
++      providerInstanceId: "claudeAgent",
++      model: "claude-opus-4-6",
++      label: "Claude / Claude Opus 4.6",
++    };
++    const auto = formatCrossProviderOrchestratorInstruction(target);
++    assert.include(auto, "Resolve routine and complex technical or code questions yourself");
++    assert.include(
++      auto,
++      "architecture, types, helpers, edge cases, refactoring, and build or test fixes",
++    );
++    assert.include(auto, "Note key choices briefly in your final reply");
++    assert.include(
++      auto,
++      "Tell the Executor to report technical doubts back to you, the Planner, never to the user",
++    );
++    assert.include(auto, "human judgment calls");
++    assert.include(auto, "design, look and feel, copy or content, scope changes, manual testing");
++    assert.include(auto, "final review before shipping");
++    assert.include(auto, "commits, pushes, releases, deletes, secrets, and paid actions");
++    assert.include(
++      auto,
++      "no extra planner, reviewer or per-task agents unless the user asks for them",
++    );
++    assert.notInclude(auto, "configured Reviewer");
++    assert.notInclude(auto, "\u2014");
++    assert.notInclude(auto, "\u2013");
++
++    const withoutAutoResolve = formatCrossProviderOrchestratorInstruction({
++      ...target,
++      autoResolveTechnical: false,
++    });
++    assert.notInclude(
++      withoutAutoResolve,
++      "Resolve routine and complex technical or code questions yourself",
++    );
++    assert.notInclude(withoutAutoResolve, "human judgment calls");
++    assert.include(withoutAutoResolve, "Decide before the first edit");
++    assert.equal(
++      formatCrossProviderOrchestratorInstruction({ ...target, autoResolveTechnical: true }),
++      auto,
++    );
++  });
++
++  it("adds read-only Reviewer guardrails only when a Reviewer is configured", () => {
++    const reviewer = {
++      providerInstanceId: "antigravity:default",
++      model: "gemini-4-neon",
++      options: [{ id: "thinkingLevel", value: "high" }],
++      label: "Antigravity / Gemini Neon (High)",
++    };
++    const withReviewer = formatCrossProviderOrchestratorInstruction({
++      providerInstanceId: "claudeAgent",
++      model: "claude-opus-4-6",
++      label: "Claude / Claude Opus 4.6",
++      autoResolveTechnical: false,
++      reviewer,
++    });
++    assert.include(
++      withReviewer,
++      'configured Reviewer, gemini-4-neon on provider instance "antigravity:default" (Antigravity / Gemini Neon (High))',
++    );
++    assert.include(
++      withReviewer,
++      '"providerInstanceId":"antigravity:default","model":"gemini-4-neon","options":{"thinkingLevel":"high"}',
++    );
++    assert.include(withReviewer, "via delegate_task with target=");
++    assert.include(
++      withReviewer,
++      "The Reviewer is read-only and diff-only: pass only a short brief, the git diff, and test output, never the full chat history. The Reviewer must not edit files.",
++    );
++    assert.include(withReviewer, "at most once for a technical tie-break");
++    assert.include(withReviewer, "genuinely complex code trade-offs");
++    assert.include(withReviewer, "once for a QA review pass per task");
++    assert.include(withReviewer, "No back-and-forth loops");
++    assert.include(
++      withReviewer,
++      "no extra planner, reviewer or per-task agents beyond the configured Reviewer",
++    );
++    assert.include(
++      withReviewer,
++      "The targets above are already configured by the user, so you do not need to call orchestrator_capabilities to discover them.",
++    );
++    assert.include(
++      withReviewer,
++      "If the configured Reviewer fails or is unavailable, report the error to the user. Never silently switch models or fall back to native subagents.",
++    );
++    assert.notInclude(
++      withReviewer,
++      "Resolve routine and complex technical or code questions yourself",
++    );
++    assert.notInclude(withReviewer, "\u2014");
++    assert.notInclude(withReviewer, "\u2013");
++
++    const withoutReviewer = formatCrossProviderOrchestratorInstruction({
++      providerInstanceId: "claudeAgent",
++      model: "claude-opus-4-6",
++      autoResolveTechnical: false,
++    });
++    assert.notInclude(withoutReviewer, "configured Reviewer");
++    assert.notInclude(withoutReviewer, "Reviewer is read-only");
++    assert.include(
++      withoutReviewer,
++      "The target above is already configured by the user, so you do not need to call orchestrator_capabilities to discover it.",
++    );
++  });
++
++  it("formats stored orchestrator directives through the shared helper", () => {
++    const direct = formatCrossProviderOrchestratorDirective({
++      executor: {
++        instanceId: ProviderInstanceId.make("claudeAgent"),
++        model: "claude-opus-4-6",
++        options: [{ id: "effort", value: "high" }],
++      },
++      executorLabel: "Claude / Claude Opus 4.6 (High)",
++      mode: "always",
++      reviewer: {
++        instanceId: ProviderInstanceId.make("antigravity"),
++        model: "gemini-4-neon",
++      },
++      reviewerLabel: "Antigravity / Gemini Neon",
++      autoResolveTechnical: false,
++    });
++    assert.include(direct, "Hand over every job that changes files or runs a build or test suite");
++    assert.include(direct, '"options":{"effort":"high"}');
++    assert.include(
++      direct,
++      'configured Reviewer, gemini-4-neon on provider instance "antigravity" (Antigravity / Gemini Neon)',
++    );
++    assert.include(direct, '"providerInstanceId":"antigravity","model":"gemini-4-neon"');
++    assert.notInclude(direct, "Resolve routine and complex technical or code questions yourself");
++    assert.notInclude(direct, "\u2014");
++    assert.notInclude(direct, "\u2013");
++
++    const defaults = formatCrossProviderOrchestratorDirective({
++      executor: { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus-4-6" },
++    });
++    assert.include(defaults, "Resolve routine and complex technical or code questions yourself");
++    assert.notInclude(defaults, "configured Reviewer");
++  });
  });
 diff --git a/packages/provider-core/src/server/orchestrationInstructions.ts b/packages/provider-core/src/server/orchestrationInstructions.ts
-index 24e687f4ae..58963c8d4b 100644
+index 24e687f4ae..3782154ee7 100644
 --- a/packages/provider-core/src/server/orchestrationInstructions.ts
 +++ b/packages/provider-core/src/server/orchestrationInstructions.ts
-@@ -1,6 +1,7 @@
-+import type { CrossProviderOrchestratorMode } from "@t3tools/contracts/composerContext";
+@@ -1,6 +1,10 @@
++import type {
++  CrossProviderOrchestratorDirective,
++  CrossProviderOrchestratorMode,
++} from "@t3tools/contracts/composerContext";
  import type { ProviderInteractionMode } from "@t3tools/contracts/providerPolicy";
  import type { McpToolExposureMode } from "./mcpSession.ts";
 -import { AGENT_FEEDBACK_INSTRUCTIONS } from "./runtimeInstructions.ts";
@@ -42829,12 +43710,19 @@ index 24e687f4ae..58963c8d4b 100644
  
  // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
  // only Codex carries this line.
-@@ -156,6 +157,63 @@ const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
+@@ -156,6 +160,142 @@ const T3_PROMPT_INSTRUCTIONS_ENVELOPE =
    /^<t3_code(?:_orchestration)?_instructions>[\s\S]*?<\/t3_code(?:_orchestration)?_instructions>\s*<user_request>(?:\r?\n([\s\S]*)\r?\n|([\s\S]*))<\/user_request>(?=\s*$|\s*<runtime_info>)/;
  const T3_RUNTIME_START = "<runtime_info>In case you're asked: you are running in T3 Code";
  const FEEDBACK_LINES = Object.values(AGENT_FEEDBACK_INSTRUCTIONS).filter((line) => line !== "");
 +const BREW_ORCHESTRATOR_ROUTING_BLOCK =
 +  /\s*<brew_orchestrator_routing>[\s\S]*?<\/brew_orchestrator_routing>\s*/g;
++
++export interface CrossProviderOrchestratorReviewerTarget {
++  readonly providerInstanceId: string;
++  readonly model: string;
++  readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
++  readonly label?: string;
++}
 +
 +export interface CrossProviderOrchestratorRoutingTarget {
 +  readonly providerInstanceId: string;
@@ -42842,6 +43730,18 @@ index 24e687f4ae..58963c8d4b 100644
 +  readonly options?: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }>;
 +  readonly label?: string;
 +  readonly mode?: CrossProviderOrchestratorMode;
++  readonly reviewer?: CrossProviderOrchestratorReviewerTarget;
++  readonly autoResolveTechnical?: boolean;
++}
++
++function optionsToMap(
++  options: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }> | undefined,
++): Record<string, string | boolean> {
++  const optionsMap: Record<string, string | boolean> = {};
++  for (const option of options ?? []) {
++    optionsMap[option.id] = option.value;
++  }
++  return optionsMap;
 +}
 +
 +/**
@@ -42851,10 +43751,7 @@ index 24e687f4ae..58963c8d4b 100644
 +export function formatCrossProviderOrchestratorInstruction(
 +  target: CrossProviderOrchestratorRoutingTarget,
 +): string {
-+  const optionsMap: Record<string, string | boolean> = {};
-+  for (const option of target.options ?? []) {
-+    optionsMap[option.id] = option.value;
-+  }
++  const optionsMap = optionsToMap(target.options);
 +  const targetPayload = {
 +    providerInstanceId: target.providerInstanceId,
 +    model: target.model,
@@ -42865,21 +43762,84 @@ index 24e687f4ae..58963c8d4b 100644
 +    target.mode === "always"
 +      ? "- Hand over every job that changes files or runs a build or test suite, however small. Answer questions, plan and review yourself, and make only small fixes after the review."
 +      : "- Hand over a job when it will change two or more files, or when it needs both edits and a test or build run. Do questions, planning, reviews and single-file edits yourself.";
++  const autoResolveRules =
++    target.autoResolveTechnical === false
++      ? []
++      : [
++          "- Resolve routine and complex technical or code questions yourself: architecture, types, helpers, edge cases, refactoring, and build or test fixes. Note key choices briefly in your final reply.",
++          "- Tell the Executor to report technical doubts back to you, the Planner, never to the user. Reserve questions to the user for human judgment calls: design, look and feel, copy or content, scope changes, manual testing, final review before shipping, and irreversible external actions such as commits, pushes, releases, deletes, secrets, and paid actions.",
++        ];
++  const reviewer = target.reviewer;
++  const reviewerOptions = optionsToMap(reviewer?.options);
++  const reviewerPayload =
++    reviewer === undefined
++      ? undefined
++      : {
++          providerInstanceId: reviewer.providerInstanceId,
++          model: reviewer.model,
++          ...(Object.keys(reviewerOptions).length > 0 ? { options: reviewerOptions } : {}),
++        };
++  const reviewerRules =
++    reviewer === undefined || reviewerPayload === undefined
++      ? []
++      : [
++          `- Code review and QA go to your configured Reviewer, ${reviewer.model} on provider instance "${reviewer.providerInstanceId}"${reviewer.label ? ` (${reviewer.label})` : ""}, via delegate_task with target=${JSON.stringify(reviewerPayload)} and isolation="shared" (unless the user explicitly asks for a separate worktree).`,
++          "- The Reviewer is read-only and diff-only: pass only a short brief, the git diff, and test output, never the full chat history. The Reviewer must not edit files.",
++          "- Use the Reviewer at most once for a technical tie-break (only for genuinely complex code trade-offs) and once for a QA review pass per task. No back-and-forth loops.",
++          "- If the configured Reviewer fails or is unavailable, report the error to the user. Never silently switch models or fall back to native subagents.",
++        ];
++  const delegationLimitsRule =
++    target.reviewer === undefined
++      ? "- These limits come before any skill or other delegation guidance: no extra planner, reviewer or per-task agents unless the user asks for them."
++      : "- These limits come before any skill or other delegation guidance: no extra planner, reviewer or per-task agents beyond the configured Reviewer unless the user asks for them.";
++  const configuredTargetsRule =
++    target.reviewer === undefined
++      ? "- The target above is already configured by the user, so you do not need to call orchestrator_capabilities to discover it."
++      : "- The targets above are already configured by the user, so you do not need to call orchestrator_capabilities to discover them.";
 +  return [
 +    "<brew_orchestrator_routing>",
 +    `Cross-Provider Orchestrator is active for this thread. You are the Planner. Your configured Executor is ${target.model} on provider instance "${target.providerInstanceId}"${labelSuffix}.`,
 +    handoverRule,
 +    "- Decide before the first edit whether the job is yours. If it grows past the rule, hand over the rest.",
++    ...autoResolveRules,
++    ...reviewerRules,
 +    `- Delegate every job that is handed over whole, with its codebase searches, file edits, builds and test runs, via delegate_task with target=${JSON.stringify(targetPayload)} and isolation="shared" (unless the user explicitly asks for a separate worktree).`,
 +    "- Read only what a decision or the review needs. Leave the searching to the Executor.",
 +    "- Keep the brief short: goal, files, limits and how to check it is done. Ask for a short report: files changed, tests run with their results, and doubts.",
 +    "- Only one agent edits the shared checkout at a time, so do not edit while the Executor works.",
 +    "- Then review the real diff yourself, once. Fix small findings directly and send larger ones back for one repair round at most. After that, finish it yourself or ask the user.",
-+    "- These limits come before any skill or other delegation guidance: no extra planner, reviewer or per-task agents unless the user asks for them.",
-+    "- The target above is already configured by the user, so you do not need to call orchestrator_capabilities to discover it.",
++    delegationLimitsRule,
++    configuredTargetsRule,
 +    "- If the configured Executor fails or is unavailable, report the error to the user. Never silently switch models or fall back to native subagents.",
 +    "</brew_orchestrator_routing>",
 +  ].join("\n");
++}
++
++/** Maps a stored orchestrator directive to the hidden routing note. */
++export function formatCrossProviderOrchestratorDirective(
++  directive: CrossProviderOrchestratorDirective,
++): string {
++  const { executor, reviewer } = directive;
++  return formatCrossProviderOrchestratorInstruction({
++    providerInstanceId: executor.instanceId,
++    model: executor.model,
++    ...(executor.options === undefined ? {} : { options: executor.options }),
++    ...(directive.executorLabel === undefined ? {} : { label: directive.executorLabel }),
++    ...(directive.mode === undefined ? {} : { mode: directive.mode }),
++    ...(reviewer === undefined
++      ? {}
++      : {
++          reviewer: {
++            providerInstanceId: reviewer.instanceId,
++            model: reviewer.model,
++            ...(reviewer.options === undefined ? {} : { options: reviewer.options }),
++            ...(directive.reviewerLabel === undefined ? {} : { label: directive.reviewerLabel }),
++          },
++        }),
++    ...(directive.autoResolveTechnical === undefined
++      ? {}
++      : { autoResolveTechnical: directive.autoResolveTechnical }),
++  });
 +}
 +
 +/** Emitted once when a thread turns Cross-Provider Orchestrator off after an earlier turn used it. */
@@ -42893,7 +43853,7 @@ index 24e687f4ae..58963c8d4b 100644
  
  /** Skips an optional `open...close` section; indexOf keeps the scan linear. */
  const skipSection = (text: string, open: string, close: string): string | null => {
-@@ -175,9 +233,11 @@ function isT3RuntimeBlock(text: string): boolean {
+@@ -175,9 +315,11 @@ function isT3RuntimeBlock(text: string): boolean {
    );
    if (rest === null) return false;
    const feedback = FEEDBACK_LINES.find((line) => rest.startsWith(line)) ?? "";
@@ -42906,7 +43866,7 @@ index 24e687f4ae..58963c8d4b 100644
        "<workspace_folders>",
        "</workspace_folders>",
      ) === ""
-@@ -203,13 +263,17 @@ export function t3RuntimeSuffixStart(text: string): number {
+@@ -203,13 +345,17 @@ export function t3RuntimeSuffixStart(text: string): number {
  
  /** Unwraps T3's prompt envelope and drops its runtime block when a provider echoes or replays a user prompt. */
  export function stripT3PromptInstructions(text: string): string {
