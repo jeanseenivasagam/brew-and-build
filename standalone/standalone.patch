@@ -9652,6 +9652,442 @@ index a45ac8ac06..c3cf41f73c 100644
      !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
    );
  }
+diff --git a/apps/server/src/provider/OpenCodeInstallation.test.ts b/apps/server/src/provider/OpenCodeInstallation.test.ts
+new file mode 100644
+index 0000000000..ee69e93d8a
+--- /dev/null
++++ b/apps/server/src/provider/OpenCodeInstallation.test.ts
+@@ -0,0 +1,152 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, describe, it } from "@effect/vitest";
++import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
++import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Effect from "effect/Effect";
++import * as Fiber from "effect/Fiber";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Sink from "effect/Sink";
++import * as Stream from "effect/Stream";
++import * as ChildProcess from "effect/process/ChildProcess";
++import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
++
++import * as OpenCodeInstallation from "./OpenCodeInstallation.ts";
++
++const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
++const encoder = new TextEncoder();
++const isTerminal = (state: ProviderInstallState) =>
++  state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
++
++const processHandle = (input: { readonly stdout?: string; readonly exitCode?: number }) =>
++  ChildProcessSpawner.makeHandle({
++    pid: ChildProcessSpawner.ProcessId(900_000_003),
++    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(input.exitCode ?? 0)),
++    exitStatus: Effect.succeed({
++      _tag: "Exited",
++      code: ChildProcessSpawner.ExitCode(input.exitCode ?? 0),
++    }),
++    isRunning: Effect.succeed(false),
++    kill: () => Effect.void,
++    unref: Effect.succeed(Effect.void),
++    stdin: Sink.drain,
++    stdout: Stream.succeed(encoder.encode(input.stdout ?? "")),
++    stderr: Stream.empty,
++    all: Stream.empty,
++    getInputFd: () => Sink.drain,
++    getOutputFd: () => Stream.empty,
++  });
++
++const makeHarness = Effect.fn("OpenCodeInstallation.test.makeHarness")(function* (
++  input: {
++    readonly exitCode?: number;
++    readonly npmPath?: string | null;
++    readonly verifyBinary?: string | null;
++  } = {},
++) {
++  const spawns: Array<{
++    readonly command: string;
++    readonly args: ReadonlyArray<string>;
++    readonly env: NodeJS.ProcessEnv | undefined;
++  }> = [];
++  const spawner = ChildProcessSpawner.make((command) => {
++    if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
++    const spawned = command as unknown as {
++      readonly command: string;
++      readonly args: ReadonlyArray<unknown>;
++      readonly options: { readonly env?: NodeJS.ProcessEnv | undefined };
++    };
++    spawns.push({
++      command: spawned.command,
++      args: spawned.args.map(String),
++      env: spawned.options.env,
++    });
++    return Effect.succeed(
++      processHandle(input.exitCode === undefined ? {} : { exitCode: input.exitCode }),
++    );
++  });
++  const service = yield* OpenCodeInstallation.makeOpenCodeInstallation({
++    resolveNpm: () => Effect.succeed(input.npmPath === undefined ? "/fake/npm" : input.npmPath),
++    verifyBinary: () =>
++      Effect.succeed(input.verifyBinary === undefined ? "/fake/opencode" : input.verifyBinary),
++  }).pipe(
++    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
++    Effect.provideService(HostProcess.HomeDirectory, "/tmp"),
++  );
++  const finished = service.changes.pipe(
++    Stream.filter(isTerminal),
++    Stream.runHead,
++    Effect.map(Option.getOrThrow),
++  );
++  return { service, spawns, finished };
++});
++
++describe("OpenCodeInstallation", () => {
++  it.effect("installs @opencode/cli through npm in the instance environment", () =>
++    Effect.gen(function* () {
++      const { service, spawns, finished } = yield* makeHarness();
++      const watching = yield* finished.pipe(Effect.forkScoped);
++      const env = {
++        PATH: "/fake/bin",
++        XDG_DATA_HOME: "~/profiles/work/data",
++        ELECTRON_RUN_AS_NODE: "1",
++      };
++      const started = yield* service.start({ env });
++      const done = yield* Fiber.join(watching);
++      assert.strictEqual(done.operationId, started.operationId);
++      assert.deepInclude(done, {
++        driver: ProviderDriverKind.make("opencode"),
++        phase: "succeeded",
++        executablePath: "/fake/opencode",
++      });
++      assert.strictEqual(spawns.length, 1);
++      assert.deepStrictEqual(spawns[0]?.args, [
++        "install",
++        "-g",
++        "--allow-scripts=@opencode/cli",
++        "@opencode/cli@latest",
++      ]);
++      assert.strictEqual(spawns[0]?.env?.XDG_DATA_HOME, "~/profiles/work/data");
++      assert.isUndefined(spawns[0]?.env?.ELECTRON_RUN_AS_NODE);
++    }).pipe(Effect.scoped, Effect.provide(testLayer)),
++  );
++
++  it.effect("reports a failed npm install with its exit code", () =>
++    Effect.gen(function* () {
++      const { service, finished } = yield* makeHarness({ exitCode: 2 });
++      const watching = yield* finished.pipe(Effect.forkScoped);
++      yield* service.start({ env: { PATH: "/fake/bin" } });
++      const done = yield* Fiber.join(watching);
++      assert.strictEqual(done.phase, "failed");
++      assert.strictEqual(
++        done.message,
++        "The OpenCode installer failed (exit code 2). Check your network connection and try again.",
++      );
++    }).pipe(Effect.scoped, Effect.provide(testLayer)),
++  );
++
++  it.effect("fails clearly when npm is missing", () =>
++    Effect.gen(function* () {
++      const { service, spawns, finished } = yield* makeHarness({ npmPath: null });
++      const watching = yield* finished.pipe(Effect.forkScoped);
++      yield* service.start({ env: { PATH: "/fake/bin" } });
++      const done = yield* Fiber.join(watching);
++      assert.strictEqual(done.phase, "failed");
++      assert.include(done.message ?? "", "Could not find npm.");
++      assert.strictEqual(spawns.length, 0);
++    }).pipe(Effect.scoped, Effect.provide(testLayer)),
++  );
++
++  it.effect("fails when the installed command is not on PATH", () =>
++    Effect.gen(function* () {
++      const { service, finished } = yield* makeHarness({ verifyBinary: null });
++      const watching = yield* finished.pipe(Effect.forkScoped);
++      yield* service.start({ env: { PATH: "/fake/bin" } });
++      const done = yield* Fiber.join(watching);
++      assert.strictEqual(done.phase, "failed");
++      assert.include(done.message ?? "", "cannot find the opencode command");
++    }).pipe(Effect.scoped, Effect.provide(testLayer)),
++  );
++});
+diff --git a/apps/server/src/provider/OpenCodeInstallation.ts b/apps/server/src/provider/OpenCodeInstallation.ts
+new file mode 100644
+index 0000000000..628c7f0e1e
+--- /dev/null
++++ b/apps/server/src/provider/OpenCodeInstallation.ts
+@@ -0,0 +1,272 @@
++import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
++import type { ProviderInstallState } from "@t3tools/contracts/providerSetup";
++import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import {
++  CommandResolutionCache,
++  resolveCommandPath,
++  resolveSpawnCommand,
++} from "@t3tools/shared/shell";
++import * as Cause from "effect/Cause";
++import * as Context from "effect/Context";
++import * as SecureRandom from "effect/crypto/SecureRandom";
++import * as Effect from "effect/Effect";
++import * as Fiber from "effect/Fiber";
++import * as FileSystem from "effect/FileSystem";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Path from "effect/Path";
++import * as Schema from "effect/Schema";
++import * as Semaphore from "effect/Semaphore";
++import * as Stream from "effect/Stream";
++import * as SubscriptionRef from "effect/SubscriptionRef";
++import * as ChildProcess from "effect/process/ChildProcess";
++import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
++
++const DRIVER = ProviderDriverKind.make("opencode");
++const INSTALL_ARGS = [
++  "install",
++  "-g",
++  "--allow-scripts=@opencode/cli",
++  "@opencode/cli@latest",
++] as const;
++const INSTALL_TIMEOUT = "15 minutes";
++const OUTPUT_MAX_BYTES = 64 * 1024;
++
++export class OpenCodeInstallationError extends Schema.TaggedError<OpenCodeInstallationError>()(
++  "OpenCodeInstallationError",
++  {
++    operation: Schema.String,
++    detail: Schema.String,
++    cause: Schema.optional(Schema.Defect()),
++  },
++) {
++  override get message() {
++    return this.detail;
++  }
++}
++
++export interface OpenCodeInstallationOptions {
++  /** Finds npm for the install environment. Tests replace the PATH lookup. */
++  readonly resolveNpm?: (env: NodeJS.ProcessEnv) => Effect.Effect<string | null>;
++  /** Finds the installed OpenCode command. Tests replace the PATH lookup. */
++  readonly verifyBinary?: (env: NodeJS.ProcessEnv) => Effect.Effect<string | null>;
++}
++
++export interface OpenCodeInstallationService {
++  readonly start: (input: {
++    readonly env: NodeJS.ProcessEnv;
++  }) => Effect.Effect<ProviderInstallState, OpenCodeInstallationError>;
++  readonly cancel: (
++    operationId: string,
++  ) => Effect.Effect<ProviderInstallState, OpenCodeInstallationError>;
++  readonly state: Effect.Effect<ProviderInstallState>;
++  readonly changes: Stream.Stream<ProviderInstallState>;
++}
++
++export class OpenCodeInstallation extends Context.Service<
++  OpenCodeInstallation,
++  OpenCodeInstallationService
++>()("t3/provider/OpenCodeInstallation") {}
++
++const isOpenCodeInstallationError = Schema.is(OpenCodeInstallationError);
++const isActive = (state: ProviderInstallState) =>
++  state.phase === "downloading" || state.phase === "extracting" || state.phase === "verifying";
++
++const idle = (): ProviderInstallState => ({
++  driver: DRIVER,
++  operationId: null,
++  phase: "idle",
++  downloadedBytes: 0,
++  totalBytes: null,
++  version: null,
++  installedVersion: null,
++  canRemove: false,
++  message: null,
++});
++
++export const makeOpenCodeInstallation = Effect.fn("OpenCodeInstallation.make")(function* (
++  options: OpenCodeInstallationOptions = {},
++) {
++  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
++  const fileSystem = yield* FileSystem.FileSystem;
++  const path = yield* Path.Path;
++  const random = yield* SecureRandom.SecureRandom;
++  const home = yield* HostProcess.HomeDirectory;
++  const serviceScope = yield* Effect.scope;
++  const gate = yield* Semaphore.make(1);
++  const state = yield* SubscriptionRef.make(idle());
++  let running: { readonly operationId: string; readonly fiber: Fiber.Fiber<void> } | undefined;
++
++  const failure = (operation: string, detail: string, cause?: unknown) =>
++    new OpenCodeInstallationError({
++      operation,
++      detail,
++      ...(cause === undefined ? {} : { cause }),
++    });
++
++  const resolveNpm = (env: NodeJS.ProcessEnv) =>
++    options.resolveNpm
++      ? options.resolveNpm(env)
++      : resolveCommandPath("npm", { env }).pipe(
++          Effect.provideService(FileSystem.FileSystem, fileSystem),
++          Effect.provideService(Path.Path, path),
++        );
++
++  const verifyBinary = (env: NodeJS.ProcessEnv) =>
++    options.verifyBinary
++      ? options.verifyBinary(env)
++      : Effect.gen(function* () {
++          (yield* CommandResolutionCache).clear();
++          return yield* resolveCommandPath("opencode", { env });
++        }).pipe(
++          Effect.provideService(FileSystem.FileSystem, fileSystem),
++          Effect.provideService(Path.Path, path),
++        );
++
++  const start = Effect.fn("OpenCodeInstallation.start")(function* (input: {
++    readonly env: NodeJS.ProcessEnv;
++  }) {
++    return yield* gate.withPermit(
++      Effect.gen(function* () {
++        const current = yield* SubscriptionRef.get(state);
++        if (running !== undefined || isActive(current)) return current;
++        const operationId = yield* random.uuidV4();
++        const update = (patch: Partial<ProviderInstallState>) =>
++          SubscriptionRef.update(state, (value) =>
++            value.operationId === operationId ? { ...value, ...patch } : value,
++          );
++        const next: ProviderInstallState = {
++          ...idle(),
++          operationId,
++          phase: "downloading",
++          message: "Installing OpenCode with npm.",
++        };
++        yield* SubscriptionRef.set(state, next);
++        const env: NodeJS.ProcessEnv = { ...input.env };
++        delete env.ELECTRON_RUN_AS_NODE;
++        delete env.OPENCODE_API_KEY;
++
++        const run = Effect.gen(function* () {
++          const npmPath = yield* resolveNpm(env);
++          if (npmPath === null) {
++            return yield* failure(
++              "install",
++              "Could not find npm. Install Node.js and npm, then try again.",
++            );
++          }
++          const spawn = yield* resolveSpawnCommand(npmPath, INSTALL_ARGS, { env });
++          const child = yield* spawner.spawn(
++            ChildProcess.make(spawn.command, spawn.args, {
++              env,
++              extendEnv: false,
++              shell: spawn.shell,
++              stdin: "ignore",
++              cwd: home,
++              forceKillAfter: "5 seconds",
++            }),
++          );
++          yield* Effect.addFinalizer(() => child.kill().pipe(Effect.ignore));
++          const [, , exitCode] = yield* Effect.all(
++            [
++              collectUint8StreamText({ stream: child.stdout, maxBytes: OUTPUT_MAX_BYTES }),
++              collectUint8StreamText({ stream: child.stderr, maxBytes: OUTPUT_MAX_BYTES }),
++              child.exitCode,
++            ],
++            { concurrency: "unbounded" },
++          );
++          const code = Number(exitCode);
++          if (code !== 0) {
++            return yield* failure(
++              "install",
++              `The OpenCode installer failed (exit code ${code}). Check your network connection and try again.`,
++            );
++          }
++          const executablePath = yield* verifyBinary(env);
++          if (executablePath === null) {
++            return yield* failure(
++              "install",
++              "OpenCode was installed, but T3 Code cannot find the opencode command. Check that npm's global bin folder is on PATH.",
++            );
++          }
++          yield* update({
++            phase: "succeeded",
++            executablePath,
++            source: "local",
++            message: null,
++          });
++        }).pipe(
++          Effect.scoped,
++          Effect.timeoutOrElse({
++            duration: INSTALL_TIMEOUT,
++            orElse: () =>
++              Effect.fail(
++                failure("install", "The OpenCode installer took too long and was stopped."),
++              ),
++          }),
++          Effect.mapError((cause) =>
++            isOpenCodeInstallationError(cause)
++              ? cause
++              : failure("install", "Could not run npm to install OpenCode. Try again.", cause),
++          ),
++        );
++
++        const fiber = yield* Effect.forkIn(
++          Effect.interruptible(run).pipe(
++            Effect.onError((cause) =>
++              update(
++                Cause.hasInterruptsOnly(cause)
++                  ? { phase: "cancelled", message: "Installation cancelled." }
++                  : {
++                      phase: "failed",
++                      message: Option.match(Cause.findErrorOption(cause), {
++                        onNone: () => "Could not install OpenCode.",
++                        onSome: (error) =>
++                          isOpenCodeInstallationError(error)
++                            ? error.detail
++                            : "Could not install OpenCode.",
++                      }),
++                    },
++              ),
++            ),
++            Effect.ignoreCause,
++            Effect.ensuring(
++              Effect.sync(() => {
++                if (running?.operationId === operationId) running = undefined;
++              }),
++            ),
++          ),
++          serviceScope,
++          { uninterruptible: true },
++        );
++        running = { operationId, fiber };
++        return next;
++      }).pipe(Effect.uninterruptible),
++    );
++  });
++
++  const cancel = Effect.fn("OpenCodeInstallation.cancel")(function* (operationId: string) {
++    const active = running;
++    if (active?.operationId === operationId) {
++      yield* Fiber.interrupt(active.fiber);
++      return yield* SubscriptionRef.get(state);
++    }
++    const current = yield* SubscriptionRef.get(state);
++    if (current.operationId !== operationId) {
++      return yield* failure(
++        "cancel",
++        "This installation is no longer current. Refresh its status before cancelling.",
++      );
++    }
++    return current;
++  });
++
++  return OpenCodeInstallation.of({
++    start,
++    cancel,
++    state: SubscriptionRef.get(state),
++    changes: SubscriptionRef.changes(state),
++  });
++});
++
++export const layer = Layer.effect(OpenCodeInstallation, makeOpenCodeInstallation());
 diff --git a/apps/server/src/provider/SkillFiles.test.ts b/apps/server/src/provider/SkillFiles.test.ts
 new file mode 100644
 index 0000000000..d9279dd383
@@ -10251,6 +10687,199 @@ index bc3351c394..d33f8217f8 100644
          // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
          const isGenerated =
            references !== undefined &&
+diff --git a/apps/server/src/provider/providerInstallation.test.ts b/apps/server/src/provider/providerInstallation.test.ts
+index aaa2777e2e..61b622c646 100644
+--- a/apps/server/src/provider/providerInstallation.test.ts
++++ b/apps/server/src/provider/providerInstallation.test.ts
+@@ -16,6 +16,7 @@ import * as HttpClient from "effect/http/HttpClient";
+ import * as ServerConfig from "../config.ts";
+ import * as ServerSettings from "../serverSettings.ts";
+ import * as CodexInstallation from "./CodexInstallation.ts";
++import * as OpenCodeInstallation from "./OpenCodeInstallation.ts";
+ import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+ import * as ModelManifest from "./ModelManifest.ts";
+ import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+@@ -168,6 +169,28 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
+         });
+       }),
+     ).pipe(Layer.provide(installationInfra)),
++    Layer.succeed(
++      OpenCodeInstallation.OpenCodeInstallation,
++      OpenCodeInstallation.OpenCodeInstallation.of({
++        start: () =>
++          Effect.sync(() => {
++            calls.push("opencode-start");
++            return {
++              ...state,
++              driver: ProviderDriverKind.make("opencode"),
++              operationId: "opencode-1",
++              phase: "downloading" as const,
++            };
++          }),
++        cancel: () =>
++          Effect.sync(() => {
++            calls.push("opencode-cancel");
++            return { ...state, driver: ProviderDriverKind.make("opencode") };
++          }),
++        state: Effect.succeed({ ...state, driver: ProviderDriverKind.make("opencode") }),
++        changes: Stream.succeed({ ...state, driver: ProviderDriverKind.make("opencode") }),
++      }),
++    ),
+     Layer.effect(
+       AntigravityInstallation.AntigravityInstallation,
+       Effect.gen(function* () {
+@@ -311,6 +334,8 @@ describe("provider installation routing", () => {
+     { kind: "codex", config: { setupMode: "existing" }, expected: "vendor-start:codex" },
+     { kind: "codex", config: { setupMode: "managed" }, expected: "codex-start" },
+     { kind: "antigravity", config: {}, expected: "vendor-start:antigravity" },
++    { kind: "opencode", config: {}, expected: "opencode-start" },
++    { kind: "opencode", config: { binaryPath: "opencode" }, expected: "opencode-start" },
+     // Settings' Update and Reinstall keep maintaining a managed runtime that is already there.
+     { kind: "antigravity", config: {}, managedRuntime: true, expected: "start" },
+     // A runtime the running vendor install's fallback just made does not take the request over.
+@@ -361,6 +386,7 @@ describe("provider installation routing", () => {
+   it.effect.each([
+     { kind: "claudeAgent", binaryPath: "/opt/claude/bin/claude" },
+     { kind: "codex", binaryPath: "~/bin/codex" },
++    { kind: "opencode", binaryPath: "/opt/opencode/bin/opencode" },
+   ])("refuses to install $kind over a custom executable", ({ kind, binaryPath }) =>
+     Effect.gen(function* () {
+       const id = ProviderInstanceId.make(kind);
+@@ -377,4 +403,24 @@ describe("provider installation routing", () => {
+       assert.deepEqual(harness.calls, []);
+     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+   );
++
++  it.effect("refuses to install OpenCode over a configured server URL", () =>
++    Effect.gen(function* () {
++      const id = ProviderInstanceId.make("opencode");
++      const harness = yield* makeHarness({
++        instance: instance(ProviderDriverKind.make("opencode"), id),
++        settings: {
++          providerInstances: {
++            [id]: {
++              driver: ProviderDriverKind.make("opencode"),
++              config: { serverUrl: "http://127.0.0.1:4096" },
++            },
++          },
++        },
++      });
++      const error = yield* Effect.flip(harness.router.start({ instanceId: id }));
++      assert.include(error.detail, "server URL");
++      assert.deepEqual(harness.calls, []);
++    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
++  );
+ });
+diff --git a/apps/server/src/provider/providerInstallation.ts b/apps/server/src/provider/providerInstallation.ts
+index 6973feb931..9692df16a3 100644
+--- a/apps/server/src/provider/providerInstallation.ts
++++ b/apps/server/src/provider/providerInstallation.ts
+@@ -6,6 +6,7 @@ import {
+   ProviderSetupError,
+ } from "@t3tools/contracts/providerSetup";
+ import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
++import { OpenCodeSettings } from "@t3tools/provider-opencode/settings";
+ import { resolveCommandPath } from "@t3tools/shared/shell";
+ import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+ import * as Context from "effect/Context";
+@@ -23,6 +24,7 @@ import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+ import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
+ import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+ import * as ProviderRegistry from "./ProviderRegistry.ts";
++import * as OpenCodeInstallation from "./OpenCodeInstallation.ts";
+ import * as VendorCliInstallation from "./VendorCliInstallation.ts";
+ import {
+   mergeProviderInstanceEnvironment,
+@@ -32,10 +34,12 @@ import {
+ const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
+ const CODEX = ProviderDriverKind.make("codex");
+ const CLAUDE = ProviderDriverKind.make("claudeAgent");
++const OPENCODE = ProviderDriverKind.make("opencode");
+ const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
+ const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
+ const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
+ const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
++const decodeOpenCodeSettings = Schema.decodeUnknownEffect(OpenCodeSettings);
+ const isTerminal = (state: ProviderInstallState) =>
+   state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled";
+ 
+@@ -60,6 +64,7 @@ export class ProviderInstallation extends Context.Service<
+ type InstallationError =
+   | AntigravityInstallation.AntigravityInstallationError
+   | CodexInstallation.CodexInstallationError
++  | OpenCodeInstallation.OpenCodeInstallationError
+   | VendorCliInstallation.VendorCliInstallationError;
+ 
+ /** One instance's installer: T3's managed download, or the vendor's own script. */
+@@ -78,6 +83,7 @@ interface InstallRoute {
+ const make = Effect.fn("makeProviderInstallation")(function* () {
+   const antigravityInstallation = yield* AntigravityInstallation.AntigravityInstallation;
+   const codexInstallation = yield* CodexInstallation.CodexInstallation;
++  const openCodeInstallation = yield* OpenCodeInstallation.OpenCodeInstallation;
+   const vendorInstallation = yield* VendorCliInstallation.VendorCliInstallation;
+   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+   const providers = yield* ProviderRegistry.ProviderRegistry;
+@@ -128,6 +134,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
+     remove: undefined,
+   });
+ 
++  const openCodeRoute = (env: NodeJS.ProcessEnv): InstallRoute => ({
++    start: openCodeInstallation.start({ env }),
++    cancel: (operationId) => openCodeInstallation.cancel(operationId),
++    changes: openCodeInstallation.changes,
++    checkForUpdate: Effect.void,
++    remove: undefined,
++  });
++
+   // Google's script first, so `agy` lands on PATH like a manual install; the managed runtime
+   // when the script fails or its CLI cannot run here. Clients see one operation either way.
+   // A managed runtime that is already there keeps its own updates and reinstalls, and a compatible
+@@ -198,7 +212,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
+   ) {
+     const instance = yield* instances.getInstance(instanceId);
+     const driver = instance?.driverKind;
+-    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE) {
++    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE && driver !== OPENCODE) {
+       return yield* new ProviderSetupError({
+         instanceId,
+         operation,
+@@ -247,6 +261,24 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
+       }
+       return { driver, route: vendorRoute("claudeAgent", env) };
+     }
++    if (driver === OPENCODE) {
++      const config = yield* decodeOpenCodeSettings(entry?.config ?? {}).pipe(
++        Effect.mapError(invalidConfig),
++      );
++      const binaryPath = config.binaryPath.trim();
++      if (refuseCustomExecutable && binaryPath && binaryPath !== "opencode") {
++        return yield* customExecutable();
++      }
++      if (config.serverUrl.trim().length > 0) {
++        return yield* new ProviderSetupError({
++          instanceId,
++          operation,
++          detail:
++            "This OpenCode instance uses a server URL. Clear Server URL in its settings to install OpenCode in T3 Code.",
++        });
++      }
++      return { driver, route: openCodeRoute(env) };
++    }
+     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
+       Effect.mapError(invalidConfig),
+     );
+@@ -318,6 +350,11 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
+       Effect.forkIn(scope),
+     );
+   }
++  yield* openCodeInstallation.changes.pipe(
++    succeededOnce,
++    Stream.runForEach(() => refreshDriverInstances(OPENCODE).pipe(Effect.ignore({ log: true }))),
++    Effect.forkIn(scope),
++  );
+ 
+   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
+     const { route } = yield* requireRoute(input.instanceId, "install", true);
 diff --git a/apps/server/src/provider/retiredSkillPack.ts b/apps/server/src/provider/retiredSkillPack.ts
 new file mode 100644
 index 0000000000..6910b2acf6
@@ -10272,7 +10901,7 @@ index 0000000000..6910b2acf6
 +    .pipe(Effect.catch((error) => Effect.logDebug("Could not remove retired skill packs.", error)));
 +});
 diff --git a/apps/server/src/server.ts b/apps/server/src/server.ts
-index 5c68004040..aa20c5c054 100644
+index 5c68004040..9c3c3300be 100644
 --- a/apps/server/src/server.ts
 +++ b/apps/server/src/server.ts
 @@ -134,6 +134,7 @@ import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
@@ -10283,7 +10912,23 @@ index 5c68004040..aa20c5c054 100644
  import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
  import * as DeviceService from "./device/DeviceService.ts";
  import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
-@@ -1002,8 +1003,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+@@ -163,6 +164,7 @@ import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts"
+ import * as ProviderInstallation from "./provider/providerInstallation.ts";
+ import * as VendorCliInstallation from "./provider/VendorCliInstallation.ts";
+ import * as CodexInstallation from "./provider/CodexInstallation.ts";
++import * as OpenCodeInstallation from "./provider/OpenCodeInstallation.ts";
+ import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
+ import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
+ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+@@ -948,6 +950,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+         Layer.provide(layerServerSettings),
+       ),
+       CodexInstallation.CodexInstallation.layer,
++      OpenCodeInstallation.layer,
+       VendorCliInstallation.layer,
+     ),
+   ),
+@@ -1002,8 +1005,9 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
  const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
    Layer.provideMerge(layerUsage),
    Layer.provideMerge(layerBackground),
@@ -16203,16 +16848,24 @@ index 2c3f671ec0..dcb04e6b9a 100644
        </AppAtomRegistryProvider>
      </I18nProvider>
 diff --git a/apps/web/src/accountProfiles.test.ts b/apps/web/src/accountProfiles.test.ts
-index 8d3ac08d6e..9655a18c0f 100644
+index 8d3ac08d6e..c0602a63e8 100644
 --- a/apps/web/src/accountProfiles.test.ts
 +++ b/apps/web/src/accountProfiles.test.ts
-@@ -1,4 +1,4 @@
+@@ -1,7 +1,11 @@
 -import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 +import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
  import { describe, expect, it } from "vite-plus/test";
  
- import { createAntigravityProfile, createDeepSeekProfile } from "./accountProfiles";
-@@ -23,7 +23,7 @@ describe("account profiles", () => {
+-import { createAntigravityProfile, createDeepSeekProfile } from "./accountProfiles";
++import {
++  createAntigravityProfile,
++  createDeepSeekProfile,
++  createOpenCodeProfile,
++} from "./accountProfiles";
+ 
+ const settings = {
+   providerInstances: {
+@@ -23,7 +27,7 @@ describe("account profiles", () => {
      );
      expect(instance.environment).toEqual([
        { name: "DEEPSEEK_API_KEY", value: "sk-new", sensitive: true },
@@ -16221,18 +16874,89 @@ index 8d3ac08d6e..9655a18c0f 100644
      ]);
    });
  
+@@ -39,4 +43,71 @@ describe("account profiles", () => {
+     })!;
+     expect([first.instanceId, next.instanceId]).toEqual(["antigravity_work", "antigravity_work-2"]);
+   });
++
++  it("creates an OpenCode account with isolated data folders and an optional API key", () => {
++    const withKey = createOpenCodeProfile("Work", " sk-new ", settings)!;
++    expect(withKey.instanceId).toBe("opencode_work");
++    expect(withKey.instance).toEqual({
++      driver: "opencode",
++      enabled: true,
++      displayName: "Work",
++      environment: [
++        {
++          name: "XDG_DATA_HOME",
++          value: "~/.brewandbuild/opencode-profiles/work/data",
++          sensitive: false,
++        },
++        {
++          name: "XDG_CONFIG_HOME",
++          value: "~/.brewandbuild/opencode-profiles/work/config",
++          sensitive: false,
++        },
++        {
++          name: "XDG_CACHE_HOME",
++          value: "~/.brewandbuild/opencode-profiles/work/cache",
++          sensitive: false,
++        },
++        {
++          name: "XDG_STATE_HOME",
++          value: "~/.brewandbuild/opencode-profiles/work/state",
++          sensitive: false,
++        },
++        { name: "OPENCODE_API_KEY", value: "sk-new", sensitive: true },
++      ],
++    });
++
++    const signIn = createOpenCodeProfile("Work", " ", settings)!;
++    expect(signIn.instance.environment).toEqual(withKey.instance.environment?.slice(0, 4));
++    expect(createOpenCodeProfile("   ", "", settings)).toBeNull();
++  });
++
++  it("avoids reusing an OpenCode instance id or profile folder", () => {
++    const first = createOpenCodeProfile("Work", "", settings)!;
++    const sameId = createOpenCodeProfile("Work", "", {
++      providerInstances: { [first.instanceId]: first.instance },
++    })!;
++    expect(sameId.instanceId).toBe("opencode_work-2");
++
++    const staleFolder = createOpenCodeProfile("Home", "", {
++      providerInstances: {
++        [ProviderInstanceId.make("opencode_old")]: {
++          driver: ProviderDriverKind.make("opencode"),
++          enabled: true,
++          environment: [
++            {
++              name: "XDG_DATA_HOME",
++              value: "~/.brewandbuild/opencode-profiles/home/data",
++              sensitive: false,
++            },
++          ],
++        },
++      },
++    })!;
++    expect(staleFolder.instanceId).toBe("opencode_home-2");
++    expect(staleFolder.instance.environment).toContainEqual({
++      name: "XDG_DATA_HOME",
++      value: "~/.brewandbuild/opencode-profiles/home-2/data",
++      sensitive: false,
++    });
++  });
+ });
 diff --git a/apps/web/src/accountProfiles.ts b/apps/web/src/accountProfiles.ts
-index 3591a643f0..f3fe4b0d08 100644
+index 3591a643f0..2171c41c5e 100644
 --- a/apps/web/src/accountProfiles.ts
 +++ b/apps/web/src/accountProfiles.ts
-@@ -1,16 +1,12 @@
--import {
--  ProviderDriverKind,
--  type ProviderInstanceConfig,
--  ProviderInstanceId,
+@@ -2,15 +2,22 @@ import {
+   ProviderDriverKind,
+   type ProviderInstanceConfig,
+   ProviderInstanceId,
 -  type ServerSettings,
 -} from "@t3tools/contracts";
-+import { ProviderDriverKind, type ProviderInstanceConfig, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++} from "@t3tools/contracts/providerInstance";
 +import type { ServerSettings } from "@t3tools/contracts/settings";
  
  import { claudeProfileSlug as profileSlug } from "./claudeProfiles";
@@ -16242,9 +16966,78 @@ index 3591a643f0..f3fe4b0d08 100644
  
 -const DEEPSEEK_HOME_ROOT = "~/.t3/deepseek-profiles/";
 +const DEEPSEEK_HOME_ROOT = "~/.brewandbuild/deepseek-profiles/";
++const OPENCODE_PROFILE_ROOT = "~/.brewandbuild/opencode-profiles/";
++const OPENCODE_XDG_VARIABLES = [
++  "XDG_DATA_HOME",
++  "XDG_CONFIG_HOME",
++  "XDG_CACHE_HOME",
++  "XDG_STATE_HOME",
++] as const;
  
  function freeSlug(base: string, taken: (slug: string) => boolean): string {
    let slug = base;
+@@ -46,6 +53,61 @@ export function findDeepSeekInstance(settings: Settings): ProviderInstanceConfig
+   );
+ }
+ 
++function openCodeProfileRoots(settings: Settings): ReadonlySet<string> {
++  return new Set(
++    Object.values(settings.providerInstances).flatMap((instance) =>
++      instance.driver !== "opencode"
++        ? []
++        : (instance.environment ?? []).flatMap((variable) => {
++            if (
++              !OPENCODE_XDG_VARIABLES.some((name) => name === variable.name) ||
++              typeof variable.value !== "string" ||
++              !variable.value.startsWith(OPENCODE_PROFILE_ROOT)
++            ) {
++              return [];
++            }
++            const rest = variable.value.slice(OPENCODE_PROFILE_ROOT.length);
++            const slash = rest.indexOf("/");
++            return slash > 0 ? [OPENCODE_PROFILE_ROOT + rest.slice(0, slash)] : [];
++          }),
++    ),
++  );
++}
++
++/** A new OpenCode account with its own sign-in and data folder, optionally with its own API key. */
++export function createOpenCodeProfile(
++  label: string,
++  apiKey: string,
++  settings: Settings,
++): NewProfile | null {
++  const base = profileSlug(label);
++  if (!base) return null;
++  const roots = openCodeProfileRoots(settings);
++  const slug = freeSlug(
++    base,
++    (next) =>
++      Object.hasOwn(settings.providerInstances, `opencode_${next}`) ||
++      roots.has(OPENCODE_PROFILE_ROOT + next),
++  );
++  const root = `${OPENCODE_PROFILE_ROOT}${slug}`;
++  const key = apiKey.trim();
++  return {
++    instanceId: ProviderInstanceId.make(`opencode_${slug}`),
++    instance: {
++      driver: ProviderDriverKind.make("opencode"),
++      enabled: true,
++      displayName: label.trim(),
++      environment: [
++        { name: "XDG_DATA_HOME", value: `${root}/data`, sensitive: false },
++        { name: "XDG_CONFIG_HOME", value: `${root}/config`, sensitive: false },
++        { name: "XDG_CACHE_HOME", value: `${root}/cache`, sensitive: false },
++        { name: "XDG_STATE_HOME", value: `${root}/state`, sensitive: false },
++        ...(key.length > 0 ? [{ name: "OPENCODE_API_KEY", value: key, sensitive: true }] : []),
++      ],
++    },
++  };
++}
++
+ export function createDeepSeekProfile(
+   label: string,
+   apiKey: string,
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
 index 1da29c7f9a..6ba19bd732 100644
 --- a/apps/web/src/appInit.tsx
@@ -32753,10 +33546,10 @@ index e33015b38d..f99665840d 100644
          <SharedTooltipTrigger
            render={
 diff --git a/apps/web/src/components/settings/AddAccountDialog.tsx b/apps/web/src/components/settings/AddAccountDialog.tsx
-index cc4e3652aa..6a2942905c 100644
+index cc4e3652aa..7bee18f726 100644
 --- a/apps/web/src/components/settings/AddAccountDialog.tsx
 +++ b/apps/web/src/components/settings/AddAccountDialog.tsx
-@@ -1,9 +1,7 @@
+@@ -1,13 +1,15 @@
  import { useAtomValue } from "@effect/atom-react";
 -import {
 -  AuthProvidersManageScope,
@@ -32769,6 +33562,121 @@ index cc4e3652aa..6a2942905c 100644
  import { T, useGT } from "gt-react";
  import { useState } from "react";
  
+-import { createAntigravityProfile, createDeepSeekProfile } from "../../accountProfiles";
++import {
++  createAntigravityProfile,
++  createDeepSeekProfile,
++  createOpenCodeProfile,
++} from "../../accountProfiles";
+ import {
+   useEnvironmentSettings,
+   usePersistEnvironmentProviderInstanceMutation,
+@@ -27,9 +29,9 @@ import {
+ import { Input } from "../ui/input";
+ import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
+ 
+-/** Adds a second Antigravity or DeepSeek account. Nothing switches to it by itself. */
++/** Adds another account. Nothing switches to it by itself. */
+ export function AddAccountDialog(props: {
+-  readonly kind: "antigravity" | "deepseek";
++  readonly kind: "antigravity" | "deepseek" | "opencode";
+   readonly environmentId: EnvironmentId;
+   readonly environmentLabel: string;
+   readonly onClose: () => void;
+@@ -40,7 +42,9 @@ export function AddAccountDialog(props: {
+   const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId));
+   const canManage = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+   const persist = usePersistEnvironmentProviderInstanceMutation(environmentId);
+-  const [label, setLabel] = useState(kind === "deepseek" ? "DeepSeek 2" : "Antigravity 2");
++  const [label, setLabel] = useState(
++    kind === "deepseek" ? "DeepSeek 2" : kind === "opencode" ? "OpenCode 2" : "Antigravity 2",
++  );
+   const [apiKey, setApiKey] = useState("");
+   const [created, setCreated] = useState<ProviderInstanceId | null>(null);
+   const [saving, setSaving] = useState(false);
+@@ -48,8 +52,11 @@ export function AddAccountDialog(props: {
+   const profile =
+     kind === "deepseek"
+       ? createDeepSeekProfile(label, apiKey, settings)
+-      : createAntigravityProfile(label, settings);
++      : kind === "opencode"
++        ? createOpenCodeProfile(label, apiKey, settings)
++        : createAntigravityProfile(label, settings);
+   const account = providers?.find((provider) => provider.instanceId === created);
++  const hasOpenCodeKey = kind === "opencode" && apiKey.trim().length > 0;
+ 
+   const add = async () => {
+     if (!profile || !canManage || saving) return;
+@@ -58,7 +65,7 @@ export function AddAccountDialog(props: {
+     const result = await persist({ operation: "create", ...profile });
+     setSaving(false);
+     if (result._tag !== "Success") setFailed(true);
+-    else if (kind === "deepseek") props.onClose();
++    else if (kind === "deepseek" || hasOpenCodeKey) props.onClose();
+     else setCreated(profile.instanceId);
+   };
+   const addOnEnter = (event: React.KeyboardEvent) => {
+@@ -71,7 +78,13 @@ export function AddAccountDialog(props: {
+       <DialogPopup>
+         <DialogHeader>
+           <DialogTitle>
+-            {kind === "deepseek" ? <T>Add DeepSeek account</T> : <T>Add Antigravity account</T>}
++            {kind === "deepseek" ? (
++              <T>Add DeepSeek account</T>
++            ) : kind === "opencode" ? (
++              <T>Add OpenCode account</T>
++            ) : (
++              <T>Add Antigravity account</T>
++            )}
+           </DialogTitle>
+           <DialogDescription>
+             {kind === "deepseek" ? (
+@@ -79,6 +92,12 @@ export function AddAccountDialog(props: {
+                 Uses your DeepSeek bridge with a separate API key and data folder. Pick the account
+                 in the model picker.
+               </T>
++            ) : kind === "opencode" ? (
++              <T>
++                Keeps its own sign-in and data folder, separate from your other OpenCode accounts.
++                Add an API key now, or leave it empty to sign in next. Pick the account in the model
++                picker.
++              </T>
+             ) : (
+               <T>
+                 Keeps its own sign-in, separate from your current one. Pick the account in the model
+@@ -97,12 +116,16 @@ export function AddAccountDialog(props: {
+                 onChange={(event) => setLabel(event.target.value)}
+                 onKeyDown={addOnEnter}
+               />
+-              {kind === "deepseek" ? (
++              {kind === "deepseek" || kind === "opencode" ? (
+                 <Input
+                   type="password"
+                   autoComplete="off"
+-                  aria-label={gt`DeepSeek API key`}
+-                  placeholder={gt`DeepSeek API key`}
++                  aria-label={kind === "opencode" ? gt`OpenCode API key` : gt`DeepSeek API key`}
++                  placeholder={
++                    kind === "opencode"
++                      ? gt`OpenCode API key (optional, or sign in next)`
++                      : gt`DeepSeek API key`
++                  }
+                   value={apiKey}
+                   onChange={(event) => setApiKey(event.target.value)}
+                   onKeyDown={addOnEnter}
+@@ -134,7 +157,11 @@ export function AddAccountDialog(props: {
+           </Button>
+           {created === null ? (
+             <Button disabled={!profile || !canManage || saving} onClick={() => void add()}>
+-              {kind === "deepseek" ? <T>Add account</T> : <T>Add and sign in</T>}
++              {kind === "antigravity" || (kind === "opencode" && !hasOpenCodeKey) ? (
++                <T>Add and sign in</T>
++              ) : (
++                <T>Add account</T>
++              )}
+             </Button>
+           ) : null}
+         </DialogFooter>
 diff --git a/apps/web/src/components/settings/AddClaudeAccountDialog.tsx b/apps/web/src/components/settings/AddClaudeAccountDialog.tsx
 index 2686959afb..cadd37aec7 100644
 --- a/apps/web/src/components/settings/AddClaudeAccountDialog.tsx
@@ -33178,8 +34086,175 @@ index 532db735b9..923eec844c 100644
            {canAddModels ? (
              <Button
                ref={addButtonRef}
+diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
+index 8987fd072c..243f7c7005 100644
+--- a/apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
++++ b/apps/web/src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
+@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
+   mutationEnvironmentIds: [] as string[],
+   refresh: vi.fn(),
+   updateProvider: vi.fn(),
++  startAuth: vi.fn(),
+   uninstall: vi.fn(),
+   acceptUrlAuth: vi.fn(),
+   updateSettings: vi.fn(),
+@@ -46,6 +47,7 @@ vi.mock(import("../../state/server"), async (original) => {
+   const commandLabels = {
+     refreshProviders: "refresh",
+     updateProvider: "update",
++    startProviderAuth: "startAuth",
+     uninstallAcpRegistryManagedBinary: "uninstall",
+     acceptAcpRegistryUrlAuth: "accept-url-auth",
+   } as const;
+@@ -73,6 +75,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
+     ({
+       refresh: state.refresh,
+       update: state.updateProvider,
++      startAuth: state.startAuth,
+       uninstall: state.uninstall,
+       "accept-url-auth": state.acceptUrlAuth,
+     })[command.label ?? ""] ?? vi.fn()) as never,
+@@ -236,6 +239,7 @@ async function setup() {
+   state.openInstance.mockReset();
+   state.refresh.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
++  state.startAuth.mockReset().mockResolvedValue(AsyncResult.success({}));
+   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
+   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
+   await setProviders([]);
+@@ -337,12 +341,129 @@ describe("EnvironmentProviderSettings routing", () => {
+       },
+     ]);
+     await using _screen = await render(panel());
+-    const rows = page.getByRole("navigation").getByRole("button", { name: /Antigravity/ });
++    const rows = page.getByRole("navigation").getByRole("button", { name: /^Antigravity/ });
+     await expect.element(rows.first()).toBeVisible();
+ 
+     expect(rows.elements()).toHaveLength(1);
+   });
+ 
++  it("adds an OpenCode account with an optional API key", async () => {
++    await setup();
++    await using _screen = await render(panel());
++    await userEvent.click(page.getByRole("button", { name: "Add OpenCode account" }));
++    const dialog = page.getByRole("dialog");
++    await expect
++      .element(dialog.getByRole("textbox", { name: "Account name" }))
++      .toHaveValue("OpenCode 2");
++    const key = page.getByPlaceholder("OpenCode API key (optional, or sign in next)");
++    await expect.element(key).toBeVisible();
++    await userEvent.fill(key, "sk-test");
++
++    await userEvent.click(dialog.getByRole("button", { name: "Add account" }));
++
++    expect(state.mutateProviderInstance).toHaveBeenCalledWith({
++      operation: "create",
++      instanceId: ProviderInstanceId.make("opencode_opencode-2"),
++      instance: {
++        driver: ProviderDriverKind.make("opencode"),
++        enabled: true,
++        displayName: "OpenCode 2",
++        environment: [
++          {
++            name: "XDG_DATA_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/data",
++            sensitive: false,
++          },
++          {
++            name: "XDG_CONFIG_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/config",
++            sensitive: false,
++          },
++          {
++            name: "XDG_CACHE_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/cache",
++            sensitive: false,
++          },
++          {
++            name: "XDG_STATE_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/state",
++            sensitive: false,
++          },
++          { name: "OPENCODE_API_KEY", value: "sk-test", sensitive: true },
++        ],
++      },
++    });
++    await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
++  });
++
++  it("creates an OpenCode account without a key and shows the sign-in step", async () => {
++    await setup();
++    const instanceId = ProviderInstanceId.make("opencode_opencode-2");
++    state.providerAuth = {
++      instanceId,
++      phase: "idle",
++      flowId: null,
++      authorizationUrl: null,
++      expiresAt: null,
++      message: null,
++      methods: [{ id: "device", name: "OpenCode account", description: null, type: "agent" }],
++    };
++    await setProviders([
++      {
++        ...provider(),
++        instanceId,
++        driver: ProviderDriverKind.make("opencode"),
++        auth: { status: "unauthenticated" },
++        setup: { canAuthenticate: true, canInstall: true },
++        models: [],
++      },
++    ]);
++    await using _screen = await render(panel());
++    await userEvent.click(page.getByRole("button", { name: "Add OpenCode account" }));
++    const dialog = page.getByRole("dialog");
++    await userEvent.click(dialog.getByRole("button", { name: "Add and sign in" }));
++
++    expect(state.mutateProviderInstance).toHaveBeenCalledWith({
++      operation: "create",
++      instanceId,
++      instance: {
++        driver: ProviderDriverKind.make("opencode"),
++        enabled: true,
++        displayName: "OpenCode 2",
++        environment: [
++          {
++            name: "XDG_DATA_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/data",
++            sensitive: false,
++          },
++          {
++            name: "XDG_CONFIG_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/config",
++            sensitive: false,
++          },
++          {
++            name: "XDG_CACHE_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/cache",
++            sensitive: false,
++          },
++          {
++            name: "XDG_STATE_HOME",
++            value: "~/.brewandbuild/opencode-profiles/opencode-2/state",
++            sensitive: false,
++          },
++        ],
++      },
++    });
++    await expect.element(page.getByText("Sign in to use it here.")).toBeVisible();
++    await userEvent.click(page.getByRole("button", { name: "Sign in" }));
++    await vi.waitFor(() =>
++      expect(state.startAuth).toHaveBeenCalledWith({
++        environmentId,
++        input: { instanceId, callbackMode: "client" },
++      }),
++    );
++  });
++
+   it("lets a signed-out managed Codex account switch to the existing CLI", async () => {
+     await setup();
+     const codex = ProviderDriverKind.make("codex");
 diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
-index f15d119a26..502ddae1f9 100644
+index f15d119a26..c5b5c6821a 100644
 --- a/apps/web/src/components/settings/ProviderSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
 @@ -123,6 +123,7 @@ import { ProviderInstanceRow } from "./ProviderInstanceRow";
@@ -33190,7 +34265,35 @@ index f15d119a26..502ddae1f9 100644
  import { ProviderSetupSection, useProviderProgramActions } from "./ProviderSetupSection";
  import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
  import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
-@@ -844,6 +845,13 @@ export function EnvironmentProviderSettings({
+@@ -403,7 +404,9 @@ export function EnvironmentProviderSettings({
+   const [isRefreshingProviders, setIsRefreshingProviders] = useState(false);
+   const [isAddInstanceDialogOpen, setIsAddInstanceDialogOpen] = useState(false);
+   const [isAddingClaudeAccount, setIsAddingClaudeAccount] = useState(false);
+-  const [addingAccount, setAddingAccount] = useState<"antigravity" | "deepseek" | null>(null);
++  const [addingAccount, setAddingAccount] = useState<
++    "antigravity" | "deepseek" | "opencode" | null
++  >(null);
+   const [updatingProviderInstanceIds, setUpdatingProviderInstanceIds] = useState<
+     ReadonlySet<ProviderInstanceId>
+   >(() => new Set());
+@@ -803,6 +806,16 @@ export function EnvironmentProviderSettings({
+                       <T>Add DeepSeek account</T>
+                     </button>
+                   ) : null}
++                  {canAddProvider ? (
++                    <button
++                      type="button"
++                      className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-left text-xs text-muted-foreground transition-colors outline-none hover:bg-muted/25 hover:text-foreground focus-visible:bg-muted/25 focus-visible:text-foreground"
++                      onClick={() => setAddingAccount("opencode")}
++                    >
++                      <PlusIcon className="size-3.5 shrink-0" />
++                      <T>Add OpenCode account</T>
++                    </button>
++                  ) : null}
+                 </nav>
+               </ScrollArea>
+               {addingAccount ? (
+@@ -844,6 +857,13 @@ export function EnvironmentProviderSettings({
          </SettingsGroup>
        </SettingsSection>
  
@@ -33204,6 +34307,62 @@ index f15d119a26..502ddae1f9 100644
        <UsageProviderSettings
          key={environmentId}
          environmentId={environmentId}
+diff --git a/apps/web/src/components/settings/ProviderSetupSection.browser.test.tsx b/apps/web/src/components/settings/ProviderSetupSection.browser.test.tsx
+index 16a0e58ce1..104ea507c2 100644
+--- a/apps/web/src/components/settings/ProviderSetupSection.browser.test.tsx
++++ b/apps/web/src/components/settings/ProviderSetupSection.browser.test.tsx
+@@ -177,6 +177,51 @@ function resetSetup() {
+   setup.confirm.mockReset().mockResolvedValue(false);
+ }
+ 
++describe("OpenCode setup", () => {
++  it("offers Install OpenCode and starts the install for this instance", async () => {
++    resetSetup();
++    const openCodeId = ProviderInstanceId.make("opencode");
++    setup.installation = {
++      ...setup.installation!,
++      driver: ProviderDriverKind.make("opencode"),
++    };
++    setup.auth = authState({
++      instanceId: openCodeId,
++      phase: "idle",
++      authorizationUrl: null,
++      methods: [{ id: "device", name: "OpenCode account", description: null, type: "agent" }],
++    });
++    await using screen = await render(
++      <ProviderSetupSection
++        environmentId={environmentId}
++        environmentLabel="Remote Google device"
++        instanceId={openCodeId}
++        provider={{
++          ...provider,
++          instanceId: openCodeId,
++          driver: ProviderDriverKind.make("opencode"),
++          installed: false,
++          status: "error",
++          auth: { status: "unauthenticated" },
++          setup: { canAuthenticate: true, canInstall: true },
++          models: [],
++        }}
++        enabled
++        readOnly={false}
++        displayName="OpenCode"
++      />,
++    );
++
++    await userEvent.click(screen.getByRole("button", { name: "Install OpenCode" }));
++    await vi.waitFor(() =>
++      expect(setup.startInstall).toHaveBeenCalledWith({
++        environmentId,
++        input: { instanceId: openCodeId },
++      }),
++    );
++  });
++});
++
+ describe("Antigravity setup", () => {
+   it("waits for verified auth after submitting a callback to the selected environment", async () => {
+     resetSetup();
 diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
 index f3f391e2e9..29004f0346 100644
 --- a/apps/web/src/components/settings/SettingsPanels.tsx
@@ -43513,6 +44672,60 @@ index 582d64d37a..ca3dbd3c57 100644
 +    ? inheritedModelSelection(stored)
      : selection;
  }
+diff --git a/packages/client-runtime/src/providerInstall.test.ts b/packages/client-runtime/src/providerInstall.test.ts
+index 1757f30b6a..16ed5f7d10 100644
+--- a/packages/client-runtime/src/providerInstall.test.ts
++++ b/packages/client-runtime/src/providerInstall.test.ts
+@@ -49,6 +49,35 @@ it("follows an install by what the environment reports, until it reports the pro
+   });
+ });
+ 
++it("shows the OpenCode npm installer message while the install runs", () => {
++  const opencode = {
++    driver: "opencode",
++    enabled: true,
++    installed: false,
++    checkedAt: "before",
++    status: "error",
++    auth: { status: "unauthenticated" },
++    setup: { canAuthenticate: true, canInstall: true },
++  } as ServerProvider;
++  const installation = {
++    driver: "opencode",
++    phase: "downloading",
++    totalBytes: null,
++    downloadedBytes: 0,
++    operationId: "one",
++    message: "Installing OpenCode with npm.",
++  } as ProviderInstallState;
++
++  expect(
++    providerInstallStep(opencode, installation, "Mac mini", "before", new Intl.NumberFormat("en")),
++  ).toMatchObject({
++    kind: "running",
++    status: "Installing OpenCode with npm.",
++    percent: null,
++    operationId: "one",
++  });
++});
++
+ it("offers each action for a downloaded program in one place on the provider's page", () => {
+   const antigravity = {
+     driver: "antigravity",
+diff --git a/packages/client-runtime/src/providerInstall.ts b/packages/client-runtime/src/providerInstall.ts
+index c1a6120ddd..b6f0fb414d 100644
+--- a/packages/client-runtime/src/providerInstall.ts
++++ b/packages/client-runtime/src/providerInstall.ts
+@@ -24,6 +24,9 @@ function providerInstallProgress(
+ ): Msg | string | null {
+   switch (installation?.phase) {
+     case "downloading":
++      if (installation.driver === "opencode" && installation.totalBytes === null) {
++        return installation.message ?? msg("Installing OpenCode.");
++      }
+       return installation.totalBytes === null
+         ? msg`Downloading ${{ downloaded: inMegabytes(installation.downloadedBytes, format) }} MB.`
+         : msg`Downloading ${{ downloaded: inMegabytes(installation.downloadedBytes, format) }} MB of ${{ total: inMegabytes(installation.totalBytes, format) }} MB.`;
 diff --git a/packages/client-runtime/src/rpc/client.ts b/packages/client-runtime/src/rpc/client.ts
 index 1ec95573fb..e71e379a7f 100644
 --- a/packages/client-runtime/src/rpc/client.ts
@@ -44646,6 +45859,69 @@ index 7b1fda5bf1..136455d355 100644
                runtimePolicy: policy,
              }),
            ]
+diff --git a/packages/provider-core/src/server/instanceEnvironment.test.ts b/packages/provider-core/src/server/instanceEnvironment.test.ts
+index 22ed637f0a..5586094ac6 100644
+--- a/packages/provider-core/src/server/instanceEnvironment.test.ts
++++ b/packages/provider-core/src/server/instanceEnvironment.test.ts
+@@ -60,6 +60,32 @@ describe("mergeProviderInstanceEnvironment", () => {
+       ),
+   );
+ 
++  it.effect("expands configured XDG folders set to a home-relative path", () =>
++    Effect.gen(function* () {
++      const path = yield* Path.Path;
++      expect(
++        yield* mergeProviderInstanceEnvironment(
++          [
++            { name: "XDG_DATA_HOME", value: "~/profiles/work/data", sensitive: false },
++            { name: "XDG_CONFIG_HOME", value: "~/profiles/work/config", sensitive: false },
++            { name: "XDG_CACHE_HOME", value: "~/profiles/work/cache", sensitive: false },
++            { name: "XDG_STATE_HOME", value: "~/profiles/work/state", sensitive: false },
++          ],
++          {},
++        ),
++      ).toEqual({
++        XDG_DATA_HOME: path.join("/home/ada", "profiles/work/data"),
++        XDG_CONFIG_HOME: path.join("/home/ada", "profiles/work/config"),
++        XDG_CACHE_HOME: path.join("/home/ada", "profiles/work/cache"),
++        XDG_STATE_HOME: path.join("/home/ada", "profiles/work/state"),
++      });
++    }).pipe(
++      Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
++      Effect.provideService(HostProcess.Platform, "linux"),
++      Effect.provide(NodeServices.layer),
++    ),
++  );
++
+   it.effect(
+     "overrides inherited environment values, preserves empty strings and drops unresolved secrets",
+     () =>
+@@ -159,6 +185,7 @@ describe("mergeProviderInstanceEnvironment", () => {
+ 
+   it.effect("replaces every inherited spelling of a name on Windows, and only there", () =>
+     Effect.gen(function* () {
++      const path = yield* Path.Path;
+       const merge = (platform: NodeJS.Platform) =>
+         mergeProviderInstanceEnvironment(
+           [{ name: "Https_Proxy", value: "http://gateway", sensitive: false }],
+@@ -173,7 +200,7 @@ describe("mergeProviderInstanceEnvironment", () => {
+           Effect.provideService(HostProcess.Platform, "win32"),
+           Effect.provideService(HostProcess.HomeDirectory, "/home/ada"),
+         ),
+-      ).toEqual({ CODEX_HOME: "/home/ada/corp" });
++      ).toEqual({ CODEX_HOME: path.join("/home/ada", "corp") });
+       // Upper case sorts first, so it also wins where a spawn merges the parent environment back.
+       expect(yield* merge("win32")).toEqual({ HTTPS_PROXY: "http://gateway", PATH: "/bin" });
+       expect(yield* merge("linux")).toEqual({
+@@ -181,7 +208,7 @@ describe("mergeProviderInstanceEnvironment", () => {
+         Https_Proxy: "http://gateway",
+         PATH: "/bin",
+       });
+-    }),
++    }).pipe(Effect.provide(NodeServices.layer)),
+   );
+ });
+ 
 diff --git a/packages/provider-core/src/server/lazyAdapter.ts b/packages/provider-core/src/server/lazyAdapter.ts
 index 8b59c230e1..833074fa06 100644
 --- a/packages/provider-core/src/server/lazyAdapter.ts
@@ -45105,6 +46381,21 @@ index 24e687f4ae..3782154ee7 100644
  }
  
  const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) =>
+diff --git a/packages/provider-core/src/server/pathExpansion.ts b/packages/provider-core/src/server/pathExpansion.ts
+index 61197958d0..c82ca301b5 100644
+--- a/packages/provider-core/src/server/pathExpansion.ts
++++ b/packages/provider-core/src/server/pathExpansion.ts
+@@ -17,6 +17,10 @@ const HOME_PATH_VARIABLES = new Set([
+   "COPILOT_HOME",
+   "GROK_HOME",
+   "DSH_HOME",
++  "XDG_DATA_HOME",
++  "XDG_CONFIG_HOME",
++  "XDG_CACHE_HOME",
++  "XDG_STATE_HOME",
+ ]);
+ 
+ export function expandHomeVariable(name: string, value: string, home: string): string {
 diff --git a/packages/provider-core/src/server/promptSuggestion.test.ts b/packages/provider-core/src/server/promptSuggestion.test.ts
 index bb0ae1bc62..aed418d864 100644
 --- a/packages/provider-core/src/server/promptSuggestion.test.ts
@@ -45506,6 +46797,516 @@ index c44f47df40..3b6350abe7 100644
                          harness: "Muse Code",
                          model: session.model ?? undefined,
                          reasoningEffort: effort,
+diff --git a/packages/provider-opencode/src/server/OpenCodeAuth.test.ts b/packages/provider-opencode/src/server/OpenCodeAuth.test.ts
+new file mode 100644
+index 0000000000..9d86afec13
+--- /dev/null
++++ b/packages/provider-opencode/src/server/OpenCodeAuth.test.ts
+@@ -0,0 +1,202 @@
++import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
++import * as NodeServices from "@effect/platform-node/NodeServices";
++import { assert, describe, it } from "@effect/vitest";
++import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import * as Deferred from "effect/Deferred";
++import * as Effect from "effect/Effect";
++import * as Layer from "effect/Layer";
++import * as Option from "effect/Option";
++import * as Sink from "effect/Sink";
++import * as Stream from "effect/Stream";
++import * as ChildProcess from "effect/process/ChildProcess";
++import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
++
++import {
++  extractOpenCodeDeviceCode,
++  extractOpenCodeSignInUrl,
++  makeOpenCodeAuth,
++  openCodeSignInUrl,
++  openCodeUsesIsolatedXdg,
++} from "./OpenCodeAuth.ts";
++
++const testLayer = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
++const owner = "session-1";
++const CODE = "JQRN-DRSD";
++const SIGN_IN_URL = `https://opencode.ai/console/device?user_code=${CODE}&client_id=opencode-cli`;
++const LOGIN_OUTPUT = [
++  "T  Connect an integration",
++  "|",
++  "o  Authorization started",
++  "|",
++  `*  Enter code: ${CODE}`,
++  "|",
++  `*  ${SIGN_IN_URL}`,
++  "|",
++  "o  Waiting for authorization...",
++  "",
++].join("\n");
++const encoder = new TextEncoder();
++
++const processHandle = (input: {
++  readonly stdout?: string;
++  readonly exitCode?: Effect.Effect<number>;
++}) =>
++  ChildProcessSpawner.makeHandle({
++    pid: ChildProcessSpawner.ProcessId(900_000_002),
++    exitCode: (input.exitCode ?? Effect.succeed(0)).pipe(
++      Effect.map((code) => ChildProcessSpawner.ExitCode(code)),
++    ),
++    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
++    isRunning: Effect.succeed(false),
++    kill: () => Effect.void,
++    unref: Effect.succeed(Effect.void),
++    stdin: Sink.drain,
++    stdout: Stream.succeed(encoder.encode(input.stdout ?? "")),
++    stderr: Stream.empty,
++    all: Stream.empty,
++    getInputFd: () => Sink.drain,
++    getOutputFd: () => Stream.empty,
++  });
++
++describe("OpenCode sign-in", () => {
++  it.live("shows the printed device link and code, then succeeds when the CLI exits", () =>
++    Effect.gen(function* () {
++      const done = yield* Deferred.make<number>();
++      const spawns: Array<{
++        readonly command: string;
++        readonly args: ReadonlyArray<string>;
++        readonly env: NodeJS.ProcessEnv | undefined;
++      }> = [];
++      const spawner = ChildProcessSpawner.make((command) => {
++        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
++        const spawned = command as unknown as {
++          readonly command: string;
++          readonly args: ReadonlyArray<unknown>;
++          readonly options: { readonly env?: NodeJS.ProcessEnv | undefined };
++        };
++        spawns.push({
++          command: spawned.command,
++          args: spawned.args.map(String),
++          env: spawned.options.env,
++        });
++        return Effect.succeed(
++          processHandle({ stdout: LOGIN_OUTPUT, exitCode: Deferred.await(done) }),
++        );
++      });
++      let changes = 0;
++      const controller = yield* makeOpenCodeAuth({
++        instanceId: ProviderInstanceId.make("opencode"),
++        credentialKey: "opencode:test",
++        binaryPath: "/fake/opencode",
++        environment: { PATH: "/fake/bin", XDG_DATA_HOME: "/profiles/work/data" },
++        onChanged: Effect.sync(() => {
++          changes++;
++        }),
++      }).pipe(
++        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
++        Effect.provideService(HostProcess.HomeDirectory, "/tmp"),
++      );
++      const waitFor = (predicate: (state: ProviderAuthState) => boolean) =>
++        controller
++          .subscribe(owner)
++          .pipe(Stream.filter(predicate), Stream.runHead, Effect.map(Option.getOrThrow));
++      const waiting = waitFor((state) => state.phase === "waiting");
++      const finished = waitFor(
++        (state) =>
++          state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled",
++      );
++
++      yield* controller.start(owner);
++      const prompt = yield* waiting;
++      assert.deepInclude(prompt.interaction, {
++        type: "deviceCode",
++        url: SIGN_IN_URL,
++        userCode: CODE,
++      });
++      assert.strictEqual(prompt.authorizationUrl, SIGN_IN_URL);
++      assert.deepStrictEqual(spawns[0]?.args, [
++        "auth",
++        "login",
++        "opencode",
++        "--method",
++        "device",
++        "--standalone",
++      ]);
++      assert.strictEqual(spawns[0]?.env?.XDG_DATA_HOME, "/profiles/work/data");
++
++      yield* Deferred.succeed(done, 0);
++      assert.strictEqual((yield* finished).phase, "succeeded");
++      assert.strictEqual(changes, 1);
++    }).pipe(Effect.scoped, Effect.provide(testLayer)),
++  );
++
++  it.live("logs out each saved OpenCode credential by id", () =>
++    Effect.gen(function* () {
++      const listOutput = JSON.stringify([
++        {
++          id: "opencode",
++          name: "OpenCode",
++          connections: [{ type: "credential", id: "cred-work", label: "Work", method: "key" }],
++        },
++      ]);
++      const spawns: Array<ReadonlyArray<string>> = [];
++      const spawner = ChildProcessSpawner.make((command) => {
++        if (!ChildProcess.isStandardCommand(command)) return Effect.die("Unexpected pipeline");
++        const args = (command as unknown as { readonly args: ReadonlyArray<unknown> }).args.map(
++          String,
++        );
++        spawns.push(args);
++        if (args.includes("list")) {
++          return Effect.succeed(processHandle({ stdout: listOutput }));
++        }
++        return Effect.succeed(processHandle({}));
++      });
++      let changes = 0;
++      const controller = yield* makeOpenCodeAuth({
++        instanceId: ProviderInstanceId.make("opencode"),
++        credentialKey: "opencode:test",
++        binaryPath: "/fake/opencode",
++        environment: { PATH: "/fake/bin", XDG_DATA_HOME: "/profiles/work/data" },
++        onChanged: Effect.sync(() => {
++          changes++;
++        }),
++      }).pipe(
++        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
++        Effect.provideService(HostProcess.HomeDirectory, "/tmp"),
++      );
++
++      const state = yield* controller.logout(Effect.void);
++      assert.strictEqual(state.message, "Signed out of OpenCode.");
++      assert.strictEqual(changes, 1);
++      assert.deepStrictEqual(spawns, [
++        ["auth", "list", "--format", "json", "--standalone"],
++        ["auth", "logout", "opencode", "cred-work", "--standalone"],
++      ]);
++    }).pipe(Effect.scoped, Effect.provide(testLayer)),
++  );
++
++  it("extracts only OpenCode sign-in links and device codes", () => {
++    assert.strictEqual(openCodeSignInUrl(SIGN_IN_URL), SIGN_IN_URL);
++    for (const url of [
++      "http://opencode.ai/console/device",
++      "https://opencode.ai.evil.test/console/device",
++      "https://user:pass@opencode.ai/console/device",
++      "javascript:alert(1)",
++    ]) {
++      assert.isUndefined(openCodeSignInUrl(url));
++    }
++    assert.strictEqual(
++      extractOpenCodeSignInUrl(`\u001b[4mOpen (${SIGN_IN_URL})\u001b[0m`),
++      SIGN_IN_URL,
++    );
++    assert.strictEqual(extractOpenCodeDeviceCode("Enter code: ABCD-1234", SIGN_IN_URL), CODE);
++    assert.strictEqual(
++      extractOpenCodeDeviceCode("", "https://opencode.ai/console/device?user_code=FROM-URL"),
++      "FROM-URL",
++    );
++    assert.isTrue(openCodeUsesIsolatedXdg({ XDG_CACHE_HOME: "/cache" }));
++    assert.isFalse(openCodeUsesIsolatedXdg({ PATH: "/bin" }));
++  });
++});
+diff --git a/packages/provider-opencode/src/server/OpenCodeAuth.ts b/packages/provider-opencode/src/server/OpenCodeAuth.ts
+new file mode 100644
+index 0000000000..fb61e635a6
+--- /dev/null
++++ b/packages/provider-opencode/src/server/OpenCodeAuth.ts
+@@ -0,0 +1,296 @@
++import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import { type ProviderAuthMethod, ProviderSetupError } from "@t3tools/contracts/providerSetup";
++import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
++import * as ProviderAuthFlow from "@t3tools/provider-core/server/providerAuthFlow";
++import * as HostProcess from "@t3tools/shared/HostProcess";
++import { resolveSpawnCommand } from "@t3tools/shared/shell";
++import * as Effect from "effect/Effect";
++import * as Option from "effect/Option";
++import * as Schema from "effect/Schema";
++import * as Stream from "effect/Stream";
++import * as ChildProcess from "effect/process/ChildProcess";
++import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
++
++const OPENCODE_AUTH_METHODS: ReadonlyArray<ProviderAuthMethod> = [
++  {
++    id: "device",
++    name: "OpenCode account",
++    description: "Sign in with your OpenCode account in the browser.",
++    type: "agent",
++  },
++];
++
++const STATUS_TIMEOUT = "30 seconds";
++const MAX_URL_LENGTH = 16_384;
++const MAX_OUTPUT_BYTES = 64 * 1024;
++// Strips CSI and OSC terminal escape sequences before scanning printed CLI output.
++const ANSI_ESCAPE = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\[[0-9;?]*[ -/]*[@-~])/gu;
++const HTTP_URL_TOKEN = /https?:\/\/\S+/gu;
++const TRAILING_URL_PUNCTUATION = /[|.,;:!?)>\]"']+$/u;
++const DEVICE_CODE_LINE = /Enter code:\s*([^\s|]+)/iu;
++const DEVICE_CODE_PATTERN = /^[A-Za-z0-9_-]{1,256}$/u;
++const XDG_VARIABLES = [
++  "XDG_DATA_HOME",
++  "XDG_CONFIG_HOME",
++  "XDG_CACHE_HOME",
++  "XDG_STATE_HOME",
++] as const;
++
++const AuthList = Schema.fromJsonString(
++  Schema.Array(
++    Schema.Struct({
++      id: Schema.String,
++      connections: Schema.Array(
++        Schema.Struct({
++          type: Schema.String,
++          id: Schema.optionalKey(Schema.String),
++        }),
++      ),
++    }),
++  ),
++);
++const decodeAuthList = Schema.decodeUnknownOption(AuthList);
++
++/** A sign-in link printed by `opencode auth login`. */
++export function openCodeSignInUrl(value: string): string | undefined {
++  const text = value.trim();
++  if (text.length > MAX_URL_LENGTH || /\s/u.test(text)) return undefined;
++  const url = URL.parse(text);
++  if (
++    url?.protocol !== "https:" ||
++    url.username !== "" ||
++    url.password !== "" ||
++    (url.hostname !== "opencode.ai" && !url.hostname.endsWith(".opencode.ai"))
++  ) {
++    return undefined;
++  }
++  return text;
++}
++
++/** Extracts the first valid OpenCode sign-in URL from CLI output. */
++export function extractOpenCodeSignInUrl(text: string): string | undefined {
++  for (const match of text.replace(ANSI_ESCAPE, "").matchAll(HTTP_URL_TOKEN)) {
++    const valid = openCodeSignInUrl(match[0].replace(TRAILING_URL_PUNCTUATION, ""));
++    if (valid !== undefined) return valid;
++  }
++  return undefined;
++}
++
++/** The device code `opencode auth login opencode` prints before its sign-in link. */
++export function extractOpenCodeDeviceCode(text: string, url: string): string | undefined {
++  const fromUrl = URL.parse(url)?.searchParams.get("user_code")?.trim();
++  if (fromUrl && DEVICE_CODE_PATTERN.test(fromUrl)) return fromUrl;
++  const match = DEVICE_CODE_LINE.exec(text.replace(ANSI_ESCAPE, ""));
++  const code = match?.[1]?.trim();
++  return code && DEVICE_CODE_PATTERN.test(code) ? code : undefined;
++}
++
++/** Whether the instance keeps its OpenCode data in its own XDG folders. */
++export function openCodeUsesIsolatedXdg(environment: NodeJS.ProcessEnv): boolean {
++  return XDG_VARIABLES.some((name) => (environment[name]?.trim().length ?? 0) > 0);
++}
++
++/**
++ * Sign-in runs `opencode auth login` and only shows the device link and code it prints.
++ * T3 Code never reads, stores, or sends OpenCode's credentials: success is the CLI's exit code.
++ */
++export const makeOpenCodeAuth = Effect.fn("OpenCodeAuth.make")(function* (options: {
++  readonly instanceId: ProviderInstanceId;
++  /** Instances that share one OpenCode data folder share one saved login. */
++  readonly credentialKey: string;
++  readonly binaryPath: string;
++  /** The instance's OpenCode environment, including any isolated XDG folders. */
++  readonly environment: NodeJS.ProcessEnv;
++  /** Re-probes the provider after its sign-in changed. */
++  readonly onChanged: Effect.Effect<void>;
++}) {
++  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
++  const home = yield* HostProcess.HomeDirectory;
++  const standaloneArgs = openCodeUsesIsolatedXdg(options.environment) ? ["--standalone"] : [];
++  const failure = (operation: string, detail: string, cause?: unknown) =>
++    new ProviderSetupError({
++      instanceId: options.instanceId,
++      operation,
++      detail,
++      ...(cause === undefined ? {} : { cause }),
++    });
++
++  const spawnOpenCode = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
++    const command = yield* resolveSpawnCommand(options.binaryPath, args, {
++      env: options.environment,
++      bypassNpmShim: true,
++    });
++    return yield* spawner.spawn(
++      ChildProcess.make(command.command, command.args, {
++        env: options.environment,
++        extendEnv: false,
++        shell: command.shell,
++        // No TTY and no input: non-interactive login uses its device flow, not a prompt.
++        stdin: "ignore",
++        cwd: home,
++        // Closing the scope (cancel, timeout, shutdown) stops the CLI's whole process group.
++        forceKillAfter: "3 seconds",
++      }),
++    );
++  });
++
++  /** Runs a short `opencode auth` command to the end and returns its exit code and output. */
++  const runAuthCommand = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
++    return yield* Effect.gen(function* () {
++      const child = yield* spawnOpenCode(args);
++      const [stdout, , exitCode] = yield* Effect.all(
++        [
++          collectUint8StreamText({ stream: child.stdout, maxBytes: MAX_OUTPUT_BYTES }),
++          Stream.runDrain(child.stderr),
++          child.exitCode,
++        ],
++        { concurrency: "unbounded" },
++      );
++      return { exitCode: Number(exitCode), stdout: stdout.text };
++    }).pipe(Effect.scoped, Effect.timeoutOption(STATUS_TIMEOUT), Effect.map(Option.getOrUndefined));
++  });
++
++  const authenticate = Effect.fn("OpenCodeAuth.authenticate")(function* (
++    _methodId: string,
++    context: ProviderAuthFlow.ProviderAuthFlowContext,
++  ) {
++    // Set once the CLI runs: it can save an account even when the flow is cancelled.
++    let changePending = false;
++    const reportChange = Effect.suspend(() => {
++      if (!changePending) return Effect.void;
++      changePending = false;
++      return options.onChanged;
++    });
++    yield* Effect.addFinalizer(() => reportChange);
++    // Non-interactive login requires an explicit method; "device" is the browser sign-in.
++    const child = yield* spawnOpenCode([
++      "auth",
++      "login",
++      "opencode",
++      "--method",
++      "device",
++      ...standaloneArgs,
++    ]).pipe(
++      Effect.mapError((cause) =>
++        failure(
++          "start",
++          "Could not start OpenCode sign-in. Install OpenCode, then try again.",
++          cause,
++        ),
++      ),
++    );
++    changePending = true;
++    let output = "";
++    let interactionSet = false;
++    const showInteraction = (url: string) =>
++      Effect.suspend(() => {
++        if (interactionSet) return Effect.void;
++        interactionSet = true;
++        const userCode = extractOpenCodeDeviceCode(output, url);
++        return userCode === undefined
++          ? context.setInteraction({
++              type: "browser",
++              id: "browser",
++              url,
++              requiresConsent: false,
++              acceptsCallback: false,
++            })
++          : context.setInteraction({
++              type: "deviceCode",
++              id: "deviceCode",
++              url,
++              userCode,
++            });
++      });
++    const [exitCode] = yield* Effect.all(
++      [
++        child.exitCode.pipe(
++          Effect.map(Number),
++          Effect.mapError((cause) =>
++            failure("start", "OpenCode sign-in stopped unexpectedly.", cause),
++          ),
++        ),
++        child.stdout.pipe(
++          Stream.decodeText(),
++          Stream.runForEach((chunk) =>
++            Effect.gen(function* () {
++              output = (output + chunk).slice(-MAX_OUTPUT_BYTES);
++              if (interactionSet) return;
++              const url = extractOpenCodeSignInUrl(output);
++              if (url !== undefined) yield* showInteraction(url);
++            }),
++          ),
++          Effect.mapError((cause) =>
++            failure("start", "OpenCode sign-in output could not be read.", cause),
++          ),
++        ),
++        Stream.runDrain(child.stderr).pipe(
++          Effect.mapError((cause) =>
++            failure("start", "OpenCode sign-in output could not be read.", cause),
++          ),
++        ),
++      ],
++      { concurrency: "unbounded" },
++    );
++    yield* context.verifying;
++    yield* reportChange;
++    if (exitCode !== 0) {
++      return yield* failure("start", "OpenCode could not finish sign-in. Start sign-in again.");
++    }
++    if (!interactionSet) {
++      return yield* failure("start", "OpenCode stopped before it showed a sign-in link.");
++    }
++  });
++
++  const logout = Effect.gen(function* () {
++    const listed = yield* runAuthCommand([
++      "auth",
++      "list",
++      "--format",
++      "json",
++      ...standaloneArgs,
++    ]).pipe(
++      Effect.mapError((cause) => failure("logout", "Could not sign out of OpenCode.", cause)),
++    );
++    if (listed === undefined || listed.exitCode !== 0) {
++      return yield* failure("logout", "Could not sign out of OpenCode.");
++    }
++    const entries = Option.getOrUndefined(decodeAuthList(listed.stdout));
++    if (entries === undefined) {
++      return yield* failure("logout", "Could not read OpenCode sign-ins.");
++    }
++    // Non-interactive logout requires the credential ID or label.
++    const credentialIds = entries
++      .filter((entry) => entry.id === "opencode")
++      .flatMap((entry) =>
++        entry.connections.flatMap((connection) =>
++          connection.type === "credential" && connection.id !== undefined ? [connection.id] : [],
++        ),
++      );
++    for (const credentialId of credentialIds) {
++      const removed = yield* runAuthCommand([
++        "auth",
++        "logout",
++        "opencode",
++        credentialId,
++        ...standaloneArgs,
++      ]).pipe(
++        Effect.mapError((cause) => failure("logout", "Could not sign out of OpenCode.", cause)),
++      );
++      if (removed === undefined || removed.exitCode !== 0) {
++        return yield* failure("logout", "Could not sign out of OpenCode.");
++      }
++    }
++    return "Signed out of OpenCode.";
++  }).pipe(Effect.scoped, Effect.ensuring(options.onChanged));
++
++  const controller = yield* ProviderAuthFlow.make({
++    instanceId: options.instanceId,
++    credentialBinding: { owner: "provider", key: options.credentialKey },
++    methods: Effect.succeed(OPENCODE_AUTH_METHODS),
++    defaultMethodId: "device",
++    authenticate,
++    logout,
++  });
++  return controller;
++});
 diff --git a/packages/provider-opencode/src/server/adapter.test.ts b/packages/provider-opencode/src/server/adapter.test.ts
 index 4b05693571..1e1adce80b 100644
 --- a/packages/provider-opencode/src/server/adapter.test.ts
@@ -45575,6 +47376,122 @@ index dc27bc7ec9..219c632c31 100644
                runtimePolicy: turn.runtimePolicy,
              }),
            ]
+diff --git a/packages/provider-opencode/src/server/driver.test.ts b/packages/provider-opencode/src/server/driver.test.ts
+index d916e3843a..55cf11535c 100644
+--- a/packages/provider-opencode/src/server/driver.test.ts
++++ b/packages/provider-opencode/src/server/driver.test.ts
+@@ -174,6 +174,35 @@ const makeOpenCode2ProjectInstance = (
+   });
+ 
+ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
++  it.effect("advertises OpenCode setup and sign-in for the default command only", () =>
++    Effect.gen(function* () {
++      const standard = yield* create({}, noHttp);
++      assert.deepStrictEqual((yield* standard.snapshot.getSnapshot).setup, {
++        canAuthenticate: true,
++        canInstall: true,
++      });
++      const named = yield* create({ binaryPath: "opencode" }, noHttp);
++      assert.deepStrictEqual((yield* named.snapshot.getSnapshot).setup, {
++        canAuthenticate: true,
++        canInstall: true,
++      });
++      const custom = yield* create({ binaryPath: "/opt/opencode/bin/opencode" }, noHttp);
++      assert.deepStrictEqual((yield* custom.snapshot.getSnapshot).setup, {
++        canAuthenticate: true,
++        canInstall: false,
++      });
++      const remote = yield* create(
++        { serverUrl: "http://127.0.0.1:4096", serverPassword: "secret" },
++        noHttp,
++      );
++      assert.deepStrictEqual((yield* remote.snapshot.getSnapshot).setup, {
++        canAuthenticate: false,
++        canInstall: false,
++      });
++      assert.isDefined(standard.auth);
++    }),
++  );
++
+   it.effect("never starts a 1.x server for an OpenCode 2 instance", () =>
+     Effect.gen(function* () {
+       const instance = yield* create({}, noHttp);
+diff --git a/packages/provider-opencode/src/server/driver.ts b/packages/provider-opencode/src/server/driver.ts
+index 8877f478a4..2de9250d82 100644
+--- a/packages/provider-opencode/src/server/driver.ts
++++ b/packages/provider-opencode/src/server/driver.ts
+@@ -62,6 +62,7 @@ import {
+ } from "./status.ts";
+ import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+ import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
++import { makeOpenCodeAuth } from "./OpenCodeAuth.ts";
+ import {
+   makeOpenCodeRuntimeProbe,
+   probeOpenCodeRuntime,
+@@ -294,21 +295,31 @@ export const OpenCodeDriver: ProviderDriver<
+     const digest = yield* Digest.Digest;
+     const host = yield* ProviderHost.ProviderHost;
+     const processEnv = yield* mergeProviderInstanceEnvironment(environment);
++    const homeDirectory = yield* HostProcess.HomeDirectory;
+     const continuationIdentity = defaultProviderContinuationIdentity({
+       driverKind: DRIVER_KIND,
+       instanceId,
+     });
+-    const stampIdentity = withInstanceIdentity({
++    // The npm package installs the default command on PATH; a custom command or remote server is
++    // managed by the user.
++    const isRemoteServer = config.serverUrl.trim().length > 0;
++    const canInstall = ["", "opencode"].includes(config.binaryPath.trim()) && !isRemoteServer;
++    const canAuthenticate = !isRemoteServer;
++    const stampInstanceIdentity = withInstanceIdentity({
+       instanceId,
+       driverKind: DRIVER_KIND,
+       displayName,
+       accentColor,
+       continuationGroupKey: continuationIdentity.continuationKey,
+     });
++    const stampIdentity = (provider: Parameters<typeof stampInstanceIdentity>[0]) => ({
++      ...stampInstanceIdentity(provider),
++      setup: { canAuthenticate, canInstall },
++    });
+     const effectiveConfig = {
+       ...config,
+       enabled,
+-      binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
++      binaryPath: expandHomePath(config.binaryPath, homeDirectory),
+       // The instance registry has already read a referenced password from its secret provider.
+       serverPassword: settingsSecretLiteral(config.serverPassword),
+     } satisfies OpenCodeSettings;
+@@ -886,6 +897,21 @@ export const OpenCodeDriver: ProviderDriver<
+       ),
+     );
+ 
++    const openCodeDataHome =
++      processEnv.XDG_DATA_HOME?.trim() ||
++      pathService.join(
++        processEnv.HOME?.trim() || processEnv.USERPROFILE?.trim() || homeDirectory,
++        ".local",
++        "share",
++      );
++    const auth = yield* makeOpenCodeAuth({
++      instanceId,
++      credentialKey: `opencode:${pathService.resolve(pathService.join(openCodeDataHome, "opencode"))}`,
++      binaryPath: effectiveConfig.binaryPath,
++      environment: processEnv,
++      onChanged: snapshot.refresh.pipe(Effect.ignore),
++    });
++
+     return {
+       instanceId,
+       driverKind: DRIVER_KIND,
+@@ -1008,6 +1034,7 @@ export const OpenCodeDriver: ProviderDriver<
+       afterUpdate,
+       orchestrationAdapter,
+       textGeneration,
++      auth,
+     } satisfies ProviderInstance;
+   }),
+ };
 diff --git a/packages/provider-opencode/src/server/v2/adapter.ts b/packages/provider-opencode/src/server/v2/adapter.ts
 index 9935d1b4f7..a4d3ad2ea3 100644
 --- a/packages/provider-opencode/src/server/v2/adapter.ts

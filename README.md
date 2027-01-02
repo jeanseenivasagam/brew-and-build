@@ -107,7 +107,7 @@ The info button on the bar says when to use `/clear`, Hand off, `/compact`, and 
 Also included:
 
 - [Recover without AI](docs/features.md#recover-without-ai): when a turn stops, even at 0% quota, start a fresh thread from notes written on your PC.
-- [A second Claude or Antigravity account](docs/features.md#more-accounts-and-models) without signing out of the first.
+- [A second Claude, Antigravity, DeepSeek, or OpenCode account](docs/features.md#more-accounts-and-models) without signing out of the first, plus 1-click OpenCode install and browser sign-in.
 - [Cross-Provider Orchestrator](docs/features.md#cross-provider-orchestrator): pair a Planner model with an Executor from any enabled provider, add an optional Reviewer model for read-only diff and test review, let the Planner resolve technical questions automatically (on by default), enforce server-side Reviewer caps and duplicate-loop guards with structured partial failure reports, preserve delegated task outcomes in Recover without AI, see on each message who did the work with working **Open thread** links for Executor and Reviewer handoffs, choose Auto or Always hand over, toggle it per thread in the model picker footer, and override any role per thread.
 - [Your own API key](docs/features.md#use-an-api-key-instead-of-a-subscription) for OpenRouter, DeepSeek or Gemini. We have not tested these steps with a live key.
 - [Gemini App](docs/features.md#gemini-app): use Google's Gemini web app in the right panel, with your own Google account. Send it a message with one click. Each thread keeps its own Gemini chat, and switching between the last two is instant.

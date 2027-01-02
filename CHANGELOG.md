@@ -4,6 +4,12 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.26.0 (2027-01-03)
+
+### Added
+- **1-click OpenCode Install and Sign-in.** In **Settings > Providers > OpenCode**, install `@opencode/cli` directly from the app when `opencode` is missing, and sign in or sign out using OpenCode's browser device flow (`opencode auth login opencode --method device`) without leaving Brew & Build.
+- **Add OpenCode account with isolated profiles.** A new **+ Add OpenCode account** button in **Settings > Providers** creates a separate OpenCode account with its own `~/.brewandbuild/opencode-profiles/<slug>` XDG data, config, cache, and state folders, supporting either an optional `OPENCODE_API_KEY` or browser device sign-in.
+
 ## 1.25.0 (2027-01-02)
 
 ### Added

@@ -235,6 +235,7 @@ The cost cell is empty when a model has no known price.
 - **Antigravity Orchestrator** in the model picker lets you choose the underlying model and its thinking level.
 - **Refresh models** in Providers reloads the model list, and you can add custom model IDs.
 - A local DeepSeek agent that you already run shows its own icon, and you can add more accounts for it.
+- **OpenCode install, sign-in, and extra accounts.** In **Settings → Providers → OpenCode**, click **Install** to install `@opencode/cli` with npm and **Sign in** to connect your OpenCode account via browser device sign-in. **Add OpenCode account** creates a separate account with its own `~/.brewandbuild/opencode-profiles/<slug>` XDG folders, using either an optional `OPENCODE_API_KEY` or browser sign-in.
 
 <img src="images/antigravity-orchestrator.png" alt="Choosing the model and thinking level for Antigravity Orchestrator" width="300">
 
