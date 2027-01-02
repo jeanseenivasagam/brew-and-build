@@ -17558,10 +17558,10 @@ index 35c964af26..d781298a9b 100644
  export type BrewFeatureIcon = keyof typeof BREW_FEATURE_ICONS;
 diff --git a/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx b/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx
 new file mode 100644
-index 0000000000..e96628f56a
+index 0000000000..9e80ba1a31
 --- /dev/null
 +++ b/apps/web/src/components/brew/CrossProviderOrchestrator.browser.test.tsx
-@@ -0,0 +1,293 @@
+@@ -0,0 +1,373 @@
 +import "~/index.css";
 +
 +import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -17664,6 +17664,21 @@ index 0000000000..e96628f56a
 +
 +  await expect.element(screen.getByText("Orchestrator Model")).toBeVisible();
 +  await expect.element(screen.getByText("Executor Model")).toBeVisible();
++  await expect.element(screen.getByText("Handoff mode (per thread)")).toBeVisible();
++  await expect
++    .element(
++      screen.getByText(
++        "Auto: Planner handles questions and quick edits. Executor handles larger jobs.",
++      ),
++    )
++    .toBeVisible();
++  await expect
++    .element(
++      screen.getByText(
++        "Always: Planner handles questions only. Executor handles every file edit and build.",
++      ),
++    )
++    .toBeVisible();
 +  const alert = screen.getByRole("alert");
 +  await expect.element(alert).toBeVisible();
 +  expect(alert.element().textContent).toContain(
@@ -17752,7 +17767,7 @@ index 0000000000..e96628f56a
 +  expect(onClosePicker).toHaveBeenCalledTimes(1);
 +});
 +
-+it("shows the Reviewer override pill and names the Reviewer in the footer summary", async () => {
++it("shows the Reviewer override pill in the stacked role list", async () => {
 +  using _reset = resetOrchestratorState();
 +  const planner = createModelSelection(CLAUDE_ID, "claude-opus-4-6");
 +  const executor = createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon");
@@ -17781,10 +17796,26 @@ index 0000000000..e96628f56a
 +  await expect
 +    .element(screen.getByRole("button", { name: /Reviewer: Claude Sonnet 4.6/ }))
 +    .toBeVisible();
-+  const summary = screen.container.querySelector('[data-cross-orchestrator-summary="true"]');
-+  expect(summary?.textContent).toContain("Claude Opus 4.6 plans.");
-+  expect(summary?.textContent).not.toContain("plans and reviews");
-+  expect(summary?.textContent).toContain("Claude Sonnet 4.6 reviews the diff and tests.");
++  const roleRows = [
++    ...screen.container.querySelectorAll<HTMLElement>("[data-cross-orchestrator-role-row]"),
++  ];
++  expect(roleRows.map((row) => row.dataset.crossOrchestratorRoleRow)).toEqual([
++    "planner",
++    "executor",
++    "reviewer",
++  ]);
++  expect(
++    roleRows.map((row) => row.querySelector("[data-cross-orchestrator-role-step]")?.textContent),
++  ).toEqual(["1", "2", "3"]);
++  expect(roleRows.map((row) => row.textContent)).toEqual([
++    expect.stringContaining("Planner"),
++    expect.stringContaining("Executor"),
++    expect.stringContaining("Reviewer"),
++  ]);
++  expect(screen.container.querySelector('[data-cross-orchestrator-summary="true"]')).toBeNull();
++  await expect.element(screen.getByText("Plans and answers questions")).toBeVisible();
++  await expect.element(screen.getByText("Larger jobs")).toBeVisible();
++  await expect.element(screen.getByText("Read-only diff and QA")).toBeVisible();
 +
 +  setThreadOrchestratorReviewerOverride("env:thread-3", overrideReviewer);
 +  await expect
@@ -17797,6 +17828,55 @@ index 0000000000..e96628f56a
 +    .element(screen.getByRole("button", { name: /Reviewer: Claude Sonnet 4.6/ }))
 +    .toBeVisible();
 +  await expect.element(screen.getByText("Thread override")).not.toBeInTheDocument();
++});
++
++it("updates the Executor hint with the handoff mode and explains Auto and Always in tooltips", async () => {
++  using _reset = resetOrchestratorState();
++  setGlobalOrchestratorPlanner(createModelSelection(CLAUDE_ID, "claude-opus-4-6"));
++  setGlobalOrchestratorExecutor(createModelSelection(ANTIGRAVITY_ID, "gemini-4-neon"));
++  setGlobalOrchestratorReviewer(createModelSelection(CLAUDE_ID, "claude-sonnet-4-6"));
++  setThreadOrchestratorEnabled("env:thread-mode", true);
++
++  const providers = makeProviders();
++  const entries = providerInstanceEntriesFor(providers, DEFAULT_UNIFIED_SETTINGS, null);
++  const modelOptions = getCustomModelOptionsByInstance(DEFAULT_UNIFIED_SETTINGS, providers);
++
++  await using screen = await render(
++    <CrossProviderOrchestratorFooter
++      environmentId={ENV_ID}
++      threadKey="env:thread-mode"
++      providers={providers}
++      instanceEntries={entries}
++      modelOptionsByInstance={modelOptions}
++      onApplyPlannerSelection={() => undefined}
++    />,
++  );
++
++  expect(
++    screen.container.querySelector('[data-cross-orchestrator-role-hint="executor"]')?.textContent,
++  ).toBe("Larger jobs");
++  expect(
++    screen.container.querySelector('[data-cross-orchestrator-role-step="2"]')?.textContent,
++  ).toBe("2");
++
++  const autoButton = screen.getByRole("button", { name: "Auto" });
++  await userEvent.hover(autoButton);
++  const autoTooltip = page.getByText(
++    "Planner handles questions and quick edits. Executor handles larger jobs.",
++  );
++  await expect.element(autoTooltip).toBeVisible();
++  await userEvent.unhover(autoButton);
++  await expect.element(autoTooltip).not.toBeInTheDocument();
++
++  const alwaysButton = screen.getByRole("button", { name: "Always" });
++  await userEvent.hover(alwaysButton);
++  const alwaysTooltip = page.getByText(
++    "Planner handles questions only. Executor handles every file edit and build.",
++  );
++  await expect.element(alwaysTooltip).toBeVisible();
++  await userEvent.click(alwaysButton);
++  await expect.element(screen.getByText("All edits and builds")).toBeVisible();
++  await expect.element(screen.getByText("Larger jobs")).not.toBeInTheDocument();
 +});
 +
 +it("shows a warning in the model picker footer when the configured Executor is signed out", async () => {
@@ -17857,14 +17937,14 @@ index 0000000000..e96628f56a
 +});
 diff --git a/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx b/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx
 new file mode 100644
-index 0000000000..86a29755de
+index 0000000000..1e138c9899
 --- /dev/null
 +++ b/apps/web/src/components/brew/CrossProviderOrchestratorFooter.tsx
-@@ -0,0 +1,417 @@
+@@ -0,0 +1,462 @@
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 +import type { ServerProvider } from "@t3tools/contracts/server";
-+import type { ComponentProps } from "react";
++import type { ComponentProps, ReactNode } from "react";
 +import { pickModelSelection } from "@t3tools/shared/model";
 +import { useNavigate } from "@tanstack/react-router";
 +import {
@@ -17880,6 +17960,7 @@ index 0000000000..86a29755de
 +import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 +import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 +import { Switch } from "../ui/switch";
++import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 +import {
 +  formatOptionSummary,
 +  formatOrchestratorSelectionLabel,
@@ -17956,6 +18037,47 @@ index 0000000000..86a29755de
 +  );
 +}
 +
++function ThreadOverrideBadge() {
++  const gt = useGT();
++  return (
++    <span className="shrink-0 rounded bg-accent px-1.5 py-0.5 text-2xs text-accent-foreground">
++      {gt`Thread override`}
++    </span>
++  );
++}
++
++function RoleRow(props: {
++  readonly role: "planner" | "executor" | "reviewer";
++  readonly step: number;
++  readonly label: string;
++  readonly hint: string;
++  readonly children: ReactNode;
++}) {
++  return (
++    <li
++      data-cross-orchestrator-role-row={props.role}
++      className="grid min-w-0 grid-cols-[5.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-1 sm:grid-cols-[5.25rem_minmax(0,1fr)_auto]"
++    >
++      <span className="inline-flex min-w-0 items-center gap-1.5">
++        <span
++          data-cross-orchestrator-role-step={props.step}
++          className="inline-flex size-4 shrink-0 items-center justify-center rounded-full bg-foreground/[0.07] text-2xs tabular-nums text-muted-foreground"
++        >
++          {props.step}
++        </span>
++        <span className="truncate font-medium text-foreground">{props.label}</span>
++      </span>
++      <div className="flex min-w-0 flex-wrap items-center gap-1.5">{props.children}</div>
++      <span
++        data-cross-orchestrator-role-hint={props.role}
++        className="col-start-2 text-left text-2xs leading-tight text-muted-foreground sm:col-start-auto sm:max-w-36 sm:text-right"
++      >
++        {props.hint}
++      </span>
++    </li>
++  );
++}
++
 +/**
 + * Option A footer row in the composer's model picker: toggles Cross-Provider Orchestrator for
 + * the current thread, lets the user override Planner or Executor per thread, shows missing or
@@ -17992,18 +18114,10 @@ index 0000000000..86a29755de
 +    reviewer: effective.reviewer,
 +    providers: props.providers,
 +  });
-+  const plannerName = plannerSelection
-+    ? resolveModelDisplayName(plannerSelection, props.providers)
-+    : null;
-+  const executorName = effective.executor
-+    ? resolveModelDisplayName(effective.executor, props.providers)
-+    : null;
-+  const reviewerName = effective.reviewer
-+    ? resolveModelDisplayName(effective.reviewer, props.providers)
-+    : null;
 +  const defaultPlannerName = defaultPlanner
 +    ? resolveModelDisplayName(defaultPlanner, props.providers)
 +    : null;
++  const executorHint = effective.mode === "always" ? gt`All edits and builds` : gt`Larger jobs`;
 +
 +  const openConfigure = () => {
 +    props.onClosePicker?.();
@@ -18075,97 +18189,131 @@ index 0000000000..86a29755de
 +      data-cross-orchestrator-footer="true"
 +      className="grid gap-1.5 border-t border-border/70 bg-muted/25 px-3 py-2 text-xs"
 +    >
-+      <div className="flex items-center gap-2">
-+        <Switch
-+          size="sm"
-+          checked={effective.enabled}
-+          disabled={props.disabled === true || !props.threadKey}
-+          onCheckedChange={(checked) => handleToggle(Boolean(checked))}
-+          aria-label={gt`Cross-Provider Orchestrator`}
-+        />
-+        <WorkflowIcon aria-hidden="true" className="size-3.5 shrink-0 text-brew" />
-+        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-+          {gt`Cross-Provider Orchestrator`}
-+        </span>
-+        {effective.enabled ? (
-+          <div
-+            role="group"
-+            aria-label={gt`Hand over mode`}
-+            className="inline-flex items-center gap-0.5 rounded-md bg-input/40 p-0.5"
-+          >
-+            {(
-+              [
-+                ["auto", gt`Auto`],
-+                ["always", gt`Always`],
-+              ] as const
-+            ).map(([mode, label]) => (
-+              <button
-+                key={mode}
-+                type="button"
-+                aria-pressed={effective.mode === mode}
-+                disabled={props.disabled === true || !props.threadKey}
-+                data-cross-orchestrator-mode={mode}
-+                onClick={() => handleMode(mode)}
-+                className="inline-flex h-5 cursor-pointer items-center rounded-sm px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-64 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
++      <div className="flex min-w-0 items-center gap-2">
++        <div className="flex min-w-0 flex-1 items-center gap-2">
++          <Switch
++            size="sm"
++            checked={effective.enabled}
++            disabled={props.disabled === true || !props.threadKey}
++            onCheckedChange={(checked) => handleToggle(Boolean(checked))}
++            aria-label={gt`Cross-Provider Orchestrator`}
++          />
++          <WorkflowIcon aria-hidden="true" className="size-3.5 shrink-0 text-brew" />
++          <span className="min-w-0 flex-1 truncate font-medium text-foreground">
++            {gt`Cross-Provider Orchestrator`}
++          </span>
++        </div>
++        <div className="flex shrink-0 items-center gap-1.5">
++          {effective.enabled ? (
++            <>
++              <span className="text-muted-foreground">{gt`Handoff:`}</span>
++              <div
++                role="group"
++                aria-label={gt`Handoff mode`}
++                className="inline-flex items-center gap-0.5 rounded-md bg-input/40 p-0.5"
 +              >
-+                {label}
-+              </button>
-+            ))}
-+          </div>
-+        ) : null}
-+        {effective.hasAnyOverride && props.threadKey ? (
-+          <button
-+            type="button"
-+            data-cross-orchestrator-reset="true"
-+            onClick={handleResetOverrides}
-+            aria-label={gt`Reset per-thread overrides to Settings defaults`}
-+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-+          >
-+            <RotateCcwIcon aria-hidden="true" className="size-3" />
-+            <span>{gt`Reset`}</span>
-+          </button>
-+        ) : null}
-+        <button
-+          type="button"
-+          data-cross-orchestrator-configure="true"
-+          onClick={openConfigure}
-+          className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-+        >
-+          <Settings2Icon aria-hidden="true" className="size-3" />
-+          <span>{gt`Configure`}</span>
-+        </button>
++                {(
++                  [
++                    {
++                      mode: "auto",
++                      label: gt`Auto`,
++                      tooltip: gt`Planner handles questions and quick edits. Executor handles larger jobs.`,
++                    },
++                    {
++                      mode: "always",
++                      label: gt`Always`,
++                      tooltip: gt`Planner handles questions only. Executor handles every file edit and build.`,
++                    },
++                  ] as const
++                ).map((item) => (
++                  <Tooltip key={item.mode}>
++                    <TooltipTrigger
++                      render={
++                        <button
++                          type="button"
++                          aria-pressed={effective.mode === item.mode}
++                          disabled={props.disabled === true || !props.threadKey}
++                          data-cross-orchestrator-mode={item.mode}
++                          onClick={() => handleMode(item.mode)}
++                          className="inline-flex h-5 cursor-pointer items-center rounded-sm px-1.5 text-xs text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-64 aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-xs"
++                        >
++                          {item.label}
++                        </button>
++                      }
++                    />
++                    <TooltipPopup side="top">{item.tooltip}</TooltipPopup>
++                  </Tooltip>
++                ))}
++              </div>
++            </>
++          ) : null}
++          {effective.hasAnyOverride && props.threadKey ? (
++            <button
++              type="button"
++              data-cross-orchestrator-reset="true"
++              onClick={handleResetOverrides}
++              aria-label={gt`Reset per-thread overrides to Settings defaults`}
++              className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-md px-1.5 text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
++            >
++              <RotateCcwIcon aria-hidden="true" className="size-3" />
++              <span>{gt`Reset`}</span>
++            </button>
++          ) : null}
++          <Tooltip>
++            <TooltipTrigger
++              render={
++                <button
++                  type="button"
++                  data-cross-orchestrator-configure="true"
++                  onClick={openConfigure}
++                  aria-label={gt`Configure`}
++                  className="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
++                >
++                  <Settings2Icon aria-hidden="true" className="size-3.5" />
++                </button>
++              }
++            />
++            <TooltipPopup side="top">{gt`Configure Orchestrator`}</TooltipPopup>
++          </Tooltip>
++        </div>
 +      </div>
 +
 +      {effective.enabled ? (
-+        <div
++        <ol
 +          data-cross-orchestrator-pair="true"
-+          className="flex flex-wrap items-center gap-1.5 ps-0.5"
++          aria-label={gt`Orchestrator roles`}
++          className="grid list-none gap-1.5 ps-0.5"
 +        >
-+          <span className="text-muted-foreground">{gt`Planner`}</span>
-+          <RoleOverrideButton
-+            roleLabel={gt`Planner`}
-+            environmentId={props.environmentId}
-+            selection={plannerSelection}
-+            providers={props.providers}
-+            instanceEntries={props.instanceEntries}
-+            modelOptionsByInstance={props.modelOptionsByInstance}
-+            disabled={props.disabled === true}
-+            onPick={handlePlannerOverride}
-+          />
-+          {defaultPlanner && defaultPlannerName ? (
-+            <button
-+              type="button"
-+              data-cross-orchestrator-use-default-planner="true"
++          <RoleRow
++            role="planner"
++            step={1}
++            label={gt`Planner`}
++            hint={gt`Plans and answers questions`}
++          >
++            <RoleOverrideButton
++              roleLabel={gt`Planner`}
++              environmentId={props.environmentId}
++              selection={plannerSelection}
++              providers={props.providers}
++              instanceEntries={props.instanceEntries}
++              modelOptionsByInstance={props.modelOptionsByInstance}
 +              disabled={props.disabled === true}
-+              onClick={() => handleUseDefaultPlanner(defaultPlanner)}
-+              className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border/60 px-1.5 text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-64"
-+            >
-+              {gt`Use ${{ model: defaultPlannerName }}`}
-+            </button>
-+          ) : null}
-+          <span className="inline-flex items-center gap-1.5">
-+            <ArrowRightIcon aria-hidden="true" className="size-3 shrink-0 text-muted-foreground" />
-+            <span className="text-muted-foreground">{gt`Executor`}</span>
++              onPick={handlePlannerOverride}
++            />
++            {defaultPlanner && defaultPlannerName ? (
++              <button
++                type="button"
++                data-cross-orchestrator-use-default-planner="true"
++                disabled={props.disabled === true}
++                onClick={() => handleUseDefaultPlanner(defaultPlanner)}
++                className="inline-flex h-6 cursor-pointer items-center rounded-md border border-border/60 px-1.5 text-muted-foreground hover:bg-foreground/[0.09] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-64"
++              >
++                {gt`Use ${{ model: defaultPlannerName }}`}
++              </button>
++            ) : null}
++            {effective.hasPlannerOverride ? <ThreadOverrideBadge /> : null}
++          </RoleRow>
++          <RoleRow role="executor" step={2} label={gt`Executor`} hint={executorHint}>
 +            <RoleOverrideButton
 +              roleLabel={gt`Executor`}
 +              environmentId={props.environmentId}
@@ -18176,14 +18324,10 @@ index 0000000000..86a29755de
 +              disabled={props.disabled === true}
 +              onPick={handleExecutorOverride}
 +            />
-+          </span>
++            {effective.hasExecutorOverride ? <ThreadOverrideBadge /> : null}
++          </RoleRow>
 +          {effective.reviewer !== null ? (
-+            <span className="inline-flex items-center gap-1.5">
-+              <ArrowRightIcon
-+                aria-hidden="true"
-+                className="size-3 shrink-0 text-muted-foreground"
-+              />
-+              <span className="text-muted-foreground">{gt`Reviewer`}</span>
++            <RoleRow role="reviewer" step={3} label={gt`Reviewer`} hint={gt`Read-only diff and QA`}>
 +              <RoleOverrideButton
 +                roleLabel={gt`Reviewer`}
 +                environmentId={props.environmentId}
@@ -18194,14 +18338,10 @@ index 0000000000..86a29755de
 +                disabled={props.disabled === true}
 +                onPick={handleReviewerOverride}
 +              />
-+            </span>
++              {effective.hasReviewerOverride ? <ThreadOverrideBadge /> : null}
++            </RoleRow>
 +          ) : null}
-+          {effective.hasAnyOverride ? (
-+            <span className="rounded bg-accent px-1.5 py-0.5 text-2xs text-accent-foreground">
-+              {gt`Thread override`}
-+            </span>
-+          ) : null}
-+        </div>
++        </ol>
 +      ) : hasConfiguredPair ? (
 +        <div className="flex h-6 items-center gap-1.5 truncate ps-0.5 text-muted-foreground">
 +          {plannerEntry ? (
@@ -18250,21 +18390,6 @@ index 0000000000..86a29755de
 +        </div>
 +      )}
 +
-+      {plannerName && executorName ? (
-+        <p
-+          data-cross-orchestrator-summary="true"
-+          className="min-h-[2lh] w-0 min-w-full ps-0.5 text-muted-foreground"
-+        >
-+          {effective.mode === "always"
-+            ? reviewerName
-+              ? gt`${{ planner: plannerName }} plans. ${{ executor: executorName }} does every job that changes files or runs a build. ${{ reviewer: reviewerName }} reviews the diff and tests. Questions stay with ${{ planner: plannerName }}.`
-+              : gt`${{ planner: plannerName }} plans and reviews. ${{ executor: executorName }} does every job that changes files or runs a build. Questions stay with ${{ planner: plannerName }}.`
-+            : reviewerName
-+              ? gt`${{ planner: plannerName }} plans. ${{ executor: executorName }} does the larger jobs. ${{ reviewer: reviewerName }} reviews the diff and tests. Questions and small jobs stay with ${{ planner: plannerName }}.`
-+              : gt`${{ planner: plannerName }} plans and reviews. ${{ executor: executorName }} does the larger jobs. Questions and small jobs stay with ${{ planner: plannerName }}.`}
-+        </p>
-+      ) : null}
-+
 +      {showWarning && validation.blockingMessage ? (
 +        <div
 +          role="alert"
@@ -18280,10 +18405,10 @@ index 0000000000..86a29755de
 +}
 diff --git a/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx b/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx
 new file mode 100644
-index 0000000000..6e06278181
+index 0000000000..216e0f0b98
 --- /dev/null
 +++ b/apps/web/src/components/brew/CrossProviderOrchestratorSection.tsx
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,256 @@
 +import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 +import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 +import type { ServerProvider } from "@t3tools/contracts/server";
@@ -18485,6 +18610,22 @@ index 0000000000..6e06278181
 +            readOnly={props.readOnly}
 +            onChange={setGlobalOrchestratorReviewer}
 +          />
++        }
++      />
++
++      <SettingsRow
++        id="orchestrator-handoff-mode"
++        data-cross-orchestrator-handoff-note="true"
++        title={gt`Handoff mode (per thread)`}
++        description={
++          <>
++            <span className="block">
++              {gt`Auto: Planner handles questions and quick edits. Executor handles larger jobs.`}
++            </span>
++            <span className="block">
++              {gt`Always: Planner handles questions only. Executor handles every file edit and build.`}
++            </span>
++          </>
 +        }
 +      />
 +

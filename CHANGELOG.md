@@ -4,6 +4,12 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.24.1 (2027-01-02)
+
+### Improved
+- **Cleaner Cross-Provider Orchestrator footer.** Replaced the inline wrapped role row and summary paragraph with a compact, vertically stacked pipeline (`1 Planner`, `2 Executor`, and optional `3 Reviewer`) with aligned model pills, dynamic mode hints (`Larger jobs` in Auto, `All edits and builds` in Always), responsive narrow-popover wrapping, and a hover tooltip on the icon-only **Configure** button.
+- **Clearer Auto vs. Always handoff modes.** Added themed hover tooltips directly on the **Auto** and **Always** buttons in the composer footer, aligned the group's ARIA label (`Handoff mode`), and added a **Handoff mode (per thread)** explanation row in **Settings > Providers > Orchestrator**.
+
 ## 1.24.0 (2027-01-02)
 
 ### Added
