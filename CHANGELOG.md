@@ -4,6 +4,16 @@ All notable changes to **Brew & Build** are documented in this file.
 
 Versions from 1.1.0 are the standalone app. Versions that read `v<T3 Code version>-mod.<number>` are the legacy patch mod, which is no longer maintained.
 
+## 1.25.0 (2027-01-02)
+
+### Added
+- **Server-side Cross-Provider Orchestrator guards.** Enforced the Reviewer call limit (max 2 per parent run: 1 technical tie-break and 1 QA review pass) and a repeated identical-delegation loop guard (blocking a 3rd identical non-retry call in the same run) in the server runtime rather than relying on prompt rules alone.
+- **Structured partial reports on failed or stopped child tasks.** When an Executor or Reviewer child fails, is cancelled, or is interrupted before writing a final summary, the Planner now receives a bounded partial report listing the stop reason, error (if any), files changed, and last tool or test run instead of an empty summary.
+- **Durable delegated task outcomes in Recover without AI.** Recovery packets now include a **Delegated tasks** section summarizing up to the last 6 app-owned Executor and Reviewer runs (status and clipped outcome), so finished or failed delegated work survives recovery and handoffs.
+
+### Fixed
+- **Restored Preparing update progress state.** Restored the `downloadPhase: "preparing"` update progress handling in `desktopUpdate.logic.ts` so the sidebar update pill shows **Preparing...** during local delta rebuilds.
+
 ## 1.24.1 (2027-01-02)
 
 ### Improved

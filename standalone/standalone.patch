@@ -4882,10 +4882,308 @@ index e04b0b02f3..26cfe71926 100644
  
  /**
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.test.ts b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-index ab7b78308c..22dfbf6120 100644
+index ab7b78308c..ab9d0a5b38 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.test.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.test.ts
-@@ -4159,7 +4159,35 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+@@ -16,8 +16,10 @@ import {
+   RunId,
+   RuntimeRequestId,
+   ThreadId,
++  TurnItemId,
+ } from "@t3tools/contracts/baseSchemas";
+ import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
++import type { CrossProviderOrchestratorDirective } from "@t3tools/contracts/composerContext";
+ import { GitCommandError } from "@t3tools/contracts/git";
+ import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+ import {
+@@ -33,6 +35,7 @@ import {
+   type OrchestrationV2ServerCommand,
+   type OrchestrationV2StoredEvent,
+   type OrchestrationV2ThreadProjection,
++  type OrchestrationV2TurnItem,
+ } from "@t3tools/contracts/orchestrationV2";
+ import {
+   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
+@@ -1651,6 +1654,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+   const parentProjection = (
+     subagents: ReadonlyArray<OrchestrationV2Subagent>,
+     modelSelection: ModelSelection = { instanceId: codexInstanceId, model: "gpt-5.4" },
++    messages: OrchestrationV2ThreadProjection["messages"] = [],
+   ): OrchestrationV2ThreadProjection =>
+     makeThreadProjection(parentThreadId, {
+       thread: {
+@@ -1674,6 +1678,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+         }),
+       ],
+       subagents,
++      messages,
+     });
+ 
+   const childProjection = makeThreadProjection(childThreadId, {
+@@ -3705,6 +3710,262 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+       }),
+   );
+ 
++  const parentMessageWithDirective = (directive: CrossProviderOrchestratorDirective) =>
++    makeMessage({
++      id: MessageId.make(`message:${parentRunId}`),
++      threadId: parentThreadId,
++      runId: parentRunId,
++      role: "user",
++      text: "Do the work.",
++      createdBy: "user",
++      creationSource: "web",
++      context: { version: 1, crossProviderOrchestrator: directive, records: [] },
++    });
++
++  it.effect("refuses a reviewer delegation after two reviewer calls in the parent run", () =>
++    Effect.gen(function* () {
++      const reviewerInstanceId = ProviderInstanceId.make("claudeAgent");
++      const reviewerModel = "claude-sonnet-4-6";
++      const reviewerSelection = { instanceId: reviewerInstanceId, model: reviewerModel };
++      const priorReviewer = makeSubagent({
++        id: NodeId.make("node:mcp-guard-reviewer-a"),
++        threadId: parentThreadId,
++        runId: parentRunId,
++        parentNodeId,
++        providerInstanceId: reviewerInstanceId,
++        model: reviewerModel,
++        prompt: "Review the change.",
++        status: "completed",
++        result: "Looks good.",
++        childThreadId: ThreadId.make("thread:mcp-guard-reviewer-a"),
++      });
++      const parent = parentProjection(
++        [priorReviewer, { ...priorReviewer, id: NodeId.make("node:mcp-guard-reviewer-b") }],
++        undefined,
++        [
++          parentMessageWithDirective({
++            executor: { instanceId: codexInstanceId, model: "gpt-5.4" },
++            executorLabel: "Codex / gpt-5.4",
++            mode: "always",
++            reviewer: reviewerSelection,
++            reviewerLabel: "Claude / Claude Sonnet 4.6",
++          }),
++        ],
++      );
++      const dispatched = yield* Ref.make(0);
++
++      yield* Effect.gen(function* () {
++        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
++        const error = yield* service
++          .delegateTask(scope, {
++            task: "Review the change again.",
++            target: {
++              providerInstanceId: reviewerInstanceId,
++              model: reviewerModel,
++            },
++            mode: "async",
++            clientRequestId: "guard-reviewer-cap",
++          })
++          .pipe(Effect.flip);
++        assert.equal(error.code, "invalid_request");
++        assert.equal(
++          error.message,
++          "Reviewer call limit reached for this task (max 2: 1 technical tie-break and 1 QA review pass). Finish with the findings already collected or ask the user.",
++        );
++        assert.equal(yield* Ref.get(dispatched), 0);
++      }).pipe(
++        Effect.provide(
++          layerOrchestratorMcp({
++            providers: [
++              providerSnapshot({
++                instanceId: codexInstanceId,
++                driver: ProviderDriverKind.make("codex"),
++                model: "gpt-5.4",
++              }),
++              providerSnapshot({
++                instanceId: reviewerInstanceId,
++                driver: ProviderDriverKind.make("claudeAgent"),
++                model: reviewerModel,
++              }),
++            ],
++            adapterInstanceIds: [codexInstanceId, reviewerInstanceId],
++            wrapThreads: (real) =>
++              ThreadManagementService.ThreadManagementService.of({
++                ...real,
++                hasReceipt: () => Effect.succeed(false),
++                getThreadRecords: (threadId) =>
++                  Effect.succeed(threadId === parentThreadId ? parent : childProjection),
++                dispatch: () =>
++                  Ref.update(dispatched, (count) => count + 1).pipe(Effect.as(emptyDispatchResult)),
++              }),
++          }),
++        ),
++      );
++    }),
++  );
++
++  it.effect("refuses the third identical delegation in the parent run", () =>
++    Effect.gen(function* () {
++      const priorTask = makeSubagent({
++        id: NodeId.make("node:mcp-guard-loop-a"),
++        threadId: parentThreadId,
++        runId: parentRunId,
++        parentNodeId,
++        providerInstanceId: codexInstanceId,
++        model: "gpt-5.4",
++        prompt: "Implement   the\nwidget.",
++        status: "completed",
++        childThreadId: ThreadId.make("thread:mcp-guard-loop-a"),
++      });
++      const parent = parentProjection(
++        [priorTask, { ...priorTask, id: NodeId.make("node:mcp-guard-loop-b") }],
++        undefined,
++        [
++          parentMessageWithDirective({
++            executor: { instanceId: codexInstanceId, model: "gpt-5.4" },
++            executorLabel: "Codex / gpt-5.4",
++            mode: "always",
++          }),
++        ],
++      );
++      const dispatched = yield* Ref.make(0);
++
++      yield* Effect.gen(function* () {
++        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
++        const error = yield* service
++          .delegateTask(scope, {
++            task: "Implement the widget.",
++            target: { providerInstanceId: codexInstanceId, model: "gpt-5.4" },
++            mode: "async",
++            clientRequestId: "guard-duplicate-loop",
++          })
++          .pipe(Effect.flip);
++        assert.equal(error.code, "invalid_request");
++        assert.equal(
++          error.message,
++          "Repeated identical delegation detected in this run. Adjust the task brief or finish directly instead of looping.",
++        );
++        assert.equal(yield* Ref.get(dispatched), 0);
++      }).pipe(
++        Effect.provide(
++          layerOrchestratorMcp({
++            providers: [
++              providerSnapshot({
++                instanceId: codexInstanceId,
++                driver: ProviderDriverKind.make("codex"),
++                model: "gpt-5.4",
++              }),
++            ],
++            adapterInstanceIds: [codexInstanceId],
++            wrapThreads: (real) =>
++              ThreadManagementService.ThreadManagementService.of({
++                ...real,
++                hasReceipt: () => Effect.succeed(false),
++                getThreadRecords: (threadId) =>
++                  Effect.succeed(threadId === parentThreadId ? parent : childProjection),
++                dispatch: () =>
++                  Ref.update(dispatched, (count) => count + 1).pipe(Effect.as(emptyDispatchResult)),
++              }),
++          }),
++        ),
++      );
++    }),
++  );
++
++  it.effect.each(["failed", "interrupted"] as const)(
++    "falls back to a partial report for a %s child run without an assistant summary",
++    (runStatus) =>
++      Effect.gen(function* () {
++        const childRunId = RunId.make("run:mcp-partial-child");
++        const task = makeSubagent({
++          id: taskId,
++          threadId: parentThreadId,
++          runId: parentRunId,
++          parentNodeId,
++          providerInstanceId: codexInstanceId,
++          childThreadId,
++          model: "gpt-5.4",
++          prompt: "Summarize the diff.",
++          status: "running",
++          result: null,
++        });
++        const childTurnItem = (ordinal: number, fields: Record<string, unknown>) =>
++          ({
++            id: TurnItemId.make(`item:mcp-partial:${ordinal}`),
++            threadId: childThreadId,
++            runId: childRunId,
++            nodeId: null,
++            providerThreadId: null,
++            providerTurnId: null,
++            nativeItemRef: null,
++            parentItemId: null,
++            ordinal,
++            title: null,
++            status: "completed",
++            startedAt: EPOCH,
++            completedAt: EPOCH,
++            updatedAt: EPOCH,
++            ...fields,
++          }) as unknown as OrchestrationV2TurnItem;
++        const child = makeThreadProjection(childThreadId, {
++          thread: { title: "Child" },
++          runs: [
++            makeRun({
++              id: childRunId,
++              threadId: childThreadId,
++              ordinal: 1,
++              status: runStatus,
++              delegatedTaskId: taskId,
++              startedAt: EPOCH,
++              completedAt: EPOCH,
++            }),
++          ],
++          turnItems: [
++            childTurnItem(1, { type: "file_change", fileName: "src/a.ts" }),
++            childTurnItem(2, { type: "file_change", fileName: "src/a.ts" }),
++            childTurnItem(3, { type: "file_change", fileName: "src/b.ts" }),
++            childTurnItem(4, {
++              type: "command_execution",
++              input: "npm test",
++              status: "failed",
++            }),
++          ],
++        });
++
++        yield* Effect.gen(function* () {
++          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
++          const result = yield* service.taskStatus(scope, taskId);
++          assert.equal(result.status, runStatus);
++          assert.equal(
++            result.summary,
++            `Partial report (stopped: ${runStatus}). Files changed: src/a.ts, src/b.ts. Last tool/test: npm test (failed).`,
++          );
++        }).pipe(
++          Effect.provide(
++            layerOrchestratorMcp({
++              providers: [
++                providerSnapshot({
++                  instanceId: codexInstanceId,
++                  driver: ProviderDriverKind.make("codex"),
++                  model: "gpt-5.4",
++                }),
++              ],
++              adapterInstanceIds: [codexInstanceId],
++              wrapThreads: (real) =>
++                ThreadManagementService.ThreadManagementService.of({
++                  ...real,
++                  getThreadRecords: (threadId) =>
++                    Effect.succeed(threadId === parentThreadId ? parentProjection([task]) : child),
++                  delegatedTaskResultPending: () => Effect.succeed(false),
++                  recoveredQuestionPending: () => Effect.succeed(false),
++                  dispatch: () => Effect.succeed(emptyDispatchResult),
++                }),
++            }),
++          ),
++        );
++      }),
++  );
++
+   describe("scheduled tasks at modes above the caller's", () => {
+     const projectId = ProjectId.make("project:scheduled");
+     const boundThreadId = ThreadId.make("thread:scheduled-bound");
+@@ -4159,7 +4420,35 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
            ],
          } as const;
          const override = [{ id: "reasoningEffort", value: "max" }] as const;
@@ -4921,7 +5219,7 @@ index ab7b78308c..22dfbf6120 100644
            {
              name: "partial override",
              target: { options: override },
-@@ -4268,6 +4296,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+@@ -4268,6 +4557,19 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                options: [{ id: "thought_level", value: "medium" }],
              },
            },
@@ -4941,7 +5239,7 @@ index ab7b78308c..22dfbf6120 100644
            {
              name: "clear Antigravity suffix options",
              target: { providerInstanceId: antigravityId, model: "gemini-4-neon-high", options: {} },
-@@ -4399,6 +4440,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+@@ -4399,6 +4701,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                    ],
                  },
                },
@@ -4954,7 +5252,7 @@ index ab7b78308c..22dfbf6120 100644
              ],
            },
          ];
-@@ -4415,7 +4462,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+@@ -4415,7 +4723,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
            yield* Effect.gen(function* () {
              const service = yield* OrchestratorMcpService.OrchestratorMcpService;
              const capabilities = yield* service.capabilities(scope);
@@ -4968,7 +5266,7 @@ index ab7b78308c..22dfbf6120 100644
              yield* service.delegateTask(scope, {
                task: "Review the change.",
                target: yield* decodeTarget(testCase.target),
-@@ -4463,6 +4515,107 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
+@@ -4463,6 +4776,107 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
        }),
    );
  
@@ -5076,7 +5374,7 @@ index ab7b78308c..22dfbf6120 100644
    it.effect("a task may pick the agent's own mode only from a full-access parent", () =>
      Effect.gen(function* () {
        const agentId = ProviderInstanceId.make("acp-agent");
-@@ -5519,4 +5672,160 @@ describe("OrchestratorMcpService thread stop", () => {
+@@ -5519,4 +5933,160 @@ describe("OrchestratorMcpService thread stop", () => {
          }).pipe(Effect.provide(layerTest));
        }),
    );
@@ -5238,10 +5536,21 @@ index ab7b78308c..22dfbf6120 100644
 +  );
  });
 diff --git a/apps/server/src/mcp/OrchestratorMcpService.ts b/apps/server/src/mcp/OrchestratorMcpService.ts
-index 98d084b23d..7213fdb493 100644
+index 98d084b23d..b3b08e0ba1 100644
 --- a/apps/server/src/mcp/OrchestratorMcpService.ts
 +++ b/apps/server/src/mcp/OrchestratorMcpService.ts
-@@ -479,6 +479,12 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
+@@ -151,6 +151,10 @@ import {
+ } from "../orchestration-v2/RestartBackgroundNote.ts";
+ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+ import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
++import {
++  buildPartialSubagentReport,
++  evaluateCrossProviderDelegationGuard,
++} from "./crossProviderOrchestratorGuards.ts";
+ import { firstLineTitle } from "./firstLineTitle.ts";
+ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+@@ -479,6 +483,12 @@ function capabilityModelOption(descriptor: ProviderOptionDescriptor): Orchestrat
  }
  
  const ACP_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
@@ -5254,7 +5563,7 @@ index 98d084b23d..7213fdb493 100644
  
  const advertisedModel = (provider: ServerProvider, model: string) =>
    provider.models.find((candidate) => candidate.slug === model) ??
-@@ -675,7 +681,46 @@ export const validateModelOptions = (
+@@ -675,7 +685,46 @@ export const validateModelOptions = (
    options: ReadonlyArray<ProviderOptionSelection> | undefined,
    descriptorModel: ServerProviderModel | undefined = advertisedModel(provider, model),
  ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
@@ -5302,7 +5611,7 @@ index 98d084b23d..7213fdb493 100644
    const normalized = withLegacyUltracodeEffort(descriptors, options);
    if (normalized === undefined) return Effect.undefined;
    const invalid = invalidOptionSelections(normalized, descriptors);
-@@ -2261,7 +2306,10 @@ const make = Effect.gen(function* () {
+@@ -2261,7 +2310,10 @@ const make = Effect.gen(function* () {
        );
      }
  
@@ -5314,7 +5623,66 @@ index 98d084b23d..7213fdb493 100644
      const requestedModel = input.target?.model;
      const antigravityTarget =
        requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
-@@ -2988,7 +3036,12 @@ const make = Effect.gen(function* () {
+@@ -2503,7 +2555,7 @@ const make = Effect.gen(function* () {
+               turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+             })
+             .pipe(Effect.mapError(threadManagementFailure));
+-    const resultText = (run: OrchestrationV2Run) =>
++    const subagentResultOf = (run: OrchestrationV2Run) =>
+       subagentResultForRun(
+         {
+           providerTurns: childControls.providerTurns,
+@@ -2512,8 +2564,47 @@ const make = Effect.gen(function* () {
+           runs: run.id === taskResultRun?.id ? reportRuns : [],
+         },
+         run,
+-      ).text;
+-    const derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
++      );
++    const resultText = (run: OrchestrationV2Run) => subagentResultOf(run).text;
++    const summaryHasAssistantText =
++      summaryRun !== undefined &&
++      (resultRecords.messages.some(
++        (message) =>
++          message.runId === summaryRun.id &&
++          message.role === "assistant" &&
++          message.text.trim().length > 0,
++      ) ||
++        resultRecords.turnItems.some(
++          (item) =>
++            item.runId === summaryRun.id &&
++            item.type === "assistant_message" &&
++            item.text.trim().length > 0,
++        ));
++    let derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
++    if (
++      isTerminalTaskStatus(status) &&
++      status !== "completed" &&
++      (derivedResult === null || (summaryRun !== undefined && !summaryHasAssistantText))
++    ) {
++      const partialRun = summaryRun ?? taskResultRun ?? childRun;
++      const partialRecords =
++        partialRun === undefined
++          ? { turnItems: [] }
++          : yield* threadManagement
++              .getThreadRecords(task.childThreadId, ["turnItems"], {
++                turnItemRunIds: [partialRun.id],
++                turnItemTypes: ["file_change", "command_execution", "dynamic_tool"],
++              })
++              .pipe(Effect.mapError(threadManagementFailure));
++      const errorItem = resultRecords.turnItems
++        .filter((item) => item.runId === partialRun?.id && item.type === "error")
++        .toSorted((left, right) => right.ordinal - left.ordinal)[0];
++      derivedResult = buildPartialSubagentReport({
++        status,
++        error: errorItem?.type === "error" ? errorItem.failure.message : null,
++        turnItems: partialRecords.turnItems,
++      });
++    }
+     const latestTerminalSummary =
+       latestSummaryRun === undefined ? null : resultText(latestSummaryRun);
+     const resultTransfers = childControls.contextTransfers.filter(
+@@ -2988,7 +3079,12 @@ const make = Effect.gen(function* () {
          );
        }
        const modelSelection =
@@ -5328,7 +5696,7 @@ index 98d084b23d..7213fdb493 100644
        const derivedTitle = promptTitle(input.prompt);
        const title =
          firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
-@@ -3460,7 +3513,8 @@ const make = Effect.gen(function* () {
+@@ -3460,7 +3556,8 @@ const make = Effect.gen(function* () {
          toScan.length > 0 ? yield* loadProviders : machineProviders,
          cwd,
        );
@@ -5338,6 +5706,40 @@ index 98d084b23d..7213fdb493 100644
        const searchTerms = foldSearchText(input.search ?? "")
          .split(/\s+/)
          .filter(Boolean);
+@@ -3594,6 +3691,33 @@ const make = Effect.gen(function* () {
+         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
+       });
++      if (!isRetryOfAcceptedDelegation) {
++        const { messages: parentMessages } = yield* loadThreadRecords(
++          scope.thread.threadId,
++          ["messages"],
++          { messageIds: [parentRun.userMessageId] },
++        );
++        const directive = parentMessages.find((message) => message.id === parentRun.userMessageId)
++          ?.context?.crossProviderOrchestrator;
++        if (directive !== undefined) {
++          const { subagents: existingSubagents } = yield* loadThreadRecords(
++            scope.thread.threadId,
++            ["subagents"],
++            { subagentRunIds: [parentRun.id] },
++          );
++          const guard = evaluateCrossProviderDelegationGuard({
++            directive,
++            parentRunId: parentRun.id,
++            existingSubagents,
++            target: {
++              providerInstanceId: target.modelSelection.instanceId,
++              model: target.modelSelection.model,
++            },
++            taskPrompt: taskPrompt(input),
++          });
++          if (!guard.ok) return yield* failure("invalid_request", guard.message);
++        }
++      }
+       const runtimeMode = yield* resolveRuntimeMode(
+         parent.thread.runtimeMode,
+         input.runtimeMode,
 diff --git a/apps/server/src/mcp/PanelAutomationBroker.test.ts b/apps/server/src/mcp/PanelAutomationBroker.test.ts
 new file mode 100644
 index 0000000000..46758dae9c
@@ -5528,6 +5930,587 @@ index 0000000000..e90ca08183
 +    });
 +  }),
 +);
+diff --git a/apps/server/src/mcp/crossProviderOrchestratorGuards.test.ts b/apps/server/src/mcp/crossProviderOrchestratorGuards.test.ts
+new file mode 100644
+index 0000000000..172868233d
+--- /dev/null
++++ b/apps/server/src/mcp/crossProviderOrchestratorGuards.test.ts
+@@ -0,0 +1,378 @@
++import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
++import type { CrossProviderOrchestratorDirective } from "@t3tools/contracts/composerContext";
++import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
++import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
++import { describe, expect, it } from "vite-plus/test";
++
++import {
++  buildPartialSubagentReport,
++  evaluateCrossProviderDelegationGuard,
++  type DelegationGuardSubagent,
++} from "./crossProviderOrchestratorGuards.ts";
++
++const PARENT_RUN_ID = RunId.make("run:parent");
++const EXECUTOR_ID = ProviderInstanceId.make("pi-deepseek");
++const REVIEWER_ID = ProviderInstanceId.make("claudeAgent");
++const EXECUTOR_MODEL = "deepseek-flash";
++const REVIEWER_MODEL = "claude-sonnet-4-6";
++
++const executor = { instanceId: EXECUTOR_ID, model: EXECUTOR_MODEL };
++const reviewer = { instanceId: REVIEWER_ID, model: REVIEWER_MODEL };
++
++function directive(
++  overrides: Partial<CrossProviderOrchestratorDirective> = {},
++): CrossProviderOrchestratorDirective {
++  return {
++    executor,
++    executorLabel: "DeepSeek / DeepSeek Flash",
++    mode: "always",
++    ...overrides,
++  };
++}
++
++function subagent(overrides: Partial<DelegationGuardSubagent> = {}): DelegationGuardSubagent {
++  return {
++    origin: "app_owned",
++    runId: PARENT_RUN_ID,
++    providerInstanceId: EXECUTOR_ID,
++    model: EXECUTOR_MODEL,
++    prompt: "Implement the widget.",
++    status: "completed",
++    ...overrides,
++  };
++}
++
++function guardInput(
++  overrides: Partial<Parameters<typeof evaluateCrossProviderDelegationGuard>[0]> = {},
++): Parameters<typeof evaluateCrossProviderDelegationGuard>[0] {
++  return {
++    directive: directive(),
++    parentRunId: PARENT_RUN_ID,
++    existingSubagents: [],
++    target: { providerInstanceId: EXECUTOR_ID, model: EXECUTOR_MODEL },
++    taskPrompt: "Implement the widget.",
++    ...overrides,
++  };
++}
++
++function turnItem(fields: Record<string, unknown>): OrchestrationV2TurnItem {
++  return {
++    id: TurnItemId.make(`item:${String(fields.ordinal ?? 1)}`),
++    threadId: ThreadId.make("thread:test"),
++    runId: RunId.make("run:test"),
++    nodeId: null,
++    providerThreadId: null,
++    providerTurnId: null,
++    nativeItemRef: null,
++    parentItemId: null,
++    ordinal: 1,
++    title: null,
++    status: "completed",
++    startedAt: null,
++    completedAt: null,
++    updatedAt: "2026-01-01T00:00:00.000Z",
++    ...fields,
++  } as unknown as OrchestrationV2TurnItem;
++}
++
++describe("evaluateCrossProviderDelegationGuard", () => {
++  it("allows delegation without a directive", () => {
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          directive: undefined,
++          existingSubagents: [subagent(), subagent()],
++        }),
++      ),
++    ).toEqual({ ok: true });
++  });
++
++  it("caps reviewer calls at two per parent run", () => {
++    const reviewerTarget = {
++      providerInstanceId: REVIEWER_ID,
++      model: REVIEWER_MODEL,
++    };
++    const priorReviewer = subagent({
++      providerInstanceId: REVIEWER_ID,
++      model: REVIEWER_MODEL,
++      prompt: "Review the diff.",
++    });
++    const reviewed = directive({ reviewer, reviewerLabel: "Claude / Claude Sonnet 4.6" });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          directive: reviewed,
++          target: reviewerTarget,
++          existingSubagents: [priorReviewer],
++          taskPrompt: "Review again.",
++        }),
++      ),
++    ).toEqual({ ok: true });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          directive: reviewed,
++          target: reviewerTarget,
++          existingSubagents: [priorReviewer, priorReviewer],
++          taskPrompt: "Review again.",
++        }),
++      ),
++    ).toEqual({
++      ok: false,
++      reason: "reviewer_cap",
++      message:
++        "Reviewer call limit reached for this task (max 2: 1 technical tie-break and 1 QA review pass). Finish with the findings already collected or ask the user.",
++    });
++  });
++
++  it("ignores reviewer calls from another parent run, provider-native helpers, and non-reviewer calls", () => {
++    const reviewerTarget = {
++      providerInstanceId: REVIEWER_ID,
++      model: REVIEWER_MODEL,
++    };
++    const reviewed = directive({ reviewer });
++    const priorReviewer = subagent({
++      providerInstanceId: REVIEWER_ID,
++      model: REVIEWER_MODEL,
++      prompt: "Review the diff.",
++    });
++    const input = (existingSubagents: ReadonlyArray<DelegationGuardSubagent>) =>
++      guardInput({
++        directive: reviewed,
++        target: reviewerTarget,
++        existingSubagents,
++        taskPrompt: "Review again.",
++      });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        input(
++          [priorReviewer, priorReviewer].map((item) => ({ ...item, runId: RunId.make("other") })),
++        ),
++      ),
++    ).toEqual({ ok: true });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        input(
++          [priorReviewer, priorReviewer].map((item) => ({ ...item, origin: "provider_native" })),
++        ),
++      ),
++    ).toEqual({ ok: true });
++    expect(evaluateCrossProviderDelegationGuard(input([subagent(), subagent()]))).toEqual({
++      ok: true,
++    });
++  });
++
++  it("uses the model to tell Executor and Reviewer calls apart on a shared provider instance", () => {
++    const shared = directive({
++      executor: { instanceId: EXECUTOR_ID, model: "executor-model" },
++      reviewer: { instanceId: EXECUTOR_ID, model: "reviewer-model" },
++    });
++    const executorCalls = [
++      subagent({ model: "executor-model", prompt: "Build it." }),
++      subagent({ model: "executor-model", prompt: "Build it." }),
++    ];
++    const reviewerCall = subagent({ model: "reviewer-model", prompt: "Review it." });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          directive: shared,
++          target: { providerInstanceId: EXECUTOR_ID, model: "reviewer-model" },
++          existingSubagents: executorCalls,
++          taskPrompt: "Review it.",
++        }),
++      ),
++    ).toEqual({ ok: true });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          directive: shared,
++          target: { providerInstanceId: EXECUTOR_ID, model: "reviewer-model" },
++          existingSubagents: [reviewerCall, reviewerCall],
++          taskPrompt: "Review again.",
++        }),
++      ),
++    ).toMatchObject({ ok: false, reason: "reviewer_cap" });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          directive: shared,
++          target: { providerInstanceId: EXECUTOR_ID, model: "executor-model" },
++          existingSubagents: [reviewerCall, reviewerCall],
++          taskPrompt: "Build it.",
++        }),
++      ),
++    ).toEqual({ ok: true });
++  });
++
++  it("rejects the third identical delegation in the same parent run", () => {
++    const prior = subagent({ prompt: "Implement   the\nwidget." });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          existingSubagents: [prior],
++          taskPrompt: " Implement the widget. ",
++        }),
++      ),
++    ).toEqual({ ok: true });
++    expect(
++      evaluateCrossProviderDelegationGuard(
++        guardInput({
++          existingSubagents: [prior, prior],
++          taskPrompt: "Implement the\twidget.",
++        }),
++      ),
++    ).toEqual({
++      ok: false,
++      reason: "duplicate_loop",
++      message:
++        "Repeated identical delegation detected in this run. Adjust the task brief or finish directly instead of looping.",
++    });
++  });
++
++  it("does not treat a different prompt, model, provider, origin, or parent run as a duplicate", () => {
++    const prior = subagent();
++    const expectOk = (
++      existingSubagents: ReadonlyArray<DelegationGuardSubagent>,
++      taskPrompt: string,
++      target = guardInput().target,
++    ) =>
++      expect(
++        evaluateCrossProviderDelegationGuard(guardInput({ existingSubagents, target, taskPrompt })),
++      ).toEqual({ ok: true });
++    expectOk([prior, prior], "Different prompt.");
++    expectOk([prior, prior], "Implement the widget.", {
++      providerInstanceId: EXECUTOR_ID,
++      model: "other-model",
++    });
++    expectOk(
++      [
++        subagent({ providerInstanceId: REVIEWER_ID }),
++        subagent({ providerInstanceId: REVIEWER_ID }),
++      ],
++      "Implement the widget.",
++    );
++    expectOk(
++      [subagent({ runId: RunId.make("other") }), subagent({ runId: RunId.make("other") })],
++      "Implement the widget.",
++    );
++    expectOk(
++      [subagent({ origin: "provider_native" }), subagent({ origin: "provider_native" })],
++      "Implement the widget.",
++    );
++  });
++});
++
++describe("buildPartialSubagentReport", () => {
++  it("always returns a bounded fallback report when nothing was recorded", () => {
++    for (const status of ["failed", "cancelled", "interrupted"] as const) {
++      expect(buildPartialSubagentReport({ status, turnItems: [] })).toBe(
++        `Partial report (stopped: ${status}). No file changes or tool runs recorded.`,
++      );
++    }
++  });
++
++  it("includes the error when no files or tools were recorded", () => {
++    expect(
++      buildPartialSubagentReport({
++        status: "failed",
++        error: "Provider process exited unexpectedly.",
++        turnItems: [],
++      }),
++    ).toBe(
++      "Partial report (stopped: failed): Provider process exited unexpectedly. No file changes or tool runs recorded.",
++    );
++  });
++
++  it("lists unique files and the last tool with its status", () => {
++    const report = buildPartialSubagentReport({
++      status: "interrupted",
++      error: "Turn timed out.",
++      turnItems: [
++        turnItem({ type: "file_change", fileName: "src/a.ts" }),
++        turnItem({ type: "file_change", fileName: "src/a.ts" }),
++        turnItem({ type: "file_change", fileName: "src/b.ts" }),
++        turnItem({
++          type: "command_execution",
++          title: "Run tests",
++          input: "npm test",
++          status: "completed",
++        }),
++        turnItem({
++          type: "dynamic_tool",
++          title: "Read config",
++          toolName: "read",
++          input: {},
++          status: "failed",
++        }),
++      ],
++    });
++    expect(report).toBe(
++      "Partial report (stopped: interrupted): Turn timed out. Files changed: src/a.ts, src/b.ts. Last tool/test: Read config (failed).",
++    );
++  });
++
++  it("also reads a legacy tool_call item", () => {
++    expect(
++      buildPartialSubagentReport({
++        status: "interrupted",
++        turnItems: [
++          turnItem({
++            type: "tool_call",
++            title: "Run checks",
++            input: "npm run check",
++            status: "cancelled",
++          }),
++        ],
++      }),
++    ).toBe(
++      "Partial report (stopped: interrupted). Files changed: none. Last tool/test: Run checks (cancelled).",
++    );
++  });
++
++  it("uses the command text when a command has no title or description", () => {
++    expect(
++      buildPartialSubagentReport({
++        status: "failed",
++        turnItems: [
++          turnItem({
++            type: "command_execution",
++            input: "npm test -- src/a.test.ts",
++            status: "failed",
++          }),
++        ],
++      }),
++    ).toBe(
++      "Partial report (stopped: failed). Files changed: none. Last tool/test: npm test -- src/a.test.ts (failed).",
++    );
++  });
++
++  it("caps files at twelve and keeps the report within 1,000 characters", () => {
++    const files = Array.from({ length: 14 }, (_, index) =>
++      turnItem({ type: "file_change", fileName: `src/file-${index + 1}.ts` }),
++    );
++    const bounded = buildPartialSubagentReport({
++      status: "cancelled",
++      error: "x".repeat(2_000),
++      turnItems: [
++        ...files,
++        turnItem({
++          type: "command_execution",
++          title: "y".repeat(2_000),
++          input: "z",
++          status: "cancelled",
++        }),
++      ],
++    });
++    expect(bounded.length).toBeLessThanOrEqual(1_000);
++    expect(bounded.startsWith("Partial report (stopped: cancelled): ")).toBe(true);
++    const listReport = buildPartialSubagentReport({
++      status: "failed",
++      turnItems: files,
++    });
++    expect(listReport).toContain("src/file-1.ts");
++    expect(listReport).toContain("src/file-12.ts");
++    expect(listReport).not.toContain("src/file-13.ts");
++    expect(listReport).toContain("(+2 more)");
++    expect(listReport.length).toBeLessThanOrEqual(1_000);
++  });
++});
+diff --git a/apps/server/src/mcp/crossProviderOrchestratorGuards.ts b/apps/server/src/mcp/crossProviderOrchestratorGuards.ts
+new file mode 100644
+index 0000000000..0222f033fa
+--- /dev/null
++++ b/apps/server/src/mcp/crossProviderOrchestratorGuards.ts
+@@ -0,0 +1,191 @@
++import type { RunId } from "@t3tools/contracts/baseSchemas";
++import type { CrossProviderOrchestratorDirective } from "@t3tools/contracts/composerContext";
++import type {
++  OrchestrationV2Subagent,
++  OrchestrationV2TurnItem,
++} from "@t3tools/contracts/orchestrationV2";
++
++export type DelegationGuardSubagent = Pick<
++  OrchestrationV2Subagent,
++  "origin" | "runId" | "providerInstanceId" | "model" | "prompt" | "status"
++>;
++
++export interface CrossProviderDelegationGuardInput {
++  readonly directive: CrossProviderOrchestratorDirective | undefined;
++  readonly parentRunId: RunId;
++  readonly existingSubagents: ReadonlyArray<DelegationGuardSubagent>;
++  readonly target: {
++    readonly providerInstanceId: string;
++    readonly model: string;
++  };
++  readonly taskPrompt: string;
++}
++
++export type CrossProviderDelegationGuardResult =
++  | { readonly ok: true }
++  | {
++      readonly ok: false;
++      readonly reason: "reviewer_cap" | "duplicate_loop";
++      readonly message: string;
++    };
++
++const REVIEWER_CAP = 2;
++const DUPLICATE_LOOP_CAP = 2;
++const PARTIAL_REPORT_LIMIT = 1000;
++const PARTIAL_REPORT_ERROR_LIMIT = 300;
++const PARTIAL_REPORT_TOOL_LIMIT = 200;
++const PARTIAL_REPORT_FILE_COUNT = 12;
++
++function normalizeWhitespace(text: string): string {
++  return text.trim().replace(/\s+/g, " ");
++}
++
++function matchesReviewer(
++  candidate: { readonly providerInstanceId: string; readonly model: string | null },
++  directive: CrossProviderOrchestratorDirective,
++): boolean {
++  const reviewer = directive.reviewer;
++  if (reviewer === undefined) return false;
++  // When Executor and Reviewer are identical, their calls cannot be told apart.
++  if (
++    reviewer.instanceId === directive.executor.instanceId &&
++    reviewer.model === directive.executor.model
++  ) {
++    return false;
++  }
++  if (candidate.providerInstanceId !== reviewer.instanceId) return false;
++  // When Executor and Reviewer share an instance, the model tells their calls apart.
++  return (
++    reviewer.instanceId !== directive.executor.instanceId || candidate.model === reviewer.model
++  );
++}
++
++export function evaluateCrossProviderDelegationGuard(
++  input: CrossProviderDelegationGuardInput,
++): CrossProviderDelegationGuardResult {
++  const { directive } = input;
++  if (directive === undefined) return { ok: true };
++  const priorSubagents = input.existingSubagents.filter(
++    (subagent) => subagent.origin === "app_owned" && subagent.runId === input.parentRunId,
++  );
++  if (directive.reviewer !== undefined && matchesReviewer(input.target, directive)) {
++    const reviewerCalls = priorSubagents.filter((subagent) =>
++      matchesReviewer(subagent, directive),
++    ).length;
++    if (reviewerCalls >= REVIEWER_CAP) {
++      return {
++        ok: false,
++        reason: "reviewer_cap",
++        message:
++          "Reviewer call limit reached for this task (max 2: 1 technical tie-break and 1 QA review pass). Finish with the findings already collected or ask the user.",
++      };
++    }
++  }
++  const normalizedPrompt = normalizeWhitespace(input.taskPrompt);
++  const duplicateCalls = priorSubagents.filter(
++    (subagent) =>
++      subagent.providerInstanceId === input.target.providerInstanceId &&
++      subagent.model === input.target.model &&
++      normalizeWhitespace(subagent.prompt) === normalizedPrompt,
++  ).length;
++  if (duplicateCalls >= DUPLICATE_LOOP_CAP) {
++    return {
++      ok: false,
++      reason: "duplicate_loop",
++      message:
++        "Repeated identical delegation detected in this run. Adjust the task brief or finish directly instead of looping.",
++    };
++  }
++  return { ok: true };
++}
++
++function clipLine(text: string, limit: number): string {
++  const normalized = normalizeWhitespace(text);
++  if (normalized.length <= limit) return normalized;
++  return `${normalized.slice(0, Math.max(0, limit - 3)).trimEnd()}...`;
++}
++
++export interface PartialSubagentReportInput {
++  readonly status: "failed" | "cancelled" | "interrupted";
++  readonly error?: string | null;
++  readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
++}
++
++export function buildPartialSubagentReport(input: PartialSubagentReportInput): string {
++  const fileNames: string[] = [];
++  const seenFiles = new Set<string>();
++  let lastTool: { readonly text: string; readonly status: string } | undefined;
++  for (const item of input.turnItems) {
++    if (item.type === "file_change") {
++      const fileName = item.fileName.trim();
++      if (fileName !== "" && !seenFiles.has(fileName)) {
++        seenFiles.add(fileName);
++        fileNames.push(fileName);
++      }
++      continue;
++    }
++    if (item.type === "command_execution") {
++      const text = item.title?.trim() || item.description?.trim() || item.input.trim() || "command";
++      lastTool = { text, status: item.status };
++      continue;
++    }
++    if (item.type === "dynamic_tool") {
++      const text = item.title?.trim() || item.toolName?.trim() || "tool call";
++      lastTool = { text, status: item.status };
++      continue;
++    }
++    // Older or projected payloads may still call a tool run `tool_call`.
++    const legacy = item as unknown as {
++      readonly type: string;
++      readonly title?: string | null;
++      readonly toolName?: string | null;
++      readonly input?: unknown;
++      readonly command?: unknown;
++      readonly status: string;
++    };
++    if (legacy.type === "tool_call") {
++      const text =
++        legacy.title?.trim() ||
++        legacy.toolName?.trim() ||
++        (typeof legacy.input === "string" ? legacy.input.trim() : "") ||
++        (typeof legacy.command === "string" ? legacy.command.trim() : "") ||
++        "tool call";
++      lastTool = { text, status: legacy.status };
++    }
++  }
++
++  const rawError = input.error?.trim();
++  const errorText = rawError ? clipLine(rawError, PARTIAL_REPORT_ERROR_LIMIT) : "";
++  const listedFiles = fileNames.slice(0, PARTIAL_REPORT_FILE_COUNT);
++  const fileList =
++    listedFiles.length === 0
++      ? "none"
++      : `${listedFiles.join(", ")}${
++          fileNames.length > listedFiles.length
++            ? ` (+${fileNames.length - listedFiles.length} more)`
++            : ""
++        }`;
++  const statusHead = `Partial report (stopped: ${input.status})`;
++  if (errorText === "" && listedFiles.length === 0 && lastTool === undefined) {
++    return `${statusHead}. No file changes or tool runs recorded.`;
++  }
++  const errorSuffix =
++    errorText === "" ? "." : `: ${errorText}${/[.!?]$/.test(errorText) ? "" : "."}`;
++  const parts = [`${statusHead}${errorSuffix}`];
++  if (listedFiles.length === 0 && lastTool === undefined) {
++    parts.push("No file changes or tool runs recorded.");
++  } else {
++    parts.push(`Files changed: ${fileList}.`);
++    parts.push(
++      `Last tool/test: ${
++        lastTool === undefined
++          ? "none"
++          : `${clipLine(lastTool.text, PARTIAL_REPORT_TOOL_LIMIT)} (${lastTool.status})`
++      }.`,
++    );
++  }
++  const report = parts.join(" ");
++  return report.length <= PARTIAL_REPORT_LIMIT
++    ? report
++    : `${report.slice(0, PARTIAL_REPORT_LIMIT - 3).trimEnd()}...`;
++}
 diff --git a/apps/server/src/mcp/toolkits/panel/handlers.test.ts b/apps/server/src/mcp/toolkits/panel/handlers.test.ts
 new file mode 100644
 index 0000000000..dd7791ed9c
@@ -21476,10 +22459,10 @@ index 0000000000..70b85f1e7d
 +}
 diff --git a/apps/web/src/components/brew/orchestratorStatusLine.logic.test.ts b/apps/web/src/components/brew/orchestratorStatusLine.logic.test.ts
 new file mode 100644
-index 0000000000..59f6672ba2
+index 0000000000..145af6454f
 --- /dev/null
 +++ b/apps/web/src/components/brew/orchestratorStatusLine.logic.test.ts
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,469 @@
 +import { NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 +import type { CrossProviderOrchestratorDirective } from "@t3tools/contracts/composerContext";
 +import type {
@@ -21814,6 +22797,50 @@ index 0000000000..59f6672ba2
 +          name: "Claude Sonnet 4.6",
 +          states: [{ state: "done", count: 1 }],
 +          childThreadId: ThreadId.make("reviewer-child"),
++        },
++      ],
++    });
++  });
++
++  it("reports working Executor and Reviewer handoffs during a mid-turn Steer while the parent run still runs", () => {
++    const result = statusLine({
++      directive: directive(undefined, { reviewer: true }),
++      runStatus: "running",
++      turnItems: [
++        subagent("exec", {
++          status: "running",
++          providerInstanceId: DEEPSEEK_ID,
++          childThreadId: ThreadId.make("executor-child"),
++        }),
++        subagent("review-working", {
++          status: "running",
++          providerInstanceId: CLAUDE_ID,
++          childThreadId: ThreadId.make("reviewer-working-child"),
++        }),
++        subagent("review-done", {
++          status: "completed",
++          providerInstanceId: CLAUDE_ID,
++          childThreadId: ThreadId.make("reviewer-done-child"),
++        }),
++      ],
++    });
++    expect(result).toEqual({
++      kind: "handoff",
++      handoffs: [
++        {
++          role: "executor",
++          name: "DeepSeek Flash",
++          states: [{ state: "working", count: 1 }],
++          childThreadId: ThreadId.make("executor-child"),
++        },
++        {
++          role: "reviewer",
++          name: "Claude Sonnet 4.6",
++          states: [
++            { state: "working", count: 1 },
++            { state: "done", count: 1 },
++          ],
++          childThreadId: ThreadId.make("reviewer-working-child"),
 +        },
 +      ],
 +    });
@@ -25574,6 +26601,55 @@ index 7133cc377a..934bd406e6 100644
 +  ).toBe("Preparing update…");
 +  expect(resolveDesktopUpdateProgress({ ...baseState, status: "up-to-date" })).toBeNull();
  });
+diff --git a/apps/web/src/components/desktopUpdate.logic.ts b/apps/web/src/components/desktopUpdate.logic.ts
+index 64b789c16c..71c1150a64 100644
+--- a/apps/web/src/components/desktopUpdate.logic.ts
++++ b/apps/web/src/components/desktopUpdate.logic.ts
+@@ -143,6 +143,9 @@ export function getDesktopUpdateButtonTooltip(
+       : resolve(msg`Update ${{ version: state.availableVersion }} ready to download`);
+   }
+   if (state.status === "downloading") {
++    if (state.downloadPhase === "preparing") {
++      return resolve(msg("Preparing update…"));
++    }
+     return typeof state.downloadPercent === "number"
+       ? resolve(msg`Downloading update (${{ percent: Math.floor(state.downloadPercent) }}%)`)
+       : resolve(msg("Downloading update"));
+@@ -223,6 +226,14 @@ export function resolveDesktopUpdateProgress(
+   resolve: MessageResolver = mSource,
+ ): DesktopUpdateProgress | null {
+   if (state?.status === "downloading") {
++    if (state.downloadPhase === "preparing") {
++      return {
++        stage: "downloading",
++        label: resolve(msg("Preparing update…")),
++        shortLabel: resolve(msg("Preparing…")),
++        percent: null,
++      };
++    }
+     const percent =
+       typeof state.downloadPercent === "number"
+         ? Math.max(0, Math.min(100, Math.floor(state.downloadPercent)))
+@@ -299,6 +310,8 @@ export const updateInstalling = {
+   },
+ };
+ 
++const UPDATE_CARD_MS = 3000;
++
+ /**
+  * macOS can refuse the restart after installUpdate resolves; the desktop then reports it as a
+  * later state with errorContext "install". Success quits the app, so this never resolves then.
+@@ -317,8 +330,8 @@ export async function installDesktopUpdate(
+   });
+   setInstalling(true);
+   try {
+-    // Long enough to read the progress card before the desktop starts shutting things down.
+-    await new Promise((resolve) => setTimeout(resolve, 500));
++    // Long enough to read the card before the desktop starts shutting things down.
++    await new Promise((resolve) => setTimeout(resolve, UPDATE_CARD_MS));
+     const result = await bridge.installUpdate(expectedVersion);
+     if (!result.accepted || result.completed || getDesktopUpdateActionError(result) !== null) {
+       return result;
 diff --git a/apps/web/src/components/gemini/GeminiDialogHost.tsx b/apps/web/src/components/gemini/GeminiDialogHost.tsx
 new file mode 100644
 index 0000000000..25f3fda0e7
@@ -45172,8 +46248,108 @@ index 1adc969fa1..bdf618b23d 100644
      const web =
        ["http:", "https:"].includes(url.protocol) &&
        (isLoopbackHost(url.hostname) || url.origin === "https://app.t3.codes");
+diff --git a/packages/shared/src/recoveryPacket.test.ts b/packages/shared/src/recoveryPacket.test.ts
+index 5a5095b035..35b978b2d8 100644
+--- a/packages/shared/src/recoveryPacket.test.ts
++++ b/packages/shared/src/recoveryPacket.test.ts
+@@ -9,6 +9,20 @@ const user = (text: string, extra: Record<string, unknown> = {}) =>
+   row({ type: "user_message", messageId: text, runId: "run", text, ...extra });
+ const agent = (text: string, runId = "run") =>
+   row({ type: "assistant_message", messageId: text, runId, text });
++const delegatedTask = (index: number, extra: Record<string, unknown> = {}) =>
++  row({
++    type: "subagent",
++    subagentId: `subagent-${index}`,
++    origin: "app_owned",
++    providerInstanceId: "pi-deepseek",
++    driver: "pi",
++    childThreadId: `child-${index}`,
++    prompt: `Task ${index}`,
++    title: `Title ${index}`,
++    result: null,
++    status: "failed",
++    ...extra,
++  });
+ 
+ const input = (overrides: Partial<Input> = {}): Input => ({
+   title: "Login page",
+@@ -77,6 +91,74 @@ describe("recovery packet", () => {
+     expect(second.match(/## Original goal/g)).toHaveLength(1);
+   });
+ 
++  it("records delegated tasks before uncommitted changes and keeps the last six", () => {
++    const packet = buildRecoveryPacket(
++      input({
++        items: [
++          ...Array.from({ length: 7 }, (_, index) => delegatedTask(index + 1)),
++          delegatedTask(8, { status: "completed", result: "Finished the edits." }),
++          row({
++            type: "subagent",
++            subagentId: "native-1",
++            origin: "provider_native",
++            prompt: "Native helper",
++            status: "completed",
++            result: "native result",
++          }),
++        ],
++      }),
++    );
++    const section = packet.slice(
++      packet.indexOf("## Delegated tasks"),
++      packet.indexOf("## Uncommitted changes"),
++    );
++    expect(section).toContain("- Title 3 (failed)");
++    expect(section).toContain("- Title 8 (completed): Finished the edits.");
++    expect(section).not.toContain("Title 2");
++    expect(section).not.toContain("Native helper");
++    expect(section).not.toContain("native result");
++    expect(packet.indexOf("## Delegated tasks")).toBeLessThan(
++      packet.indexOf("## Uncommitted changes"),
++    );
++  });
++
++  it("clips delegated task prompts and results", () => {
++    const packet = buildRecoveryPacket(
++      input({
++        items: [
++          delegatedTask(1, {
++            title: null,
++            prompt: `Start ${"x".repeat(500)} end`,
++            status: "interrupted",
++            result: `Result ${"y".repeat(600)} tail`,
++          }),
++        ],
++      }),
++    );
++    expect(packet).toContain("## Delegated tasks");
++    expect(packet).toContain("(interrupted): Result");
++    expect(packet).not.toContain("x".repeat(200));
++    expect(packet).not.toContain("y".repeat(300));
++  });
++
++  it("still parses the original goal when re-recovering a packet with delegated tasks", () => {
++    const first = buildRecoveryPacket(
++      input({
++        items: [user("Fix the export"), delegatedTask(1, { result: "Half done." })],
++      }),
++    );
++    expect(first).toContain("## Delegated tasks");
++    const second = buildRecoveryPacket(
++      input({
++        title: "Resuming unfinished work from the thread...",
++        items: [user(`${first}\n\nUse tabs.`), agent("Continuing.")],
++      }),
++    );
++    expect(second).toContain("## Original goal\nFix the export\n\n## Latest requests\n- Use tabs.");
++    expect(second).not.toContain("## Delegated tasks");
++    expect(second).not.toContain("Half done.");
++  });
++
+   it("offers recovery only for a turn that stopped early", () => {
+     const run = (status: string) => ({ status, startedAt: "now" });
+     expect(deriveRecoveryReason(null, run("running"))).toBeNull();
 diff --git a/packages/shared/src/recoveryPacket.ts b/packages/shared/src/recoveryPacket.ts
-index dd8f23c172..e0ce3a9d51 100644
+index dd8f23c172..cec636332d 100644
 --- a/packages/shared/src/recoveryPacket.ts
 +++ b/packages/shared/src/recoveryPacket.ts
 @@ -1,5 +1,6 @@
@@ -45184,6 +46360,79 @@ index dd8f23c172..e0ce3a9d51 100644
  import { HANDOFF_SUMMARY_PROMPT, isNudgePrompt } from "@t3tools/shared/autoGuard";
  
  /** Why the last turn stopped before finishing. */
+@@ -42,6 +43,9 @@ const ERROR_LIMIT = 300;
+ const REQUEST_COUNT = 3;
+ const STEP_COUNT = 12;
+ const STEP_LIMIT = 120;
++const DELEGATED_TASK_COUNT = 6;
++const DELEGATED_TASK_LIMIT = 120;
++const DELEGATED_RESULT_LIMIT = 240;
+ const FILE_COUNT = 20;
+ 
+ const INTRO = "Resuming unfinished work from the thread";
+@@ -59,12 +63,18 @@ function clip(text: string, limit: number): string {
+   return `${characters.slice(0, head).join("")} […] ${characters.slice(head - limit).join("")}`;
+ }
+ 
++function singleLine(text: string): string {
++  return text.trim().replace(/\s+/g, " ");
++}
++
+ /** What an earlier packet carries forward, when the source thread was itself recovered. */
+ function readPacket(text: string): { title: string | null; goal: string; added: string } | null {
+   if (!text.startsWith(INTRO)) return null;
+   const goal = text
+     .split(`${GOAL_HEADING}\n`)[1]
+-    ?.split(/\n\n## (?:Latest requests|Last replies|To-do list|Uncommitted|What to do now)/)[0];
++    ?.split(
++      /\n\n## (?:Latest requests|Last replies|To-do list|Delegated tasks|Uncommitted|What to do now)/,
++    )[0];
+   if (goal === undefined) return null;
+   return {
+     title: /^[^"]*"(.*)"\. T3 built/.exec(text)?.[1] ?? null,
+@@ -103,7 +113,22 @@ export function buildRecoveryPacket(input: {
+   let goal: string | null = null;
+   let title = input.title;
+   let steps: ReadonlyArray<{ readonly text: string; readonly status: string }> = [];
++  const delegatedTasks: Array<{
++    readonly label: string;
++    readonly status: string;
++    readonly result: string | null;
++  }> = [];
+   for (const { item } of input.items) {
++    if (item.type === "subagent" && item.origin === "app_owned") {
++      const label = singleLine(item.title?.trim() || item.prompt.trim() || item.subagentId);
++      const result = singleLine(item.result ?? "");
++      delegatedTasks.push({
++        label: clip(label === "" ? item.subagentId : label, DELEGATED_TASK_LIMIT),
++        status: item.status,
++        result: result === "" ? null : clip(result, DELEGATED_RESULT_LIMIT),
++      });
++      continue;
++    }
+     if (item.type === "todo_list") {
+       steps = item.steps;
+       continue;
+@@ -176,6 +201,19 @@ export function buildRecoveryPacket(input: {
+       ].join("\n"),
+     );
+   }
++  if (delegatedTasks.length > 0) {
++    sections.push(
++      [
++        "## Delegated tasks",
++        ...delegatedTasks
++          .slice(-DELEGATED_TASK_COUNT)
++          .map(
++            (task) =>
++              `- ${task.label} (${task.status})${task.result === null ? "" : `: ${task.result}`}`,
++          ),
++      ].join("\n"),
++    );
++  }
+   sections.push(changesSection(input.gitStatus));
+   sections.push(`## What to do now\n${input.omitRequest ? CONTINUE : CLOSING}`);
+   return sections.join("\n\n");
 diff --git a/packages/shared/src/remote.ts b/packages/shared/src/remote.ts
 index 69439feddf..ff959c5daf 100644
 --- a/packages/shared/src/remote.ts
